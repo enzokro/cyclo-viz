@@ -43,7 +43,9 @@ PRESETS = [
          view={"alpha_max": 0.5}),
     dict(id="ofdm", title="OFDM", tagline="The cyclic prefix is the feature",
          story="Each OFDM symbol repeats its tail as a prefix, so x(t) and x(t + T_u) correlate once per "
-               "symbol: features at multiples of 1/(T_u + T_cp). Set the prefix to zero and watch them die.",
+               "symbol: features at multiples of 1/(T_u + T_cp), across the band. Set the prefix to zero and "
+               "they leave its interior, where the subcarriers' rectangular symbol windows cancel; only the "
+               "band edges keep features, at multiples of 1/T_u.",
          spec={"seed": 5, "noise_db": -10, "sources": [{"type": "ofdm", "subcarriers": 32, "spacing": 1 / 64, "cp": 0.25}]},
          view={"alpha_max": 0.08}),
     dict(id="dsss", title="Spread spectrum", tagline="Hidden under the noise",
@@ -65,9 +67,10 @@ PRESETS = [
          spec={"seed": 8, "noise_db": -10, "sources": [{"type": "am", "carrier": 0.1, "bandwidth": 0.03, "index": 0.7}]},
          view={"alpha_max": 0.5}),
     dict(id="bearing", title="Bearing fault", tagline="Antoni's second-order cyclostationarity",
-         story="Impacts at the fault rate ring a resonance; slip jitters their timing. The mean washes out, "
-               "but the *energy* stays periodic: features at the fault rate and its harmonics, in the "
-               "resonance band.",
+         story="Impacts at the fault rate ring a resonance; slip jitters their timing. The periodic mean "
+               "fades (its lines decay as e^{−2π²σ²f²}, to about a fifth in the resonance band here), but "
+               "the *energy* stays periodic: features at the fault rate and its harmonics, in the resonance "
+               "band.",
          spec={"seed": 9, "noise_db": -6, "n": 131072, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]},
          view={"alpha_max": 0.05, "n": 131072}),
     dict(id="vibration", title="Vibrating platform", tagline="Cycle frequencies grow FM sidebands",
@@ -99,8 +102,9 @@ PRESETS = [
          story="The oscillator's phase random-walks. Non-conjugate features see only its change over the lag τ: "
                "they survive, blurred by a Lorentzian of width β. Conjugate features and the pilot tone's spectral "
                "line see the phase itself, which wanders without bound, so they vanish and the line melts into a "
-               "Lorentzian. That 'vanish' is a statement about infinite time: drag β down toward 10⁻⁷ and this "
-               "finite record shows the conjugate features again.",
+               "Lorentzian. That 'vanish' is a statement about infinite time: drag β down toward 10⁻⁶, where "
+               "the phase wanders less than a radian over this record (2πβN < 1), and the conjugate features "
+               "come back.",
          spec={"seed": 15, "noise_db": -10, "sources": [
              {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05},
              {"type": "tone", "freq": -0.2, "power_db": -6}],

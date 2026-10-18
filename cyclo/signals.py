@@ -211,9 +211,10 @@ def noise_band(center, bandwidth, power_db, rolloff, span, *, key, seed):
 
 @source("impacts", "Impacts (bearing fault)", group="Machinery",
         doc="Periodic impacts ringing a structural resonance, with random amplitudes and slightly "
-            "random timing (slip) — Antoni's model of a rolling-element bearing fault. Jitter washes "
-            "out the periodic mean but leaves periodic *energy*: second-order cyclostationarity at "
-            "the fault rate, revealed by the cyclic modulation spectrum / envelope spectrum.",
+            "random timing (slip) — Antoni's model of a rolling-element bearing fault. Jitter erodes "
+            "the periodic mean (its lines decay as e^{−2π²σ²f²}) but leaves the *energy* periodic: "
+            "second-order cyclostationarity at the fault rate, revealed by the cyclic modulation "
+            "spectrum / envelope spectrum.",
         params=[P("rate", 0.008, "Fault rate", lo=0.001, hi=0.05, log=True, unit="cyc/sample"),
                 P("resonance", 0.22, "Resonance f_r", lo=0.02, hi=0.48, step=0.001, unit="cyc/sample"),
                 P("damping", 0.03, "Resonance bandwidth", lo=0.002, hi=0.2, log=True, unit="cyc/sample"),

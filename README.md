@@ -25,7 +25,7 @@ A stationary signal's spectral components at different frequencies are uncorrela
 *cyclostationary* signal — anything with a clock: symbols, carriers, chips, a rotating shaft — has
 components at `f + α/2` and `f − α/2` that **are** correlated, for a discrete set of *cycle
 frequencies* α. The spectral correlation function `S^α(f)` measures it; the coherence `C^α(f)` is
-that correlation as a coefficient in [0, 1]. Seen in time, the moments themselves oscillate:
+that correlation as a complex coefficient, `|C| ≤ 1`. Seen in time, the moments themselves oscillate:
 `R_x(t, τ) = Σ_α R^α(τ) e^{i2παt}`, and `R^α(τ) ⟷ S^α(f)` are a Fourier pair. The **Primer** in
 the app walks through it with equations.
 
