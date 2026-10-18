@@ -92,8 +92,8 @@ def test_cpm_index_one_third_has_no_conjugate_features():
 
 def test_msk_two_ways():
     """MSK as CPM (h = ½, 1REC: one Laurent pulse, correlated pseudo-symbols) and as OQPSK with
-    half-sine pulses (two independent BPSK rails) are the same signal statistically. Agreement to
-    1e-3 (2e-6 on the main features) also pins down the numeric pulse spectra this theory runs on."""
+    half-sine pulses (two independent BPSK rails) are the same signal statistically: at integer T
+    both theories read the sampled correlation, and they agree to rounding."""
     a = cyclo.build({"seed": 0, "sources": [{"type": "cpm", "index": "1/2", "shape": "rec", "memory": 1,
                                               "rate": 0.1, "carrier": 0.05}]})
     b = cyclo.build({"seed": 0, "sources": [{"type": "offset", "rate": 0.1, "carrier": 0.05}]})
@@ -102,4 +102,4 @@ def test_msk_two_ways():
         fb = [f for f in theory.features(b, GRID, conj, (-0.5, 0.5)) if f.strength > 0.01]
         assert [round(f.alpha, 6) for f in fa] == [round(f.alpha, 6) for f in fb]
         for u, v in zip(fa, fb):
-            assert float((u.S.abs() - v.S.abs()).abs().max()) < 1e-3 * float(v.S.abs().max()), u.label
+            assert float((u.S - v.S).abs().max()) < 1e-12 * float(v.S.abs().max()), u.label

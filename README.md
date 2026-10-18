@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 216 checks against theory, the literature and the null
+pytest                                        # 219 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -148,8 +148,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Theory of what is generated.** Truncated pulses (RRC, RC, Gaussian, Laurent's) take their
   spectra from the waveform itself, not an ideal formula, so theory and signal never disagree.
   The numeric transform uses Hermite interpolation with exact derivatives, and Richardson-
-  extrapolated sampling. Its accuracy is pinned by building MSK two independent ways and
-  requiring the theories to agree to 2e-6.
+  extrapolated sampling. Its accuracy is pinned against the closed-form half-sine spectrum,
+  3e-5 within its table (3e-4 without the Richardson step).
 - **Theory of what is sampled.** The alias sum over `(r, q)` runs over just the terms whose two
   spectral components can reach the atoms' bands, which is exact for bandlimited pulses. But when
   `T` is a small ratio of samples (integer `T` above all), every symbol is sampled at the same few
@@ -209,7 +209,7 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
     guide holds on noise at p_fa = 10⁻³.
 - **CPM.** The generated waveform equals Laurent's sum of PAM trains to 1e-15, a billion samples
   deep. The correlated-source theory matches the estimates for GMSK, CPFSK (h = 1/3) and 2RC.
-  I.i.d. pseudo-symbols are refuted. MSK built as CPM and as OQPSK agree to 2e-6.
+  I.i.d. pseudo-symbols are refuted. MSK built as CPM and as OQPSK agree to 1e-12.
 - **Phase noise.** The Wiener phase has the right statistics. A dissolved tone is the exact
   discrete Lorentzian to 1e-10. The smoothing agrees with an independent Wiener–Khinchin route to
   1e-4. Estimates match the theory, alone and with an echo after the noise. They refute the

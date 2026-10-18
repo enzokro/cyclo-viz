@@ -78,13 +78,14 @@ def cycle_set(k: int, j: int, f0: float, rate: float, harmonics: int):
 
 
 def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: float = 1e-9):
-    """Every distinct sampled cycle frequency of that lag product: |h| ≤ max(harmonics, k), which
-    covers a PAM pulse's k-th power for excess bandwidth up to 100 %, each frequency once mod 1 —
-    a moment synthesised from two copies of one sine wave (2/3 ≡ −1/3 at T = 3) counts it twice.
-    `tol` is the record's resolution: an estimated rate a hair off 1/4 puts h = ±2 1e-7 apart,
-    one sine wave to any record shorter than 10⁷."""
+    """Every sampled cycle frequency that lag product can have, each once mod 1. A sampled signal
+    lives in |f| < ½, so its k-th power in |f| < k/2: |h·rate| ≤ k/2 (at integer T, the whole
+    DFT set of T frequencies). Short pulses fill it — a Gaussian pulse of BT = 1 has 4th-order
+    harmonics far past |h| = k. Once each: a moment built from two copies of one sine wave
+    (2/3 ≡ −1/3 at T = 3) counts it twice. `tol` is the record's resolution: an estimated rate a
+    hair off 1/4 puts h = ±2 1e-7 apart, one sine wave to any record shorter than 10⁷."""
     out = []
-    for a in cycle_set(k, j, f0, rate, max(harmonics, k)):
+    for a in cycle_set(k, j, f0, rate, max(harmonics, math.ceil(k / (2 * rate)))):
         if all(abs((a - b + 0.5) % 1 - 0.5) > tol for b in out):
             out.append(a)
     return out

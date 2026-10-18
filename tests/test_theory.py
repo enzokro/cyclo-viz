@@ -193,6 +193,20 @@ def test_cyclic_cumulants_where_harmonics_alias(rate):
             assert abs(abs(v) - abs(theory.cyclic_cumulant(x, n, m, a))) < tol[n], (n, m, a)
 
 
+
+@pytest.mark.parametrize("src", [{"timing": 0.3}, {"pulse": "gaussian", "rolloff": 1.0}], ids=["timing", "short-pulse"])
+def test_cyclic_cumulants_are_complex_and_complete(src):
+    """In phase, not just magnitude: a timing offset turns every harmonic, and C(β), C(−β) of a real
+    pulse power are conjugates, so only the complex value checks the sign. A short pulse (Gaussian,
+    BT = 1, ~1.3 samples) gives the moments harmonics far past |h| = n, all of which must be used."""
+    x = cyclo.build({"seed": 3, "sources": [{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, **src}]})
+    est = cyclo.cyclic_cumulants(x.render(N), 0.05, 0.1, ((2, 0), (4, 0), (6, 3)), harmonics=2)
+    for (n, m), (A, V) in est.items():
+        scale = abs(theory.cyclic_cumulant(x, n, m, float(A[2])))
+        for a, v in zip(A.tolist(), V.tolist()):
+            assert abs(v - theory.cyclic_cumulant(x, n, m, a)) < 0.02 * scale, (n, m, a)
+
+
 def test_cms_finds_bearing_fault_harmonics():
     "Antoni's cyclic modulation spectrum: the fault rate and its harmonics, in the resonance band."
     x = cyclo.build({"seed": 0, "noise_db": -6, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]})

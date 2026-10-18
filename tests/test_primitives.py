@@ -109,3 +109,15 @@ def test_estimators_state_their_limits():
             fn(short)
     x = torch.randn(1 << 14, dtype=torch.complex128, generator=torch.Generator().manual_seed(0))
     assert torch.allclose(cyclo.fam(x, 32).C, cyclo.fam(x.to(torch.complex64), 32).C)
+
+
+def test_numeric_spectra_match_closed_forms():
+    """The theory's spectra of generated pulses (Laurent's, truncated RRCs) come from numeric_ft. On
+    a pulse with an exact closed form, the half-sine, it must agree to 1e-4 within its table (3e-5
+    measured; without the Richardson step 3e-4), whatever T."""
+    from cyclo.pulses import HalfSine, numeric_ft
+    for T in (10.0, 13.7):
+        p = HalfSine(T)
+        f = torch.linspace(-0.9 * 32 / T, 0.9 * 32 / T, 4001, dtype=torch.float64)
+        ex = p.freq(f)
+        assert float((numeric_ft(p)(f) - ex).abs().max() / ex.abs().max()) < 1e-4, T
