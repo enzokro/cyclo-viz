@@ -5,6 +5,7 @@ realisation of an infinite time series (the fraction-of-time view) that can be r
 any window, in any order, with perfect continuity between windows. Live streaming, zooming
 into a stretch of time, and re-rendering after a parameter change all see the *same* symbols.
 """
+import math
 from collections import OrderedDict
 
 import torch
@@ -122,3 +123,30 @@ class Walk:
             v = torch.where(right == 1, (v - left) % W, left)
         alpha = torch.where(v == 1, 1, -1)
         return alpha, int(pre[0]) if len(pre) else 0
+
+
+class Wiener:
+    """A Wiener process W(t) at any real time t (samples): E[(W(t+τ) − W(t))²] = var·|τ|, the same
+    path whatever window or order it is evaluated in. Lévy's construction on a dyadic tree over
+    [−2^{D−1}, 2^{D−1}): given W at an interval's ends, its midpoint is their mean plus
+    N(0, var·ℓ/4), drawn from (level, node). Refined to 2^{−fine} of a sample and linear below."""
+
+    def __init__(self, var: float, seed: int, key: int, D: int = 44, fine: int = 4):
+        self.var, self.seed, self.key, self.D, self.F = float(var), seed, key, D, fine
+
+    def _normal(self, level, idx):
+        u = hash_uniform(self.seed, self.key, level, idx.numpy()).clamp(2.0 ** -54, 1 - 2.0 ** -54)
+        return math.sqrt(2) * torch.erfinv(2 * u - 1)
+
+    def at(self, t: torch.Tensor) -> torch.Tensor:
+        D, F = self.D, self.F
+        x = (torch.as_tensor(t, dtype=torch.float64) + 2.0 ** (D - 1)) * 2.0 ** F   # in finest cells
+        a = torch.zeros_like(x)
+        b = math.sqrt(self.var * 2.0 ** D) * self._normal(D + F + 1, torch.zeros(1, dtype=torch.int64)).expand_as(x)
+        for lvl in range(D + F, 0, -1):                       # interval of 2^lvl finest cells
+            node = torch.floor(x / 2.0 ** lvl).long()
+            mid = (a + b) / 2 + math.sqrt(self.var * 2.0 ** (lvl - F) / 4) * self._normal(lvl, node)
+            right = (torch.floor(x / 2.0 ** (lvl - 1)).long() & 1) == 1
+            a, b = torch.where(right, mid, a), torch.where(right, b, mid)
+        w = x - torch.floor(x)
+        return a + (b - a) * w

@@ -2,7 +2,8 @@
 
 All of them keep the process almost-cyclostationary: a carrier offset slides every feature;
 multipath reshapes S^α(f) but never moves α; a constant Doppler scale stretches every cycle
-frequency; I/Q imbalance leaks a conjugate image. An oscillating Doppler (`wobble`) is a
+frequency; I/Q imbalance leaks a conjugate image; phase noise smooths non-conjugate features and
+erases conjugate ones. An oscillating Doppler (`wobble`) is a
 periodic time warp, hence linear and periodically time-varying: every cycle frequency α grows FM
 sidebands α + n/P. When P is long the sidebands are finer than any window can resolve, and what
 you see instead is the instantaneous cycle frequency α·(1 + D·cos 2πt/P) breathing — one
@@ -48,6 +49,16 @@ def doppler(x, scale_pct):
 def wobble(x, depth_pct, period):
     D = depth_pct / 100
     return x.vibrate(D * period / (2 * math.pi), period)
+
+
+@channel("phase_noise", "Phase noise",
+         [P("linewidth", 1e-3, "Linewidth β", lo=1e-6, hi=0.05, log=True, unit="cyc/sample")],
+         doc="An oscillator's random-walk phase: x·e^{iφ}, Lorentzian linewidth β. Non-conjugate features "
+             "see only phase differences over τ and survive, smoothed by the Lorentzian; conjugate features "
+             "and spectral lines see the phase itself and vanish — in the long run: a record shorter than "
+             "~1/(2πβ) still shows them.", seeded=True)
+def phase_noise(x, linewidth, *, seed):
+    return x.phase_noise(linewidth, seed=seed)
 
 
 @channel("iq", "I/Q imbalance",

@@ -112,7 +112,7 @@ def build(spec: dict) -> Process:
         if not op.get("enabled", True):
             continue
         e = CHANNELS[op["type"]]
-        x = e.fn(x, **e.resolve(op))
+        x = e.fn(x, **e.resolve(op), **({"seed": seed} if e.extra.get("seeded") else {}))
     if spec.get("noise", True) and spec.get("noise_db") is not None:
         x = x + awgn(db2pow(float(spec["noise_db"])), seed=seed)
     return x

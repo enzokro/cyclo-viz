@@ -22,7 +22,7 @@ import torch
 from ._util import TAU, bessel_j, cis_cycles
 from .alphabets import Alphabet
 from .pulses import Pulse
-from .rng import Stream
+from .rng import Stream, Wiener, seed_of
 
 
 # ---------------------------------------------------------------------------- atoms & tones
@@ -45,6 +45,26 @@ class Atom:
     stream: int = 0           # which symbol sequence of the source (Laurent pseudo-symbols, …)
     side: tuple = ()          # ((P, m), …): this atom is Bessel branch m of a period-P warp
     share: float = 1.0        # the fraction of its parent's energy it carries (for truncation only)
+    pre: Callable | None = None   # P̃ before the first phase noise
+    pn: tuple = ()            # phase-noise stages ((noises, post), …): noises = ((id, exponent, β), …),
+                              # post = the filter applied after that stage (None: nothing yet)
+
+    def _then(self, H):
+        "ft·H — and, under phase noise, H joins the latest stage's post-filter."
+        ft, out = self.ft, {}
+        out["ft"] = lambda nu: ft(nu) * H(nu)
+        if self.pn:
+            *head, (noises, post) = self.pn
+            out["pn"] = (*head, (noises, H if post is None else (lambda nu: post(nu) * H(nu))))
+        return out
+
+    def _map(self, fn, exp=1, beta=1.0):
+        "Apply a spectral change of variable to pre and every post; scale exponents and linewidths."
+        if not self.pn:
+            return {}
+        return dict(pre=fn(self.pre),
+                    pn=tuple((tuple((k, exp * e, beta * w) for k, e, w in noises), None if post is None else fn(post))
+                             for noises, post in self.pn))
 
     def mix(self, f, phase=0.0):
         return replace(self, f0=self.f0 + f, g=self.g * cmath.exp(1j * phase))
@@ -53,34 +73,51 @@ class Atom:
         return replace(self, g=self.g * c)
 
     def delay(self, d):
-        ft, tf = self.ft, self.tf
+        tf = self.tf
         return replace(self, g=self.g * cmath.exp(-1j * TAU * self.f0 * d),
-                       ft=lambda nu: ft(nu) * torch.exp(-1j * TAU * nu * d),
+                       **self._then(lambda nu: torch.exp(-1j * TAU * nu * d)),
                        tf=None if tf is None else (lambda t: tf(t - d)),
                        support=(self.support[0] + d, self.support[1] + d))
 
     def filter(self, taps):
         "Pass through Σ_i h_i·δ(t − d_i) (applied at RF, i.e. with this atom's carrier)."
-        ft, tf, f0 = self.ft, self.tf, self.f0
+        tf, f0 = self.tf, self.f0
         H = lambda nu: sum(h * torch.exp(-1j * TAU * (nu + f0) * d) for d, h in taps)
         ds = [d for d, _ in taps]
-        return replace(self, ft=lambda nu: ft(nu) * H(nu),
+        return replace(self, **self._then(H),
                        tf=None if tf is None else
                        (lambda t: sum(h * cmath.exp(-1j * TAU * f0 * d) * tf(t - d) for d, h in taps)),
                        support=(self.support[0] + min(ds), self.support[1] + max(ds)))
 
     def conjugate(self):
         ft, tf = self.ft, self.tf
+        flip = lambda h: (lambda nu: h(-nu).conj())
         return replace(self, conj=not self.conj, f0=-self.f0, g=self.g.conjugate(),
-                       ft=lambda nu: ft(-nu).conj(), tf=None if tf is None else (lambda t: tf(t).conj()),
-                       side=tuple((P, -m) for P, m in self.side))
+                       ft=flip(ft), tf=None if tf is None else (lambda t: tf(t).conj()),
+                       side=tuple((P, -m) for P, m in self.side), **self._map(flip, exp=-1))
 
     def timescale(self, a):
         ft, tf = self.ft, self.tf
-        return replace(self, T=self.T / a, f0=self.f0 * a, jitter=self.jitter / a,
-                       ft=lambda nu: ft(nu / a) / a, tf=None if tf is None else (lambda t: tf(a * t)),
-                       support=(self.support[0] / a, self.support[1] / a),
-                       side=tuple((P / a, m) for P, m in self.side))
+        out = replace(self, T=self.T / a, f0=self.f0 * a, jitter=self.jitter / a,
+                      ft=lambda nu: ft(nu / a) / a, tf=None if tf is None else (lambda t: tf(a * t)),
+                      support=(self.support[0] / a, self.support[1] / a),
+                      side=tuple((P / a, m) for P, m in self.side),
+                      **self._map(lambda h: (lambda nu: h(nu / a)), beta=a))
+        if out.pre is not None:
+            pre = out.pre
+            out = replace(out, pre=lambda nu: pre(nu) / a)
+        return out
+
+    def phase_noise(self, pid, linewidth):
+        "Multiply by e^{iφ}: a new stage, or — with no filter since the last one — the same stage."
+        if not self.pn:
+            return replace(self, pre=self.ft, pn=((((pid, 1, linewidth),), None),))
+        *head, (noises, post) = self.pn
+        if post is not None:
+            return replace(self, pn=(*self.pn, (((pid, 1, linewidth),), None)))
+        d = {k: [e, w] for k, e, w in noises}
+        d.setdefault(pid, [0, linewidth])[0] += 1
+        return replace(self, pn=(*head, (tuple((k, e, w) for k, (e, w) in d.items()), None)))
 
     def branch(self, m, eps, period, phase=0.0, bank=None, share=1.0):
         "Branch m of the warp t ↦ t + ε·sin(2πt/P + φ): the filter J_m(2π(f₀+ν)ε), then a shift by m/P."
@@ -93,28 +130,55 @@ class Atom:
 
 @dataclass(frozen=True)
 class Tone:
-    "An additive sine wave A·e^{i2πft}: the carrier of first-order cyclostationarity."
+    """An additive sine wave A·e^{i2πft}: the carrier of first-order cyclostationarity. Under phase
+    noise it is a sine wave no more: `pre` is its amplitude before the first stage, and each stage's
+    post-filter is a function of the offset δ from f."""
     f: float
     A: complex
     tag: str = ""
+    pre: complex | None = None
+    pn: tuple = ()
+
+    def _then(self, H):                                       # H(ρ) at absolute frequency ρ
+        out, f = {"A": self.A * complex(H(torch.tensor(self.f, dtype=torch.float64)))}, self.f
+        if self.pn:
+            *head, (noises, post) = self.pn
+            Hd = lambda d: H(f + d)
+            out["pn"] = (*head, (noises, Hd if post is None else (lambda d: post(d) * Hd(d))))
+        return out
 
     def mix(self, f, phase=0.0):
-        return replace(self, f=self.f + f, A=self.A * cmath.exp(1j * phase))
+        c = cmath.exp(1j * phase)
+        return replace(self, f=self.f + f, A=self.A * c, pre=None if self.pre is None else self.pre * c)
 
     def scale(self, c):
-        return replace(self, A=self.A * c)
+        return replace(self, A=self.A * c, pre=None if self.pre is None else self.pre * c)
 
     def delay(self, d):
-        return replace(self, A=self.A * cmath.exp(-1j * TAU * self.f * d))
+        return replace(self, **self._then(lambda r: torch.exp(-1j * TAU * r * d)))
 
     def filter(self, taps):
-        return replace(self, A=self.A * sum(h * cmath.exp(-1j * TAU * self.f * d) for d, h in taps))
+        return replace(self, **self._then(lambda r: sum(h * torch.exp(-1j * TAU * r * d) for d, h in taps)))
 
     def conjugate(self):
-        return replace(self, f=-self.f, A=self.A.conjugate())
+        flip = lambda h: (lambda d: h(-d).conj())
+        return replace(self, f=-self.f, A=self.A.conjugate(), pre=None if self.pre is None else self.pre.conjugate(),
+                       pn=tuple((tuple((k, -e, w) for k, e, w in n), None if p is None else flip(p)) for n, p in self.pn))
 
     def timescale(self, a):
-        return replace(self, f=self.f * a)
+        return replace(self, f=self.f * a,
+                       pn=tuple((tuple((k, e, a * w) for k, e, w in n), None if p is None else (lambda d, p=p: p(d / a)))
+                                for n, p in self.pn))
+
+    def phase_noise(self, pid, linewidth):
+        if not self.pn:
+            return replace(self, pre=self.A, pn=((((pid, 1, linewidth),), None),))
+        *head, (noises, post) = self.pn
+        if post is not None:
+            return replace(self, pn=(*self.pn, (((pid, 1, linewidth),), None)))
+        d = {k: [e, w] for k, e, w in noises}
+        d.setdefault(pid, [0, linewidth])[0] += 1
+        return replace(self, pn=(*head, (tuple((k, e, w) for k, (e, w) in d.items()), None)))
 
     def branch(self, m, eps, period, phase=0.0):
         J = float(bessel_j(abs(m), TAU * self.f * eps)[abs(m)]) * (-1 if m < 0 and m % 2 else 1)
@@ -210,6 +274,8 @@ class Process:
         (slow and deep: sidebands finer than any window) it is the plain warp, `exact=False`."""
         P = float(period)
         fn = lambda t: self(t + eps * torch.sin(TAU * torch.frac(t / P) + phase))
+        if any(z.pn for z in self.atoms + self.tones):               # a warped Wiener phase: no longer Lorentzian
+            return self._derive(fn, exact=False)
         orders = [_branch_order(a.ft, a.f0, eps, tol, max_order) for a in self.atoms]
         t_orders = [_branch_order(None, z.f, eps, tol, max_order) for z in self.tones]
         if eps == 0 or any(o is None for o in orders + t_orders):
@@ -220,6 +286,22 @@ class Process:
                       for m in range(1 - len(eta), len(eta)))
         return Process(fn, atoms, self.sources, tones, self.noise, self.exact and self.noise == 0,
                        self.real, self.name)
+
+    def phase_noise(self, linewidth: float, *, seed: int, key: int = 7777):
+        """x(t)·e^{iφ(t)} with φ a Wiener process, E[(φ(t+τ) − φ(t))²] = 2πβ|τ|: an oscillator of
+        Lorentzian linewidth β (FWHM, cycles/sample). A lag product keeps e^{i(φ(t+τ/2) ∓ φ(t−τ/2))}:
+        non-conjugate features see only the phase *difference*, E = e^{−πβ|τ|}, and survive smoothed
+        by the Lorentzian; conjugate features and spectral lines see the phase itself, which wanders
+        without bound, and vanish (in the fraction-of-time limit — a short record still shows them)."""
+        if linewidth <= 0:
+            return self
+        pid = seed_of(seed, key)
+        w = Wiener(TAU * linewidth, seed, key)
+        fn = lambda t: self(t) * torch.polar(torch.ones_like(t), w.at(t))
+        staged = any(z.pn and z.pn[-1][1] is not None for z in self.atoms + self.tones)   # a filter between
+        return Process(fn, tuple(a.phase_noise(pid, linewidth) for a in self.atoms), self.sources,  # two stages:
+                       tuple(z.phase_noise(pid, linewidth) for z in self.tones), self.noise,         # theory follows
+                       self.exact and not staged, False, self.name)                                   # one stage
 
     def iq_imbalance(self, gain_db: float = 0.0, phase_deg: float = 0.0):
         "Receiver I/Q imbalance y = K₁x + K₂x*: lets a conjugate image leak in."
