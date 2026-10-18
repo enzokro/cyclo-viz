@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 159 checks against theory, the literature and the null
+pytest                                        # 193 checks against theory, the literature and the null
 ```
 
 ---
@@ -205,6 +205,9 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   alarms. Detections are exactly the strong theoretical features. DSSS is found 14 dB under the
   noise.
 - **Devices.** MPS/CUDA results equal CPU results.
+- **Engine.** Every scene goes through every session path a browser drives on every available
+  device: snapshots, drafts, both selection branches, the fingerprint, live ticks, Fast-SC.
+  The test asserts finite output, catching plumbing bugs such as float64 reaching MPS.
 
 ## The visualizer: `cyclo_viz`
 

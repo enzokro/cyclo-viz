@@ -220,9 +220,9 @@ class Session:
         "Where along f the correlation at α is strongest (|S|: coherence alone favours band edges)."
         x, n0 = self.block
         f, S, C = scf_slice(x, alpha, 256, conj=conj, n0=n0)
-        m = S.abs()
+        m, f = S.abs().cpu(), f.cpu()                     # f is float64: MPS cannot hold it
         if conj:                             # skip the f ≈ 0 diagonal, where a component pairs with itself
-            m = torch.where(f.to(m.device).abs() < 4 / 256, torch.zeros_like(m), m)
+            m = torch.where(f.abs() < 4 / 256, torch.zeros_like(m), m)
         return float(f[int(m.argmax())])
 
     def _moments(self, x, n0, dets, arrays, S_psd):
