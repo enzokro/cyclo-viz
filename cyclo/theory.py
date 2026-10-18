@@ -78,7 +78,7 @@ def _alias_order(a) -> int:
     if key not in _LEAK_CACHE:
         nu = torch.linspace(-3, 3, 24001, dtype=torch.float64)
         e = a.ft(nu).abs() ** 2
-        out = float((e * ((nu + a.f0).abs() >= 0.5)).sum() / e.sum())
+        out = a.share * float((e * ((nu + a.f0).abs() >= 0.5)).sum() / e.sum())   # absolute leakage
         _LEAK_CACHE[key] = 0 if out < 1e-7 else 1 if out < 1e-2 else 16
     return _LEAK_CACHE[key]
 
@@ -88,14 +88,32 @@ def _q_set(r, R):
     return range(-R, R + 1)
 
 
+def _carrier(a):
+    "The atom's carrier before any periodic-warp sideband shift."
+    return a.f0 - sum(m / P for P, m in a.side)
+
+
+def _sidebands(ai, aj, conj):
+    "Sideband suffix of a pair of warp branches: α moves by (m_i ∓ m_j)/P."
+    n = {}
+    for P, m in ai.side:
+        n[P] = n.get(P, 0) + m
+    for P, m in aj.side:
+        n[P] = n.get(P, 0) + (m if conj else -m)
+    return "".join(f"{v:+d}/P" for v in n.values() if v)
+
+
 def _label(ai, aj, k, conj):
     tag = f"{ai.tag}·" if ai.tag else ""
+    same = abs(_carrier(ai) - _carrier(aj)) < 1e-12
     if conj:
-        base = "2f₀" if ai is aj or abs(ai.f0 - aj.f0) < 1e-12 else "f_i+f_j"
-        return tag + base + (f"{k:+d}/T" if k else "")
-    if ai is not aj and abs(ai.f0 - aj.f0) > 1e-12:
-        return tag + "Δf" + (f"{k:+d}/T" if k else "")
-    return tag + ("1/T" if k == 1 else "−1/T" if k == -1 else f"{k}/T")
+        base = ("2f₀" if same else "f_i+f_j") + (f"{k:+d}/T" if k else "")
+    elif not same:
+        base = "Δf" + (f"{k:+d}/T" if k else "")
+    else:
+        base = "1/T" if k == 1 else "−1/T" if k == -1 else f"{k}/T"
+    sb = _sidebands(ai, aj, conj)
+    return tag + (base if base != "0/T" or not sb else "") + sb
 
 
 def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):

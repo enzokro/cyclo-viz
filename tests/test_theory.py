@@ -27,6 +27,7 @@ CHANNELS = {
     "iq": ("qpsk-rrc", [{"type": "iq", "gain_db": 1.5, "phase_deg": 8}]),
     "doppler": ("bpsk-rrc", [{"type": "doppler", "scale_pct": 2}]),
     "cfo": ("msk", [{"type": "cfo", "offset": 0.013}]),
+    "vibration": ("bpsk-rrc", [{"type": "wobble", "depth_pct": 2.0, "period": 500}]),
 }
 
 
@@ -183,3 +184,63 @@ def test_cms_finds_bearing_fault_harmonics():
     found = [al for al, _ in cyclo.detect.peaks(a, prof, 0.0, min_sep=0.002)[:3]]
     assert sorted(round(al / 0.008) for al in found) == [1, 2, 3]
     assert all(abs(al / 0.008 - round(al / 0.008)) < 0.02 for al in found)
+
+
+def test_periodic_warp_is_cyclostationary():
+    """A vibrating platform x(t + ε·sin 2πt/P) is LPTV, so still ACS: each α grows sidebands α + n/P.
+    The estimates confirm the theory's sidebands (asymmetric ones included), and they refute the
+    theory of the same signal without the warp."""
+    x = cyclo.build(scene("vibration"))
+    x0 = cyclo.build(scene("bpsk-rrc"))
+    assert x.exact
+    s = x.render(N)
+    P = 500
+    for conj, a0 in ((False, 0.1), (True, 0.1)):
+        for n in (-2, -1, 1, 2):
+            ft = theory.features(x, GRID, conj, (a0 + n / P - 1e-9, a0 + n / P + 1e-9))[0]
+            assert ft.strength > 0.1 and normalised_error(x, s, ft) < 0.15, (conj, n)
+        main = theory.features(x0, GRID, conj, (a0 - 1e-9, a0 + 1e-9))[0]
+        assert normalised_error(x0, s, main) > 0.2, conj          # the unwarped theory is wrong
+    # the FM index is ∝ α: the conjugate feature at α = 0 does not vibrate at all
+    still = theory.features(x, GRID, True, (-1e-9, 1e-9))[0]
+    assert abs(still.strength - theory.features(x0, GRID, True, (-1e-9, 1e-9))[0].strength) < 1e-6
+
+
+def test_slow_warp_sidebands_follow_neumann():
+    """As P → ∞ at fixed ε the frequency shifts m/P vanish and Neumann's addition theorem
+    Σ_m J_{m+n}(z₁)·J_m(z₂) = J_n(z₁ − z₂) collapses the branch sum: sideband n of α carries exactly
+    J_n(2παε) times the unwarped feature, with an O(1/P) correction. An independent check of the
+    branch-pair machinery."""
+    from cyclo._util import bessel_j
+    x0 = cyclo.build({"seed": 1, "sources": CASES["bpsk-rrc"]})
+    eps, a0 = 1.6, 0.1
+    base = theory.features(x0, GRID, False, (a0 - 1e-9, a0 + 1e-9), coherence=False)[0].S
+    J = bessel_j(3, torch.tensor(2 * torch.pi * a0 * eps, dtype=torch.float64))
+
+    def deviation(P):
+        x = x0.vibrate(eps, P)
+        dev = 0.0
+        for n in range(-3, 4):
+            S = theory.features(x, GRID, False, (a0 + n / P - 1e-9, a0 + n / P + 1e-9), coherence=False)[0].S
+            Jn = float(J[abs(n)]) * (-1) ** (n % 2 if n < 0 else 0)
+            dev = max(dev, float((S - Jn * base).abs().max() / base.abs().max()))
+        return dev
+    d4, d5 = deviation(2e4), deviation(2e5)
+    assert d5 < 2e-4 and 0.08 < d5 / d4 < 0.12, (d4, d5)
+
+
+def test_vibrating_carrier_is_fm():
+    "First order: a vibrated tone is FM, lines at f + m/P with amplitudes |A·J_m(2πfε)| (Jacobi–Anger)."
+    from cyclo._util import bessel_j
+    x = cyclo.build({"seed": 0, "noise_db": -10, "sources": [{"type": "tone", "freq": 0.1, "power_db": 0}],
+                     "channel": [{"type": "wobble", "depth_pct": 2.0, "period": 500}]})
+    assert x.exact
+    J = bessel_j(4, torch.tensor(2 * torch.pi * 0.1 * 0.02 * 500 / (2 * torch.pi), dtype=torch.float64))
+    th = {round(f0 * 500) - 50: abs(A) for f0, A, _ in theory.lines(x)}
+    for m in range(-3, 4):
+        assert abs(th[m] - float(J[abs(m)].abs())) < 1e-9, m
+    found = cyclo.find_lines(x.render(N))
+    for m in range(-2, 3):
+        f0 = 0.1 + m / 500
+        best = min(found, key=lambda z: abs(z[0] - f0))
+        assert abs(best[0] - f0) < 1e-4 and abs(abs(best[1]) - th[m]) < 0.03, m

@@ -8,9 +8,9 @@ A `Process` is two things kept in lock-step:
      additive `Tone`s and a white-noise level. This is everything Gardner's formula needs to
      predict the spectral correlation exactly (see `cyclo.theory`).
 
-Every operator (mix, delay, filter, conj, timescale, +, ×) transforms both views, so theory and
-waveform can never drift apart. Operators that leave the almost-cyclostationary world (a
-non-linear time warp) simply mark the process `exact=False`.
+Every operator (mix, delay, filter, conj, timescale, vibrate, +, ×) transforms both views, so
+theory and waveform can never drift apart. Operators that leave the almost-cyclostationary world
+(a general time warp) simply mark the process `exact=False`.
 """
 import cmath
 import math
@@ -19,7 +19,7 @@ from typing import Callable
 
 import torch
 
-from ._util import TAU, cis_cycles
+from ._util import TAU, bessel_j, cis_cycles
 from .alphabets import Alphabet
 from .pulses import Pulse
 from .rng import Stream
@@ -42,6 +42,8 @@ class Atom:
     jitter: float = 0.0       # std of i.i.d. Gaussian timing jitter ε_k (samples)
     tag: str = ""
     support: tuple = (-math.inf, math.inf)   # where p̃(t) lives
+    side: tuple = ()          # ((P, m), …): this atom is Bessel branch m of a period-P warp
+    share: float = 1.0        # the fraction of its parent's energy it carries (for truncation only)
 
     def mix(self, f, phase=0.0):
         return replace(self, f0=self.f0 + f, g=self.g * cmath.exp(1j * phase))
@@ -69,13 +71,23 @@ class Atom:
     def conjugate(self):
         ft, tf = self.ft, self.tf
         return replace(self, conj=not self.conj, f0=-self.f0, g=self.g.conjugate(),
-                       ft=lambda nu: ft(-nu).conj(), tf=None if tf is None else (lambda t: tf(t).conj()))
+                       ft=lambda nu: ft(-nu).conj(), tf=None if tf is None else (lambda t: tf(t).conj()),
+                       side=tuple((P, -m) for P, m in self.side))
 
     def timescale(self, a):
         ft, tf = self.ft, self.tf
         return replace(self, T=self.T / a, f0=self.f0 * a, jitter=self.jitter / a,
                        ft=lambda nu: ft(nu / a) / a, tf=None if tf is None else (lambda t: tf(a * t)),
-                       support=(self.support[0] / a, self.support[1] / a))
+                       support=(self.support[0] / a, self.support[1] / a),
+                       side=tuple((P / a, m) for P, m in self.side))
+
+    def branch(self, m, eps, period, phase=0.0, bank=None, share=1.0):
+        "Branch m of the warp t ↦ t + ε·sin(2πt/P + φ): the filter J_m(2π(f₀+ν)ε), then a shift by m/P."
+        ft, bank = self.ft, bank or BesselBank(abs(m), self.f0, eps)
+        return replace(self, ft=lambda nu: ft(nu) * bank(m, nu),
+                       tf=None, f0=self.f0 + m / period, g=self.g * cmath.exp(1j * m * phase),
+                       side=self.side + ((period, m),), share=self.share * share,
+                       support=(self.support[0] - abs(eps), self.support[1] + abs(eps)))
 
 
 @dataclass(frozen=True)
@@ -102,6 +114,11 @@ class Tone:
 
     def timescale(self, a):
         return replace(self, f=self.f * a)
+
+    def branch(self, m, eps, period, phase=0.0):
+        J = float(bessel_j(abs(m), TAU * self.f * eps)[abs(m)]) * (-1 if m < 0 and m % 2 else 1)
+        return replace(self, f=self.f + m / period, A=self.A * J * cmath.exp(1j * m * phase),
+                       tag=self.tag + (f"{m:+d}/P" if m else ""))
 
 
 # ---------------------------------------------------------------------------- the process
@@ -181,6 +198,28 @@ class Process:
         "x(ψ(t)) for an arbitrary time warp ψ. Generally not almost-cyclostationary any more."
         return self._derive(lambda t: self(psi(t)), exact=False)
 
+    def vibrate(self, eps: float, period: float, phase: float = 0.0, tol: float = 1e-10, max_order: int = 40):
+        """x(t + ε·sin(2πt/P + φ)): a periodic time warp — a vibrating platform, an oscillating Doppler.
+
+        It is linear and periodically time-varying, so it keeps the process almost-cyclostationary.
+        By Jacobi–Anger, e^{i2πρε·sin θ} = Σ_m J_m(2πρε)·e^{imθ} at every absolute frequency ρ: the
+        warp is a bank of filters J_m(2πρε), each followed by a shift m/P. Each atom becomes its
+        branches on the same symbol source, so every cycle frequency α grows Bessel sidebands
+        α + n/P and the theory stays exact. If a branch bank of `max_order` cannot hold the warp
+        (slow and deep: sidebands finer than any window) it is the plain warp, `exact=False`."""
+        P = float(period)
+        fn = lambda t: self(t + eps * torch.sin(TAU * torch.frac(t / P) + phase))
+        orders = [_branch_order(a.ft, a.f0, eps, tol, max_order) for a in self.atoms]
+        t_orders = [_branch_order(None, z.f, eps, tol, max_order) for z in self.tones]
+        if eps == 0 or any(o is None for o in orders + t_orders):
+            return self._derive(fn, exact=self.exact and eps == 0)
+        atoms = tuple(a.branch(m, eps, P, phase, BesselBank(len(eta) - 1, a.f0, eps), eta[abs(m)])
+                      for a, eta in zip(self.atoms, orders) for m in range(1 - len(eta), len(eta)))
+        tones = tuple(z.branch(m, eps, P, phase) for z, eta in zip(self.tones, t_orders)
+                      for m in range(1 - len(eta), len(eta)))
+        return Process(fn, atoms, self.sources, tones, self.noise, self.exact and self.noise == 0,
+                       self.real, self.name)
+
     def iq_imbalance(self, gain_db: float = 0.0, phase_deg: float = 0.0):
         "Receiver I/Q imbalance y = K₁x + K₂x*: lets a conjugate image leak in."
         g, ph = 10 ** (gain_db / 20), math.radians(phase_deg)
@@ -204,6 +243,66 @@ class Process:
     def __repr__(self):
         return (f"Process({self.name or 'anonymous'}: {len(self.atoms)} atoms, {len(self.tones)} tones, "
                 f"noise={self.noise:.3g}, exact={self.exact})")
+
+
+class BesselBank:
+    """ν ↦ J_m(2π(f₀+ν)ε) for |m| ≤ M, shared by the branches of one atom: tabulated on a uniform
+    ν-grid that grows to cover every request, and read back by cubic Hermite interpolation with
+    the exact derivatives J_m′ = (J_{m−1} − J_{m+1})/2, so the error is ≤ (hc)⁴/384 ≈ 1e-12
+    (c = 2πε). Evaluating the recurrence afresh for every call would be ~30× slower."""
+
+    def __init__(self, M: int, f0: float, eps: float, hc: float = 4e-3, budget: int = 1 << 22):
+        self.M, self.f0, self.c = M, f0, TAU * eps
+        self.h = hc / max(abs(self.c), 1e-9)
+        self.budget, self.lo, self.J = budget, None, None
+
+    def _cover(self, lo, hi):
+        if self.J is not None and self.lo <= lo and hi <= self.hi:
+            return
+        if self.J is not None:
+            lo, hi = min(lo, self.lo), max(hi, self.hi)
+        lo, hi = lo - 0.25, hi + 0.25                                 # room to grow
+        n = int(math.ceil((hi - lo) / self.h)) + 2
+        if n * (self.M + 2) > self.budget:                           # too fine: coarsen gracefully
+            self.h = (hi - lo) / (self.budget // (self.M + 2) - 2)
+            n = int(math.ceil((hi - lo) / self.h)) + 2
+        nu = lo + self.h * torch.arange(n, dtype=torch.float64)
+        J = bessel_j(self.M + 1, self.c * (nu + self.f0))
+        dJ = torch.cat([-J[1:2], (J[:-2] - J[2:]) / 2]) * (self.c * self.h)   # d/dν, scaled by h
+        self.lo, self.hi, self.J, self.dJ = lo, lo + (n - 1) * self.h, J[:-1], dJ
+
+    def __call__(self, m: int, nu: torch.Tensor) -> torch.Tensor:
+        nu = torch.as_tensor(nu, dtype=torch.float64)
+        self._cover(float(nu.min()), float(nu.max()))
+        M = abs(m)
+        x = (nu - self.lo) / self.h
+        i = x.floor().long().clamp(0, self.J.shape[1] - 2)
+        t = x - i
+        t2, t3 = t * t, t * t * t
+        J, dJ = self.J[M], self.dJ[M]
+        v = ((2 * t3 - 3 * t2 + 1) * J[i] + (t3 - 2 * t2 + t) * dJ[i]
+             + (3 * t2 - 2 * t3) * J[i + 1] + (t3 - t2) * dJ[i + 1])
+        return -v if m < 0 and M % 2 else v                          # J_{−m} = (−1)^m·J_m
+
+
+def _branch_order(ft, f0, eps, tol, max_order):
+    """The energy share η_m of each branch 0…M, for the fewest branches M with Σ_{|m|>M} η_m < tol,
+    where η_m = ⟨J_m(2π(f₀+ν)ε)²⟩ over the spectrum |P̃(ν)|² (a tone if ft is None); None if more
+    than `max_order` would be needed."""
+    if ft is None:
+        z, e = torch.tensor([TAU * f0 * eps], dtype=torch.float64), torch.ones(1, dtype=torch.float64)
+    else:
+        nu = torch.linspace(-3, 3, 24001, dtype=torch.float64)
+        e = ft(nu).abs() ** 2
+        keep = e > 1e-16 * e.max()
+        nu, e = nu[keep], e[keep] / e[keep].sum()
+        z = TAU * (nu + f0) * eps
+    if float((e * z ** 2).sum()) / 2 > max_order ** 2:           # Σ_m m²·J_m(z)² = z²/2: rms order
+        return None
+    eta = bessel_j(max_order, z) ** 2 @ e
+    held = torch.cat([eta[:1], eta[:1] + 2 * torch.cumsum(eta[1:], 0)])   # energy within |m| ≤ M
+    ok = torch.nonzero(1 - held <= tol).flatten()
+    return eta[:int(ok[0]) + 1].tolist() if len(ok) else None
 
 
 # ---------------------------------------------------------------------------- primitives

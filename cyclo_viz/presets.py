@@ -61,9 +61,20 @@ PRESETS = [
                "resonance band.",
          spec={"seed": 9, "noise_db": -6, "n": 131072, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]},
          view={"alpha_max": 0.05, "n": 131072}),
+    dict(id="vibration", title="Vibrating platform", tagline="Cycle frequencies grow FM sidebands",
+         story="The receiver shakes, so time itself is warped: t + ε·sin(2πt/P). That is a linear periodically "
+               "time-varying system, so the signal stays cyclostationary, but every cycle frequency α grows "
+               "Bessel sidebands at α ± n/P, with FM index ≈ α·D·P. Higher α, wider comb: the conjugate feature "
+               "at 2f₀ + 1/T spreads twice as far as the one at 1/T, and the one at α = 0 does not move.",
+         spec={"seed": 13, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}],
+             "channel": [{"type": "wobble", "depth_pct": 4.0, "period": 250}]},
+         view={"alpha_max": 0.25}),
     dict(id="doppler", title="Doppler breathing", tagline="Press play",
-         story="An oscillating time warp makes the cycle frequencies themselves move — the signal is no "
-               "longer almost-cyclostationary (Napolitano's generalised territory). Watch it live.",
+         story="The same warp, slowed to a period of 2¹⁹ samples. Strictly it is still cyclostationary: each α "
+               "is a comb of Bessel sidebands. But they are 1/P ≈ 2·10⁻⁶ apart, finer than any window can "
+               "resolve, so what you see is the instantaneous cycle frequency α·(1 + D·cos 2πt/P) sweeping. "
+               "Line spectrum or instantaneous frequency: the FM duality, for cycle frequencies.",
          spec={"seed": 10, "noise_db": -10, "sources": [
              {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}],
              "channel": [{"type": "wobble", "depth_pct": 3.0, "period": 2 ** 19}]},

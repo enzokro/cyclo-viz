@@ -1,10 +1,12 @@
 """Channel operators: what happens between transmitter and receiver.
 
-All of them except `wobble` keep the process almost-cyclostationary (and its theory exact):
-a carrier offset slides every feature; multipath reshapes S^α(f) but never moves α; a constant
-Doppler scale stretches every cycle frequency; I/Q imbalance leaks a conjugate image. A
-time-varying Doppler (`wobble`) makes the cycle frequencies themselves breathe — the signal is
-no longer ACS (Napolitano's generalised almost-cyclostationary territory).
+All of them keep the process almost-cyclostationary: a carrier offset slides every feature;
+multipath reshapes S^α(f) but never moves α; a constant Doppler scale stretches every cycle
+frequency; I/Q imbalance leaks a conjugate image. An oscillating Doppler (`wobble`) is a
+periodic time warp, hence linear and periodically time-varying: every cycle frequency α grows FM
+sidebands α + n/P. When P is long the sidebands are finer than any window can resolve, and what
+you see instead is the instantaneous cycle frequency α·(1 + D·cos 2πt/P) breathing — one
+phenomenon, seen as a line spectrum or as an instantaneous frequency, exactly like FM.
 """
 import cmath
 import math
@@ -39,12 +41,13 @@ def doppler(x, scale_pct):
 
 @channel("wobble", "Oscillating Doppler",
          [P("depth_pct", 0.5, "Depth", lo=0.0, hi=5.0, step=0.01, unit="%"),
-          P("period", 2 ** 16, "Period", lo=1024, hi=2 ** 20, log=True, unit="samples")],
-         doc="Time warp ψ(t) = t + (D/2πν)·sin(2πνt): the instantaneous time-scale 1 + D·cos(2πνt) "
-             "makes cycle frequencies oscillate — not ACS any more. Watch it live.")
+          P("period", 2 ** 16, "Period", lo=64, hi=2 ** 20, log=True, unit="samples")],
+         doc="Time warp ψ(t) = t + (DP/2π)·sin(2πt/P), instantaneous time-scale 1 + D·cos(2πt/P). Each "
+             "cycle frequency α grows Bessel sidebands α + n/P (FM index ≈ αDP). Short P: you see the "
+             "comb. Long P: the comb is too fine to resolve and α breathes instead — press play.")
 def wobble(x, depth_pct, period):
-    D, nu = depth_pct / 100, 1 / period
-    return x.warp(lambda t: t + D / (2 * math.pi * nu) * torch.sin(2 * math.pi * nu * t))
+    D = depth_pct / 100
+    return x.vibrate(D * period / (2 * math.pi), period)
 
 
 @channel("iq", "I/Q imbalance",

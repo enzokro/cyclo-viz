@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 79 checks against theory, the literature and the null
+pytest                                        # 83 checks against theory, the literature and the null
 ```
 
 ---
@@ -43,7 +43,7 @@ scrolls, the FAM integrates over a sliding window, and the probe and the moments
 you watch features condense out of the noise as `Δt·Δf` grows. Change a parameter mid-stream and
 the stream simply continues with the new signal.
 
-Thirteen curated scenes tell the field's classic stories:
+Fourteen curated scenes tell the field's classic stories:
 
 - BPSK
 - QPSK (no conjugate features)
@@ -55,7 +55,8 @@ Thirteen curated scenes tell the field's classic stories:
 - two signals in one band
 - AM (first-order cyclostationarity)
 - a bearing fault (Antoni)
-- an oscillating Doppler that makes cycle frequencies breathe (non-ACS)
+- a vibrating platform: every cycle frequency grows FM (Bessel) sidebands
+- the same warp slowed down, so the cycle frequencies breathe instead
 - I/Q imbalance
 - stationary noise (the null hypothesis)
 
@@ -115,8 +116,12 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   transforms the waveform *and* its atoms together. So `cyclo.theory` predicts the exact SCF of
   anything you compose with one formula, Gardner's PAM formula, generalized to atom pairs that
   share a symbol source. It handles discrete-time aliasing, carrier offsets, multipath, Doppler
-  scaling, I/Q imbalance and timing jitter. An operator that leaves almost-cyclostationarity (an
-  oscillating time warp) marks the process `exact=False`.
+  scaling, I/Q imbalance and timing jitter. A periodic time warp `vibrate(ε, P)` is linear and
+  periodically time-varying, so it stays exact too: by Jacobi–Anger it is a bank of filters
+  `J_m(2πρε)` (ρ the absolute frequency) followed by shifts `m/P`, so each atom becomes its Bessel
+  branches on one symbol source and every α grows sidebands `α + n/P`. An operator that really
+  leaves almost-cyclostationarity (a general warp, or a periodic one too slow and deep for a
+  bounded branch bank) marks the process `exact=False`.
 - **Theory of what is generated.** Truncated pulses (RRC, RC, Gaussian) take their spectra from
   the truncated, tapered waveform itself, not the ideal formula, so theory and signal never
   disagree.
@@ -142,9 +147,10 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Primitives.** Pulses are Fourier pairs with energy T. Symbol cumulants match the literature
   (BPSK C₄₂ = −2, QPSK −1, 16QAM −0.68, C₆₃ = 16 / 4 / 2.08). m-sequences are maximal. Signals
   render identically in any window order, ten billion samples deep.
-- **Theory against estimators.** Twelve scenarios cover rect aliasing, MSK, DSSS, OOK, jittered
-  impacts, cochannel, multipath, I/Q imbalance, Doppler and CFO. In each, the TSM slice matches the
-  window-smoothed exact theory to within about 4.7σ, in coherence units, for every strong feature.
+- **Theory against estimators.** Thirteen scenarios cover rect aliasing, MSK, DSSS, OOK, jittered
+  impacts, cochannel, multipath, I/Q imbalance, Doppler, CFO and vibration. In each, the TSM slice
+  matches the window-smoothed exact theory to within about 4.7σ, in coherence units, for every
+  strong feature.
   Further checks:
   - PSD matches, spectral lines included.
   - OFDM's cyclic-prefix features match.
@@ -152,6 +158,10 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   - First-order lines match.
   - Cyclic cumulants match theory.
   - CMS finds bearing-fault harmonics.
+  - A vibrating platform's Bessel sidebands, asymmetric ones included, are confirmed by the
+    estimates, which also refute the same signal's theory without the warp. As P → ∞ the sidebands
+    converge to Neumann's addition theorem, `J_n(2παε)` times the unwarped feature, at the
+    predicted O(1/P) rate. A vibrated carrier is FM: lines at `f + m/P` with amplitudes `|J_m(2πfε)|`.
   - FAM, SSCA and TSM agree with each other.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false

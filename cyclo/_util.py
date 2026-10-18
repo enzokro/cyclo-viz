@@ -76,3 +76,34 @@ def db2amp(p_db: float) -> float:
 
 def db2pow(p_db: float) -> float:
     return 10 ** (p_db / 10)
+
+
+def bessel_j(M: int, z) -> torch.Tensor:
+    """J_0(z) … J_M(z) for real z of any shape, float64 → (M+1, *z.shape).
+
+    Miller's backward recurrence J_{k−1} = (2k/z)·J_k − J_{k+1}, started far above both M and |z|
+    and normalised by J_0 + 2·Σ_k J_{2k} = 1: stable for every order and argument, accurate to
+    ~1e-16 (torch.special only offers J_0 and J_1, and those to ~4e-7 in float64)."""
+    z = torch.as_tensor(z, dtype=torch.float64)
+    a = z.abs()
+    top = max(M, math.ceil(float(a.max())) if a.numel() else 0)
+    K = 2 * ((top + 24 + int(math.sqrt(48 * (top + 1)))) // 2)
+    safe = torch.where(a > 0, a, torch.ones_like(a))
+    tiny, one = a.new_tensor(1e-100), a.new_tensor(1.0)          # float64 (a bare 1e-100 is float32: 0)
+    out = torch.zeros((M + 1,) + a.shape, dtype=torch.float64)
+    nxt, cur, norm = torch.zeros_like(a), torch.full_like(a, 1e-200), torch.zeros_like(a)
+    for k in range(K, 0, -1):
+        if k <= M:
+            out[k] = cur
+        if k % 2 == 0:
+            norm = norm + 2 * cur
+        nxt, cur = cur, (2 * k / safe) * cur - nxt
+        big = cur.abs() > 1e100
+        if bool(big.any()):
+            s = torch.where(big, tiny, one)
+            cur, nxt, norm, out = cur * s, nxt * s, norm * s, out * s
+    out[0] = cur
+    out = out / (norm + cur)
+    order = torch.arange(M + 1, dtype=torch.float64).reshape((-1,) + (1,) * a.dim())
+    out = torch.where(a > 0, out, (order == 0).to(torch.float64))
+    return out * torch.where(z < 0, -one, one) ** order          # J_m(−z) = (−1)^m·J_m(z)

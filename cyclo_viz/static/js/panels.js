@@ -95,14 +95,20 @@ export class CycleProfile {
     const dets = (conj ? d.dC : d.dN).filter((q) => q.alpha >= ax.x[0] && q.alpha <= ax.x[1]);
     const placed = [];
     ctx.font = `10px ${MONO}`;
+    const hits = (x, ty, w) => placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 && Math.abs(p.y - ty) < 11);
     for (const q of [...dets].sort((a, b) => b.strength - a.strength)) {
       const x = ax.X(q.alpha), y = ax.Y(Math.min(q.strength, ax.y[1]));
       ctx.fillStyle = DT; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
-      const text = q.label ? (d.multi ? q.label : q.label.replace(/^[^·]*·/, "")) : fmtA(q.alpha);
-      const w = ctx.measureText(text).width + 6;
-      let ty = y - 9;
-      for (let tries = 0; tries < 4 && placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 && Math.abs(p.y - ty) < 11); tries++) ty -= 11;
-      if (ty < ax.R.y + 4 || placed.length > 9) continue;
+      const fit = (text) => {                                  // the lowest free slot above the dot, if any
+        const w = ctx.measureText(text).width + 6;
+        for (let ty = y - 9, tries = 0; tries < 4; tries++, ty -= 11) if (!hits(x, ty, w)) return { text, w, ty };
+        return null;
+      };
+      const full = q.label ? (d.multi ? q.label : q.label.replace(/^[^·]*·/, "")) : fmtA(q.alpha);
+      const side = full.match(/[+-]\d+\/P$/);                  // a crowded sideband keeps just "+n/P"
+      const spot = fit(full) || (side && fit(side[0]));
+      if (!spot || spot.ty < ax.R.y + 4 || placed.length > 9) continue;
+      const { text, w, ty } = spot;
       placed.push({ x, y: ty, w });
       ctx.textAlign = "center"; ctx.textBaseline = "bottom";
       haloText(ctx, text, clamp(x, ax.R.x + w / 2, ax.R.x + ax.R.w - w / 2), ty + 4, q.label ? "#e8e4c4" : "#a3a9b8");
