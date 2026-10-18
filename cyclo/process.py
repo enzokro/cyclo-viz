@@ -320,7 +320,7 @@ class Process:
         atoms = tuple(a.scale(k1) for a in self.atoms) + tuple(a.conjugate().scale(k2) for a in self.atoms)
         tones = tuple(z.scale(k1) for z in self.tones) + tuple(z.conjugate().scale(k2) for z in self.tones)
         return Process(fn, atoms, self.sources, tones, self.noise * (abs(k1) ** 2 + abs(k2) ** 2),
-                       self.exact, False, self.name)
+                       self.exact and (self.noise == 0 or k2 == 0), False, self.name)   # noise turns improper
 
     # -- rendering -----------------------------------------------------------------------
     def render(self, n: int, n0: int = 0, device=None, block: int = 1 << 14) -> torch.Tensor:

@@ -244,3 +244,13 @@ def test_vibrating_carrier_is_fm():
         f0 = 0.1 + m / 500
         best = min(found, key=lambda z: abs(z[0] - f0))
         assert abs(best[0] - f0) < 1e-4 and abs(abs(best[1]) - th[m]) < 0.03, m
+
+
+def test_improper_noise_is_flagged():
+    """White noise through I/Q imbalance is improper: E[y·y] = 2K₁K₂·N, a conjugate feature at α = 0
+    that a PSD level cannot express. The estimate shows it, so the process must not claim exactness."""
+    noise = cyclo.build({"seed": 2, "sources": [], "noise_db": 0})
+    y = noise.iq_imbalance(2.0, 10.0)
+    S = cyclo.scf_slice(y.render(1 << 16), 0.0, 256, conj=True)[1]
+    assert float(S.abs().mean()) > 0.3 and not y.exact
+    assert noise.iq_imbalance(0.0, 0.0).exact                          # K₂ = 0: still proper
