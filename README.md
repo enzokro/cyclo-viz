@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 215 checks against theory, the literature and the null
+pytest                                        # 216 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)

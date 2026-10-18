@@ -159,6 +159,10 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
     "The FAM pipeline, one block of channel pairs at a time: yields (Z, C, flat grid index, ok)."
     Np = nchan
     L = Np // 4
+    if len(x) < 2 * Np:
+        raise ValueError(f"FAM with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
+    if x.dtype == torch.complex128:                        # the plane is accumulated in complex64
+        x = x.to(torch.complex64)
     P = frames_ or 2 ** int(math.floor(math.log2((len(x) - Np) // L + 1)))
     x = x[: (P - 1) * L + Np]
     X, fk, _ = stft(x, Np, L, window, n0=n0, absolute=True)
@@ -306,6 +310,8 @@ def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None):
     times x*(n) (or x(n)), then one long FFT over n. Strip k covers α = f_k + q/N at
     f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan averages."""
     Np, c = nchan, nchan // 2
+    if len(x) < 2 * Np:
+        raise ValueError(f"SSCA with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
     N = N or 2 ** int(math.floor(math.log2(len(x) - Np)))
     seg = x[: N + Np - 1]
     X, fk, _ = stft(seg, Np, 1, window, n0=n0, absolute=True)

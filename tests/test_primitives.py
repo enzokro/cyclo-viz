@@ -96,3 +96,16 @@ def test_msk_has_constant_envelope(n0):
     "Exact constant envelope — also ten billion samples in, which needs float64 pulse timing."
     s = cyclo.build({"seed": 0, "sources": [{"type": "offset", "rate": 0.0917, "carrier": 0.02}]}).render(5000, n0)
     assert float((s.abs() - 1).abs().max()) < 1e-6
+
+
+def test_estimators_state_their_limits():
+    """A record shorter than one frame is refused in words (it once surfaced as 'math domain error'),
+    and any complex dtype is accepted (complex128 once crashed FAM's accumulation)."""
+    short = torch.randn(50, dtype=torch.complex64)
+    for fn in (lambda v: cyclo.psd(v, 256), lambda v: cyclo.scf_slice(v, 0.1, 256), lambda v: cyclo.fam(v, 64),
+               lambda v: cyclo.ssca(v, 64), lambda v: cyclo.fast_sc(v, 128), lambda v: cyclo.cms(v, 128),
+               lambda v: cyclo.search(v, 64)):
+        with pytest.raises(ValueError, match="samples"):
+            fn(short)
+    x = torch.randn(1 << 14, dtype=torch.complex128, generator=torch.Generator().manual_seed(0))
+    assert torch.allclose(cyclo.fam(x, 32).C, cyclo.fam(x.to(torch.complex64), 32).C)

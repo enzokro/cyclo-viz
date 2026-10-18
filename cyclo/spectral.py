@@ -16,6 +16,8 @@ from ._util import centered_freqs, window as make_window
 
 def frames(x: torch.Tensor, n: int, hop: int) -> torch.Tensor:
     "(…, M, n) view of overlapping frames."
+    if x.shape[-1] < n:
+        raise ValueError(f"a record of {x.shape[-1]} samples is shorter than one {n}-sample frame")
     return x.unfold(-1, n, hop)
 
 
