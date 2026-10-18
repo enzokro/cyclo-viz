@@ -160,7 +160,8 @@ function onLive(meta, A) {
   const n = A.psd.data.length, f = new Float32Array(n);
   for (let i = 0; i < n; i++) f[i] = (i - n / 2) / n;
   chan.setPSD(f, A.psd.data, null);
-  if (A.nc_cdp && cdp.data) cdp.set({ ...cdp.data, nc: A.nc_cdp.data, c: A.c_cdp.data });
+  if (A.nc_cdp && cdp.data) cdp.set({ ...cdp.data, nc: A.nc_cdp.data, c: A.c_cdp.data,
+    thN: meta.nc_threshold ?? cdp.data.thN, thC: meta.c_threshold ?? cdp.data.thC });   // the live plane's own guide
   if (A.probe_z) probe.push(A.probe_z.data, A.probe_mean.data, A.probe_count.data[0]);
   if (A.nc_caf) moments.liveR(A.nc_caf.data);
   stats(S.snap?.meta, meta);

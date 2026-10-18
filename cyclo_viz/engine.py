@@ -381,6 +381,7 @@ class Session:
                                 profile_bins=1024, n0=seg_n0)
                 arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
                 arrays[f"{key}_cdp"] = img["profile"]
+                meta[f"{key}_threshold"] = fam_guide(img, A["pfa"])      # this frame's own H₀ level
             meta["resolution"] = dict(df=1 / LIVE_NCHAN, dalpha=1 / (Pf * Lh), dt=Pf * Lh, K=Pf / 4)
 
         # probe and cyclic autocorrelations, accumulated since the last reset
