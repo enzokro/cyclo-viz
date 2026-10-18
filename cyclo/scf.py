@@ -22,13 +22,16 @@ reliability needs Δt·Δf ≫ 1 — Gardner's resolution product):
              (Brown & Loomis 1993) — the workhorse for blind cycle-frequency search
   cms        cyclic modulation spectrum (Antoni): the spectrum of each band's squared envelope,
              the fast low-α estimator used for machinery diagnostics
+  fast_sc    Fast Spectral Correlation (Antoni, Xin & Hamzaoui 2017): the cyclic modulation
+             spectra of every pair of channels p bins apart, each equalised for its offset from
+             the strip centre p·Δf — the whole plane at α-resolution 1/N for the cost of P CMSs
 """
 import math
 from dataclasses import dataclass
 
 import torch
 
-from ._util import ramp, window as make_window
+from ._util import cis_cycles, ramp, window as make_window
 from .spectral import frames, stft
 
 
@@ -300,3 +303,110 @@ def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0):
     alpha = qa.to(torch.float64) / (M * hop)
     return Plane(Z.to(torch.complex64), C, alpha[:, None], f[None, :], False, "cms", 1 / nfft,
                  1 / (M * hop), M * hop, M * hop / nfft)
+
+
+_FSC_STRIPS = {}
+
+
+def _fsc_strip(Nw, conj, p):
+    "Channel pairs (k₁, k₂) of strip p: k₁ − k₂ = p (non-conjugate) or k₁ + k₂ − Nw = p. Cached."
+    key = (Nw, conj, p)
+    if key not in _FSC_STRIPS:
+        if conj:
+            k1 = torch.arange(max(0, p + 1), min(Nw - 1, p + Nw) + 1)
+            k2 = p + Nw - k1
+        else:
+            k2 = torch.arange(max(0, -p), min(Nw, Nw - p))
+            k1 = k2 + p
+        _FSC_STRIPS[key] = (k1, k2)
+    return _FSC_STRIPS[key]
+
+
+def _fsc_pairs(Nw, conj, lo, hi):
+    "All pairs of the strips whose α-band [p/Nw − Δf/2, p/Nw + Δf/2) meets [lo, hi), with their p."
+    ps = [p for p in (range(-Nw, Nw - 1) if conj else range(-(Nw - 1), Nw))
+          if (p + 0.5) / Nw > lo and (p - 0.5) / Nw < hi]
+    if not ps:
+        raise ValueError(f"no Fast-SC strip meets α ∈ [{lo}, {hi})")
+    k1, k2 = zip(*(_fsc_strip(Nw, conj, p) for p in ps))
+    pp = torch.cat([torch.full_like(a, p) for a, p in zip(k1, ps)])
+    return torch.cat(k1), torch.cat(k2), pp
+
+
+def fast_sc(x, nchan=128, conj=False, hop=None, window="hann", alpha_range=None, pad=4, n0=0,
+            twin="hamming", alphas=None, equalise=True, block=1024):
+    """Fast Spectral Correlation (Antoni, Xin & Hamzaoui 2017): the (f, α) plane, strip by strip.
+
+    Channelize with an Nw-point window w at hop R on absolute time (frame starts s_i). For a pair
+    of channels at ν₁, ν₂ (strip centre a = ν₁ ∓ ν₂ = p/Nw, f = (ν₁ ± ν₂)/2) the frame products
+    Z_i = X_i(ν₁)·X_i^(*)(ν₂) carry each cycle frequency α as e^{i2π(α−a)s_i}, so an FFT over
+    frames at δ = α − a resolves it, with expectation
+
+        Σ_i g_i Z_i e^{−i2πδ s_i}  →  ∫ S^α(λ)·K_δ(f − λ) dλ,   K_δ(μ) = W(μ − δ/2)·W*(μ + δ/2),
+
+    (the same kernel for the conjugate SCF, w being real). K_δ integrates to
+    R_w(δ) = Σ_n w[n]²·e^{i2πδn}: the strip's response falls (and turns: |δ| ≤ Δf/2 rotates it by
+    up to 90°, the frame-start reference) away from its centre. Dividing by R_w(δ) — Antoni's
+    equalisation — makes every cell an unbiased Welch-normalised S^α(f) for any |δ| ≤ Δf/2, so the
+    strips tile the α axis. Δf = 1/Nw, α-resolution 1/(I·R) ≈ 1/N (sampled `pad`× finer),
+    Δt·Δf ≈ N/Nw. `alphas` evaluates exactly at given cycle frequencies (one DFT over frames
+    each) instead of the FFT grid; `equalise=False` returns the raw strips (for comparison)."""
+    Nw = nchan
+    R = hop or Nw // 4
+    assert R <= Nw, "the frame FFT must reach |δ| = Δf/2: hop ≤ nchan"
+    X, fk, starts = stft(x, Nw, R, window, n0=n0, absolute=True)
+    I, dev = X.shape[0], x.device
+    w = make_window(window, Nw, dev)
+    w2 = (w ** 2).sum()
+    g = make_window(twin, I, dev)
+    g = g / g.sum()
+    S0 = (X.abs() ** 2).mean(0) / w2                                   # Welch PSD at channel centres
+    w64sq = w.cpu().double() ** 2
+    Rw = lambda d: (w64sq[None, :] * cis_cycles(d[:, None] * torch.arange(Nw, dtype=torch.float64))).sum(1)
+
+    if alphas is None:
+        rng = alpha_range or ((-1.0, 1.0) if conj else (0.0, 1.0))
+        k1, k2, pp = _fsc_pairs(Nw, conj, *rng)
+        M = 1 << int(math.ceil(math.log2(pad * I)))
+        Q = int(M * R // (2 * Nw))
+        q = torch.arange(-Q, Q)
+        delta = q.to(torch.float64) / (M * R)
+        ref = (-((q * n0) % (M * R)).to(torch.float64) / (M * R))          # e^{−i2πδ·n0}, exact
+        eq = cis_cycles(ref) / (Rw(delta) if equalise else w64sq.sum())
+        eq = eq.to(torch.complex64).to(dev)[:, None]
+        rows = (q % M).to(dev)
+        S = torch.empty(2 * Q, len(k1), dtype=torch.complex64, device=dev)
+        for b in range(0, len(k1), block):
+            a_, b_ = k1[b:b + block].to(dev), k2[b:b + block].to(dev)
+            Y = X[:, a_] * (X[:, b_] if conj else X[:, b_].conj()) * g[:, None]
+            S[:, b:b + block] = torch.fft.fft(Y, n=M, dim=0)[rows] * eq
+        alpha = (pp.to(torch.float64) / Nw)[None, :] + delta[:, None]
+    else:                                                              # exact: one strip per α
+        alphas = torch.as_tensor(alphas, dtype=torch.float64).flatten()
+        Ss, As, idx = [], [], []
+        si = starts.to(torch.float64)
+        for al in alphas.tolist():
+            p = round(al * Nw)
+            k1, k2 = _fsc_strip(Nw, conj, p)
+            d = torch.tensor([al - p / Nw], dtype=torch.float64)
+            e = cis_cycles(-d * si) * g.cpu().double()
+            e = (e / (Rw(d)[0] if equalise else w64sq.sum())).to(torch.complex64).to(dev)
+            a_, b_ = k1.to(dev), k2.to(dev)
+            Ss.append(e @ (X[:, a_] * (X[:, b_] if conj else X[:, b_].conj())))
+            As.append(torch.full((len(k1),), al, dtype=torch.float64))
+            idx.append((k1, k2))
+        S, alpha = torch.cat(Ss), torch.cat(As)
+        k1, k2 = (torch.cat(v) for v in zip(*idx))
+    nu1, nu2 = fk[k1], fk[k2]
+    f = ((nu1 - nu2) / 2 if conj else (nu1 + nu2) / 2)
+    f = f[None, :] if alphas is None else f
+    A32, F32 = alpha.to(torch.float32).to(dev), f.to(torch.float32).to(dev)
+    f2 = A32 / 2 - F32 if conj else F32 - A32 / 2
+
+    def S0_at(fr):                                                     # periodic linear interpolation
+        u = (fr + 0.5) * Nw
+        j0 = torch.floor(u).long()
+        t = u - j0
+        return S0[j0 % Nw] * (1 - t) + S0[(j0 + 1) % Nw] * t
+    C = _coherence(S, S0_at(F32 + A32 / 2), S0_at(f2), 1e-4 * S0.max())
+    return Plane(S, C, A32, F32, conj, "fast-sc", 1 / Nw, 1 / (I * R), I * R, I * R / Nw)

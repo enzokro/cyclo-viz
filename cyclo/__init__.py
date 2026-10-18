@@ -8,7 +8,7 @@ Layers (each builds only on the ones above it):
                              tracking the PAM 'atoms' they are made of
   signals, channel, spec     recipes (PSK, MSK, OFDM, DSSS, AM, impacts …), channel operators,
                              and declarative specs → Process
-  spectral, scf, caf, hos    estimators: channelizers, SCF/coherence (TSM, FSM, FAM, SSCA, CMS),
+  spectral, scf, caf, hos    estimators: channelizers, SCF/coherence (TSM, FSM, FAM, SSCA, CMS, Fast-SC),
                              cyclic moments, cyclic cumulants
   detect, theory             blind cycle-frequency search, and the exact theory to check it all
 
@@ -22,13 +22,13 @@ from .detect import search, threshold
 from .hos import cyclic_cumulants
 from .process import Atom, Process, Tone, awgn, const, pam, pam_train
 from .pulses import make_pulse
-from .scf import Plane, cms, fam, scf_fsm, scf_slice, ssca
+from .scf import Plane, cms, fam, fast_sc, scf_fsm, scf_slice, ssca
 from .spec import SOURCES, CHANNELS, build, schema
 from .spectral import psd, stft
 
 __all__ = [
     "Atom", "Process", "Tone", "Plane", "ALPHABETS", "SOURCES", "CHANNELS",
     "alphabet", "awgn", "build", "caf", "cms", "const", "cyclic_autocorrelation", "cyclic_cumulants",
-    "cyclic_mean", "fam", "find_lines", "get_device", "make_pulse", "pam", "pam_train", "psd",
+    "cyclic_mean", "fam", "fast_sc", "find_lines", "get_device", "make_pulse", "pam", "pam_train", "psd",
     "schema", "scf_fsm", "scf_slice", "search", "ssca", "stft", "threshold", "theory", "tv_autocorr",
 ]
