@@ -161,7 +161,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   - A vibrating platform's Bessel sidebands, asymmetric ones included, are confirmed by the
     estimates, which also refute the same signal's theory without the warp. As P → ∞ the sidebands
     converge to Neumann's addition theorem, `J_n(2παε)` times the unwarped feature, at the
-    predicted O(1/P) rate. A vibrated carrier is FM: lines at `f + m/P` with amplitudes `|J_m(2πfε)|`.
+    predicted O(1/P) rate.
+  - A vibrated carrier is FM: lines at `f + m/P` with amplitudes `|J_m(2πfε)|`.
   - FAM, SSCA and TSM agree with each other.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
