@@ -31,7 +31,7 @@ from dataclasses import dataclass
 
 import torch
 
-from ._util import cis_cycles, ramp, window as make_window
+from ._util import cis_cycles, cumsum, ramp, window as make_window
 from .spectral import frames, stft
 
 
@@ -110,7 +110,7 @@ def _smooth_circ(z, L):
         return z
     n = z.shape[-1]
     zz = torch.cat([z[..., -(L // 2):], z, z[..., : L - L // 2]], -1)
-    c = torch.cumsum(zz, -1)
+    c = cumsum(zz, -1)
     c = torch.cat([torch.zeros_like(c[..., :1]), c], -1)
     return (c[..., L: L + n] - c[..., :n]) / L
 

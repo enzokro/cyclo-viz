@@ -60,6 +60,13 @@ def window(name: str, n: int, device=None) -> torch.Tensor:
     return w.to(torch.float32).to(device)
 
 
+def cumsum(z: torch.Tensor, dim: int) -> torch.Tensor:
+    "torch.cumsum that also runs on MPS for complex z (summing real and imaginary parts apart)."
+    if z.is_complex():
+        return torch.complex(torch.cumsum(z.real, dim), torch.cumsum(z.imag, dim))
+    return torch.cumsum(z, dim)
+
+
 def centered_freqs(n: int) -> torch.Tensor:
     "Bin frequencies of an fftshift-ed n-point DFT: (k − n//2)/n."
     return (torch.arange(n, dtype=torch.float64) - n // 2) / n

@@ -18,7 +18,7 @@ import torch
 
 import cyclo
 from cyclo import theory
-from cyclo._util import ramp, window as make_window
+from cyclo._util import cumsum, ramp, window as make_window
 from cyclo.caf import _exp_matrix
 from cyclo.scf import fam_image, scf_slice
 from cyclo.spec import Param, build
@@ -338,7 +338,7 @@ class Session:
         X2 = _demodulate(x, f2, nfft, nfft // 2, n0)
         p = torch.sqrt((X1.abs() ** 2).mean() * (X2.abs() ** 2).mean()).clamp(min=1e-20)
         z = X1 * (X2 if conj else X2.conj()) / p
-        mean = torch.cumsum(z, 0) / torch.arange(1, len(z) + 1, device=z.device)
+        mean = cumsum(z, 0) / torch.arange(1, len(z) + 1, device=z.device)
         stride = max(1, len(z) // 2048)
         return z[::stride], mean[::stride], len(z)
 

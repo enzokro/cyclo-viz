@@ -13,6 +13,10 @@ python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device
 pytest                                        # 193 checks against theory, the literature and the null
 ```
 
+Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
+backends before 2.10 either lack ops the estimators use or, on 2.7–2.9, silently return wrong
+detection statistics; the device tests catch both.
+
 ---
 
 ## The idea in one paragraph
