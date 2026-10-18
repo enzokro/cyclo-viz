@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 219 checks against theory, the literature and the null
+pytest                                        # 226 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -74,6 +74,7 @@ Layered so that each module only builds on the ones before it:
 
 ```
 pulses, alphabets, rng     pulse shapes with their spectra · symbol statistics · counter-based streams, walks, Wiener paths
+io                         recorded signals in the CSP Blog's .tim format (read_tim, write_tim)
 process                    signals as functions of continuous time + the PAM "atoms" they are made of
 cpm                        continuous-phase modulation and Laurent's decomposition
 signals, channel, spec     recipes · channel operators · declarative specs → Process
@@ -219,7 +220,11 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Blind estimation.** Over 32 constellation, pulse and carrier cases, f₀ and 1/T are within a
   bound that keeps ±2/T harmonics within 1%. The blind cumulants match theory at the true cycle
   frequencies. A 1/N rate error measurably collapses them. Noise and OFDM are refused. With two
-  signals in one band, the rate and carrier belong to the same one.
+  signals in one band, the rate and carrier belong to the same one. Rect OQPSK takes its carrier
+  from x⁴'s tone, not from the weak x² lines the bandpass puts on a lattice; a line exactly at
+  Nyquist is found (8PSK's x⁸ has one).
+- **Recorded signals.** `.tim` files round-trip bit for bit in the published byte layout, and
+  malformed ones are refused in words.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
   alarms. Detections are exactly the strong theoretical features, each explained by one, with no

@@ -10,15 +10,17 @@ which is the maximum-likelihood frequency estimate of a sine wave in noise:
            is m/T for a small m, and the smallest detection it is a multiple of is 1/T. It is
            refined on the lag products x(t+τ)·x*(t) at the lags where |R^α(τ)| is largest.
   carrier  n-th order. xⁿ carries additive sine waves at n·f₀ + k/T as soon as E[aⁿ] ≠ 0: n = 2
-           for BPSK/ASK, 4 for QPSK/QAM, 8 for 8PSK. Take the smallest n with significant lines
-           (Exp(1)-calibrated against the running-median floor of its periodogram), refine them,
+           for BPSK/ASK, 4 for QPSK/QAM/OQPSK, 8 for 8PSK. Take the n whose strongest line is the
+           most significant (λ against the running-median floor of its periodogram), refine them,
            and take n·f₀ as the centre about which they are symmetric (a symmetric pulse makes the
            line set symmetric; usually the centre is itself the strongest line, but for MSK the
-           lines sit at 2f₀ ± R_b/2 with nothing at 2f₀). Resolve the n-fold ambiguity
-           f₀ = (centre + j)/n with the centre of the signal band.
+           lines sit at 2f₀ ± R_b/2 with nothing at 2f₀). On the circle the centre is known only
+           up to its antipode, c + ½, and n·f₀ up to n: resolve f₀ = (c + h + j)/n, h ∈ {0, ½},
+           with the centre of the signal band.
 
 Out-of-band noise only hurts a power-law nonlinearity, so both work on the signal band, found
-from the PSD and cut out by an FFT mask — an LTI filter, which moves no cycle frequency. The
+from the PSD and cut out by an FFT mask — an LTI filter, which moves no cycle frequency — made
+symmetric about the band centre, so that it weights the mirror lines of xⁿ alike. The
 fingerprint itself is then measured on the unfiltered signal.
 """
 import math
@@ -49,14 +51,18 @@ def band(x: torch.Tensor, nfft: int = 256, above_db: float = 3.0):
     return f, mask, centre
 
 
-def bandpass(x: torch.Tensor, f: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    "Zero every FFT bin of x whose nearest PSD bin (on grid f) is outside `mask`."
+def bandpass(x: torch.Tensor, f: torch.Tensor, mask: torch.Tensor, centre: float | None = None) -> torch.Tensor:
+    """Zero every FFT bin of x whose nearest PSD bin (on grid f) is outside `mask`. With a `centre`,
+    a bin is also kept if its mirror 2·centre − f is: the filter is then symmetric about the centre,
+    and so is what it does to the lines of xⁿ (a ragged mask would weight a line's mirror partners
+    unequally, and their equality is the evidence for the carrier)."""
     if bool(mask.all()):
         return x
     N, n = len(x), len(f)
     fb = torch.fft.fftfreq(N, dtype=torch.float64)
-    keep = mask[torch.round((fb + 0.5) * n).long() % n].to(x.device)
-    return torch.fft.ifft(torch.fft.fft(x) * keep)
+    at = lambda g: mask[torch.round((g + 0.5) * n).long() % n]
+    keep = at(fb) if centre is None else at(fb) | at(2 * centre - fb)
+    return torch.fft.ifft(torch.fft.fft(x) * keep.to(x.device))
 
 
 def ml_frequency(z: torch.Tensor, f0: float, half_width: float, tol: float = 1e-4):
@@ -90,7 +96,7 @@ def ml_frequency(z: torch.Tensor, f0: float, half_width: float, tol: float = 1e-
 
 def _prepared(x, filtered):
     f, mask, centre = band(x)
-    return (bandpass(x, f, mask) if filtered else x), centre
+    return (bandpass(x, f, mask, centre) if filtered else x), centre
 
 
 def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
@@ -137,44 +143,61 @@ def _wrap(f):
     return (f + 0.5) % 1 - 0.5
 
 
-def symmetry_centre(lines, tol):
+def symmetry_centre(lines, tol, near=None, slack=0.05):
     """The lines (indices) whose centre c — one line, or the circular midpoint of two — makes a set
-    of (frequency, power) lines most symmetric, i.e. maximises Σ_i min(P_i, P_mirror(i))."""
+    of (frequency, power) lines most symmetric: the power its mirror pairs explain, Σ_i min(P_i,
+    P_mirror(i)), less the power of lines it leaves without a mirror (a lone line is symmetric about
+    itself, but if it is not the centre its partners are missing — OQPSK, MSK). On the
+    circle a set symmetric about c is symmetric about c + ½ too (f ↦ 2c − f is the same map), and
+    lines on a lattice (OQPSK's x² lines) about every lattice point: among centres within `slack`
+    of the best, the one nearest `near` (n times the band centre), or its antipode, wins."""
     def score(c):
         tot = 0.0
         for f, P in lines:
             m = [Q for g, Q in lines if abs(_wrap(g - (2 * c - f))) < tol]
-            tot += min(P, max(m)) if m else 0.0
+            tot += min(P, max(m)) if m else -P
         return tot
 
     def centre(ij):
         f, g = lines[ij[0]][0], lines[ij[-1]][0]
         return _wrap(f + _wrap(g - f) / 2)
     cands = [(i,) for i in range(len(lines))] + [(i, j) for i in range(len(lines)) for j in range(i + 1, len(lines))]
-    return max(cands, key=lambda ij: score(centre(ij)))
+    scored = [(score(centre(ij)), ij) for ij in cands]
+    top = max(s for s, _ in scored)
+    if near is None:
+        return max(scored)[1]
+    dist = lambda c: min(abs(_wrap(c - near)), abs(_wrap(c + 0.5 - near)))
+    return min((ij for s, ij in scored if s >= top - slack * abs(top)), key=lambda ij: dist(centre(ij)))
 
 
 def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filtered: bool = True,
                      min_share: float = 1e-6, max_lines: int = 6):
-    """Carrier offset f₀ from the lowest-order power xⁿ with spectral lines, n·f₀ being their
-    centre of symmetry. Returns (f₀, n), or None if no power in `orders` has a significant line.
+    """Carrier offset f₀ from the power xⁿ whose strongest line is most significant (largest λ),
+    n·f₀ being the lines' centre of symmetry. Returns (f₀, n), or None if no power in `orders` has
+    a significant line. Not simply the lowest order with lines: the bandpass itself puts weak lines
+    in x² of rect OQPSK (Σₖ g²(t − kT) is no longer constant once the pulse is filtered), on a
+    lattice symmetric about every multiple of 1/(2T) — while its x⁴ is a pure tone at 4f₀.
     Besides the Exp(1) test, a line must carry a share of E|xⁿ|² above `min_share`: outside n× the
     masked band xⁿ is exactly zero, where a running-median floor of ~0 would pass numerical dust."""
     xb, centre = _prepared(x, filtered)
     N = len(xb)
+    best = None
     for n in orders:
         z = xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n
         power = float((z.abs() ** 2).mean())
-        found = [(f, abs(A) ** 2) for f, A in find_lines(z.to(torch.complex64), pfa=pfa, max_lines=max_lines)]
-        found = [(f, P) for f, P in found if P > min_share * power]
-        if not found:
-            continue
-        ij = symmetry_centre(found, 4 / N)                             # on the coarse frequencies, then
-        fr = [ml_frequency(z, found[i][0], 1 / N) for i in ij]         # refine just the defining lines
-        c = _wrap(fr[0] + _wrap(fr[-1] - fr[0]) / 2)                    # (no mean removal: a line may be DC)
-        cands = [_wrap((c + j) / n) for j in range(n)]
-        return min(cands, key=lambda g: abs(_wrap(g - centre))), n
-    return None
+        found = [l for l in find_lines(z.to(torch.complex64), pfa=pfa, max_lines=max_lines)
+                 if abs(l.amp) ** 2 > min_share * power]
+        if found and (best is None or found[0].stat > best[2][0].stat):
+            best = n, z, found
+    if best is None:
+        return None
+    n, z, found = best
+    lines = [(l.freq, abs(l.amp) ** 2) for l in found]
+    ij = symmetry_centre(lines, 4 / N, near=_wrap(n * centre))     # on the coarse frequencies, then
+    fr = [ml_frequency(z, lines[i][0], 1 / N) for i in ij]         # refine just the defining lines
+    c = _wrap(fr[0] + _wrap(fr[-1] - fr[0]) / 2)                    # (no mean removal: a line may be DC)
+    cands = [_wrap((c + h + j) / n) for h in (0.0, 0.5) for j in range(n)]     # n·f₀ ≡ c or its antipode
+    return min(cands, key=lambda g: abs(_wrap(g - centre))), n
 
 
 def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,

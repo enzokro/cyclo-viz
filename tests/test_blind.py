@@ -100,3 +100,26 @@ def test_rate_and_carrier_belong_to_one_signal():
     assert len(blind.rate_candidates(x)) == 2
     b = blind.blind_cumulants(x, ((2, 0), (4, 0)))
     assert b["order"] == 2 and abs(b["f0"]) < 1e-5 and abs(b["rate"] - 0.1) < 1e-5
+
+
+def test_a_line_at_nyquist_is_a_line():
+    """±½ is one frequency on the circle, and the peak search wraps there: 8PSK at f₀ = 0.05,
+    1/T = 0.1 has x⁸ lines at 0.4 + k/10, one of them at ½, and missing it once left 0.3 without
+    its mirror and moved the carrier to 0.0438 (found on the CSP Blog's gallery 8PSK)."""
+    g = torch.Generator().manual_seed(0)
+    n = torch.arange(1 << 14)
+    x = torch.exp(1j * math.pi * n) + 0.3 * torch.randn(1 << 14, dtype=torch.complex64, generator=g)
+    top = cyclo.find_lines(x)[0]
+    assert abs(abs(top.freq) - 0.5) < 1e-6 and abs(abs(top.amp) - 1) < 0.02 and top.stat > 1e3
+
+
+def test_offset_qpsk_carrier_is_its_fourth_power_tone():
+    """Rect OQPSK has no x² lines at all (I² − Q² ≡ 0), but its bandpassed version has weak ones:
+    Σₖ g²(t − kT) is no longer constant once the pulse is filtered. They lie on a lattice that is
+    symmetric about every multiple of 1/(2T), so noise picks the centre; x⁴ is a pure tone at 4f₀,
+    and the most significant line, not the lowest order, decides."""
+    for seed in range(1, 7):
+        x = cyclo.build({"seed": seed, "noise_db": -10, "sources": [{"type": "offset", "rate": 0.2, "carrier": 0.05,
+                                                                      "pulse": "rect"}]})
+        f0, n = blind.estimate_carrier(x.render(1 << 16))
+        assert n == 4 and abs(f0 - 0.05) < 0.1 / (1 << 16), (seed, f0, n)

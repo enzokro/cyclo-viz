@@ -11,6 +11,8 @@ R_x^α(τ) is the cyclic autocorrelation (CAF); its Fourier transform over τ is
 'sine-wave extraction' operator — keep only the finite-strength additive sine waves of the lag
 product — and that is exactly what these estimators compute.
 """
+from typing import NamedTuple
+
 import torch
 
 from ._util import cis_cycles, ramp
@@ -57,10 +59,18 @@ def tv_autocorr(coef: torch.Tensor, alphas, taus, t: torch.Tensor) -> torch.Tens
     return E @ coef
 
 
+class Line(NamedTuple):
+    "An additive sine wave: its frequency, complex amplitude, and periodogram-to-floor ratio λ."
+    freq: float
+    amp: complex
+    stat: float
+
+
 def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 257, max_lines: int = 32):
     """First-order cycle frequencies: additive sine waves standing out of the local noise floor.
     Periodogram (zero-padded, Blackman) vs. a running-median floor; under 'no sine wave' the ratio
-    is Exp(1)-distributed, so the threshold is ln(n_bins/pfa). Returns [(freq, complex amplitude)]."""
+    λ is Exp(1)-distributed, so the threshold is ln(n_bins/pfa). Returns [Line], strongest first,
+    each with its λ: e^{−λ} is the chance that one bin of noise alone reaches it."""
     N = len(x)
     w = torch.blackman_window(N, periodic=True, device=x.device)
     X = torch.fft.fftshift(torch.fft.fft(x * w, n=pad * N))
@@ -70,15 +80,16 @@ def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 2
     padded = torch.cat([Pc[-k:], Pc, Pc[:k]])
     floor = padded.unfold(0, smooth, 1).median(-1).values / 0.693     # median of Exp(1) = ln 2
     thresh = floor * torch.log(torch.tensor(len(P) / pfa))
-    loc = (Pc[1:-1] > Pc[:-2]) & (Pc[1:-1] >= Pc[2:]) & (Pc[1:-1] > thresh[1:-1])
-    idx = (torch.nonzero(loc).flatten() + 1)
+    left, right = Pc.roll(1), Pc.roll(-1)                              # circular: a line at ±½ is a line
+    loc = (Pc > left) & (Pc >= right) & (Pc > thresh)
+    idx = torch.nonzero(loc).flatten()
     idx = idx[torch.argsort(Pc[idx], descending=True)][:max_lines]
     M = len(P)
     out = []
     for i in idx.tolist():
-        a, b, c = (Pc[i - 1].sqrt(), Pc[i].sqrt(), Pc[(i + 1) % M].sqrt())
+        a, b, c = (left[i].sqrt(), Pc[i].sqrt(), right[i].sqrt())
         d = 0.5 * float(a - c) / float(a - 2 * b + c) if float(a - 2 * b + c) != 0 else 0.0
-        freq = (i + d - M // 2) / M
+        freq = ((i + d) / M) % 1 - 0.5                                 # bin 0 of the shifted axis is −½
         amp = complex(((x * ramp(-freq, N, 0, x.device)).mean()))
-        out.append((freq, amp))
+        out.append(Line(freq, amp, float(Pc[i] / floor[i])))
     return out

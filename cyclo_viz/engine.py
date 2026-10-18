@@ -193,7 +193,7 @@ class Session:
         lines = cyclo.find_lines(x)
         power = float((x.abs() ** 2).mean())
         meta["lines"] = [dict(f=fl, re=a.real, im=a.imag, db=10 * math.log10(abs(a) ** 2 + 1e-30))
-                         for fl, a in lines if abs(a) ** 2 > 1e-4 * power]
+                         for fl, a, _ in lines if abs(a) ** 2 > 1e-4 * power]
         meta["lines_theory"] = [dict(f=fl, re=a.real, im=a.imag, label=lab) for fl, a, lab in lines_th]
 
         tm["total"] = _ms(t_all)
