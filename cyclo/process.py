@@ -292,16 +292,22 @@ class Process:
         Lorentzian linewidth β (FWHM, cycles/sample). A lag product keeps e^{i(φ(t+τ/2) ∓ φ(t−τ/2))}:
         non-conjugate features see only the phase *difference*, E = e^{−πβ|τ|}, and survive smoothed
         by the Lorentzian; conjugate features and spectral lines see the phase itself, which wanders
-        without bound, and vanish (in the fraction-of-time limit — a short record still shows them)."""
+        without bound, and vanish (in the fraction-of-time limit — a short record still shows them).
+
+        Each (seed, key) is one oscillator; use a new key for an independent one. The same (seed, key)
+        twice is the same path rescaled, √(β₂/β₁)·φ — possibly time-warped in between — which the
+        theory does not track (`exact=False`)."""
         if linewidth <= 0:
             return self
         pid = seed_of(seed, key)
         w = Wiener(TAU * linewidth, seed, key)
         fn = lambda t: self(t) * torch.polar(torch.ones_like(t), w.at(t))
-        staged = any(z.pn and z.pn[-1][1] is not None for z in self.atoms + self.tones)   # a filter between
-        return Process(fn, tuple(a.phase_noise(pid, linewidth) for a in self.atoms), self.sources,  # two stages:
-                       tuple(z.phase_noise(pid, linewidth) for z in self.tones), self.noise,         # theory follows
-                       self.exact and not staged, False, self.name)                                   # one stage
+        zs = self.atoms + self.tones
+        staged = any(z.pn and z.pn[-1][1] is not None for z in zs)       # a filter between two stages
+        reused = any(k == pid for z in zs for noises, _ in z.pn for k, _, _ in noises)
+        return Process(fn, tuple(a.phase_noise(pid, linewidth) for a in self.atoms), self.sources,
+                       tuple(z.phase_noise(pid, linewidth) for z in self.tones), self.noise,
+                       self.exact and not staged and not reused, False, self.name)
 
     def iq_imbalance(self, gain_db: float = 0.0, phase_deg: float = 0.0):
         "Receiver I/Q imbalance y = K₁x + K₂x*: lets a conjugate image leak in."

@@ -108,11 +108,11 @@ def build(spec: dict) -> Process:
         key = int(src.get("key", i + 1))
         procs.append(e.fn(**e.resolve(src), key=key, seed=seed))
     x = sum(procs) if procs else ZERO
-    for op in spec.get("channel", []):
-        if not op.get("enabled", True):
+    for i, op in enumerate(spec.get("channel", [])):                  # a seeded op draws its own
+        if not op.get("enabled", True):                                 # randomness, keyed by position
             continue
         e = CHANNELS[op["type"]]
-        x = e.fn(x, **e.resolve(op), **({"seed": seed} if e.extra.get("seeded") else {}))
+        x = e.fn(x, **e.resolve(op), **({"seed": seed, "key": i} if e.extra.get("seeded") else {}))
     if spec.get("noise", True) and spec.get("noise_db") is not None:
         x = x + awgn(db2pow(float(spec["noise_db"])), seed=seed)
     return x

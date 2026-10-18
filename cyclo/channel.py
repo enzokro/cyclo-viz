@@ -57,8 +57,8 @@ def wobble(x, depth_pct, period):
              "see only phase differences over τ and survive, smoothed by the Lorentzian; conjugate features "
              "and spectral lines see the phase itself and vanish — in the long run: a record shorter than "
              "~1/(2πβ) still shows them.", seeded=True)
-def phase_noise(x, linewidth, *, seed):
-    return x.phase_noise(linewidth, seed=seed)
+def phase_noise(x, linewidth, *, seed, key=0):
+    return x.phase_noise(linewidth, seed=seed, key=7777 + key)                   # each op its own oscillator
 
 
 @channel("iq", "I/Q imbalance",

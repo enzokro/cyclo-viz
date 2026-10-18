@@ -86,11 +86,24 @@ def test_conjugate_features_vanish_in_the_long_run():
     assert float(cyclo.scf_slice(slow.render(1 << 16), 0.1, 256, conj=True)[2].abs().max()) > 0.5
 
 
+def test_two_oscillators_add_their_linewidths():
+    """Two phase-noise ops are two independent oscillators, back to back one stage: the tone's
+    autocorrelation decays as e^{−π(β₁+β₂)|k|}. Measured on the signal, not on the theory."""
+    x = cyclo.build({"seed": 3, "sources": [SIG[1]], "channel": [PN, {"type": "phase_noise", "linewidth": 1e-3}]})
+    assert x.exact
+    s = x.render(1 << 18).to(torch.complex128)
+    n = 1 << 14
+    R = torch.fft.ifft(torch.fft.ifftshift(theory.psd(x, torch.arange(n, dtype=torch.float64) / n - 0.5)))
+    for k in (5, 20):                                                  # ρ ≈ 0.84, 0.50: std ≲ 2 %
+        assert abs(float((s[k:] * s[:-k].conj()).mean().abs()) / float(R[k].abs()) - 1) < 0.05
+
+
 def test_what_the_theory_does_not_claim():
-    "A warped Wiener phase, or two stages with a filter between, are marked inexact."
+    """A warped Wiener phase, two stages with a filter between, or one oscillator applied twice
+    (the same path rescaled) are marked inexact."""
     x = cyclo.build({"seed": 0, "sources": SIG[:1], "channel": [PN, {"type": "wobble", "depth_pct": 1, "period": 500}]})
     assert not x.exact
     y = cyclo.build({"seed": 0, "sources": SIG[:1], "channel": [PN, ECHO, {"type": "phase_noise", "linewidth": 1e-3}]})
     assert not y.exact
-    z = cyclo.build({"seed": 0, "sources": SIG[:1], "channel": [PN, {"type": "phase_noise", "linewidth": 1e-3}]})
-    assert z.exact                                                     # back to back: one stage
+    z = cyclo.build({"seed": 0, "sources": SIG[:1]}).phase_noise(1e-2, seed=0).phase_noise(1e-3, seed=0)
+    assert not z.exact
