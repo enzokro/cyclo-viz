@@ -179,6 +179,20 @@ def test_cyclic_cumulants_match_theory():
                 assert abs(abs(complex(V[i])) - abs(th)) < 0.06 * max(abs(th), 1) + 0.03, (c, n, m, i)
 
 
+
+@pytest.mark.parametrize("rate", [1 / 3, 0.25], ids=["T3", "T4"])
+def test_cyclic_cumulants_where_harmonics_alias(rate):
+    """At short T the harmonics k/T wrap onto each other (2/3 ≡ −1/3 at T = 3, ±½ at T = 4). The
+    estimate must extract each sampled sine wave once and every one a moment has (|h| ≤ n), and the
+    theory must sum the continuous harmonics that land together — at every k, aliased or not."""
+    x = cyclo.build({"seed": 3, "sources": [{"type": "linear", "constellation": "bpsk", "rate": rate, "carrier": 0.05}]})
+    est = cyclo.cyclic_cumulants(x.render(N), 0.05, rate, ((2, 0), (4, 0), (6, 3)), harmonics=2)
+    tol = {2: 0.01, 4: 0.03, 6: 0.25}
+    for (n, m), (A, V) in est.items():
+        for a, v in zip(A.tolist(), V.tolist()):
+            assert abs(abs(v) - abs(theory.cyclic_cumulant(x, n, m, a))) < tol[n], (n, m, a)
+
+
 def test_cms_finds_bearing_fault_harmonics():
     "Antoni's cyclic modulation spectrum: the fault rate and its harmonics, in the resonance band."
     x = cyclo.build({"seed": 0, "noise_db": -6, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]})

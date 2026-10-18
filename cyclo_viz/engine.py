@@ -287,14 +287,18 @@ class Session:
             P_ref = abs(complex(est[2, 1][1][H])) - noise
         P_ref = max(abs(P_ref), 1e-9)
         rows = []
-        n_sym = max(len(x) * b["rate"], 1.0)                 # cumulant estimates average over symbols
+        B, L = 8, len(x) // 8                # standard errors by batch means: the same f₀ and 1/T on
+        parts = [cyclo.cyclic_cumulants(x[i * L:(i + 1) * L], b["f0"], b["rate"], orders,   # 8 blocks,
+                                        harmonics=H, n0=n0 + i * L) for i in range(B)]       # sd/√B
         for (n, m) in orders:
             A, V = est[n, m]
-            # standard error ≈ √(E|x|^{2n} / N_symbols), in the same normalised units
-            se = math.sqrt(float((x.abs() ** (2 * n)).mean()) / n_sym) / P_ref ** (n / 2)
+            spread = torch.stack([p[n, m][1] for p in parts]).to(torch.complex128)
+            ses = ((spread - spread.mean(0)).abs() ** 2).sum(0).div(B - 1).sqrt() / math.sqrt(B)
             for i, k in enumerate(range(-H, H + 1)):
+                se = float(ses[i]) / P_ref ** (n / 2)
                 th = None if a is None else theory.cyclic_cumulant(self.proc, n, m, (n - 2 * m) * a.f0 + k / a.T)
-                val = complex(V[i]) - (noise if (n, m) == (2, 1) and k == 0 else 0)
+                at_zero = abs((k * b["rate"] + 0.5) % 1 - 0.5) < 0.5 / len(x)       # k/T ≡ 0: the noise too
+                val = complex(V[i]) - (noise if (n, m) == (2, 1) and at_zero else 0)
                 rows.append(dict(n=n, m=m, k=k, alpha=float(A[i]), est=abs(val) / P_ref ** (n / 2), se=se,
                                  theory=None if th is None else abs(th) / P_ref ** (n / 2)))
         return dict(tag=a.tag if a is not None else "blind", f0=b["f0"], rate=b["rate"], order=b["order"],

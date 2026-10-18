@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 202 checks against theory, the literature and the null
+pytest                                        # 207 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -196,7 +196,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   - OFDM's cyclic-prefix features match.
   - The cyclic Wiener relation holds.
   - First-order lines match.
-  - Cyclic cumulants match theory.
+  - Cyclic cumulants match theory, also at short T where harmonics alias onto each other, and
+    the fingerprint's batch-means error bars cover the difference.
   - CMS finds bearing-fault harmonics.
   - A vibrating platform's Bessel sidebands, asymmetric ones included, are confirmed by the
     estimates, which also refute the same signal's theory without the warp. As P → ∞ the sidebands

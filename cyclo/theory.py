@@ -645,9 +645,11 @@ def plane(proc: Process, alpha_edges: torch.Tensor, f: torch.Tensor, conj: bool 
 
 
 def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e-7, steps: int = 64):
-    """Zero-lag cyclic cumulant C_x^α(n,m) (Spooner): for each atom whose cycle-frequency set
-    (n−2m)f₀ + k/T contains α,  C_a(n,m)·g^{n−m}·g*^m·(1/T)∫ p̃^{n−m}·p̃*^m·e^{−i2πkt/T} dt.
-    Returns None when the process is outside the model (shared sources, jitter, untracked pulse)."""
+    """Zero-lag cyclic cumulant C_x^α(n,m) of the sampled signal (Spooner): cumulants of independent
+    terms add, so it is Σ over atoms of C_a(n,m)·g^{n−m}·g*^m times the cyclic mean of the pulse
+    power Σ_k p̃^{n−m}·p̃*^m(t − kT) at β = α − (n−2m)f₀. With T a small ratio of samples that mean
+    is the DFT of one period of samples, exactly; otherwise (1/T)∫ p̃^{n−m}·p̃*^m·e^{−i2πkt/T} dt,
+    summed over every k/T ≡ β (mod 1). None outside the model (shared sources, jitter, no pulse)."""
     counts = {}
     for a in proc.atoms:
         counts[a.src] = counts.get(a.src, 0) + 1
@@ -656,21 +658,31 @@ def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e
         return None
     total = 0j
     for a in proc.atoms:
-        cyc = (n - 2 * m) * a.f0
-        k = (alpha - cyc) * a.T
-        if abs(k - round(k)) > tol * max(1.0, a.T):
-            continue
-        k = round(k)
         alph = proc.sources[a.src]
         ca = alph.cumulant(n, n - m) if a.conj else alph.cumulant(n, m)
         if abs(ca) < 1e-12:
             continue
+        beta = alpha - (n - 2 * m) * a.f0
         lo, hi = a.support
-        if not (math.isfinite(lo) and math.isfinite(hi)):
-            lo, hi = -24 * a.T, 24 * a.T
-        dt = min(a.T / steps, 0.1)
-        t = torch.arange(lo, hi, dt, dtype=torch.float64)
-        p = a.tf(t).to(torch.complex128)
-        integ = (p ** (n - m) * p.conj() ** m * torch.exp(-1j * TAU * k * t / a.T)).sum() * dt
-        total += ca * a.g ** (n - m) * a.g.conjugate() ** m * complex(integ) / a.T
+        per = _period(a.T, 1) if math.isfinite(lo) and math.isfinite(hi) else None
+        if per is not None:                                # the sampled pulse power, one period
+            _, L = per
+            if abs(beta * L - round(beta * L)) > tol * L:
+                continue
+            t = torch.arange(L, dtype=torch.float64)
+            k = torch.arange(math.floor(-hi / a.T) - 1, math.ceil((L - lo) / a.T) + 2).double()
+            p = a.tf(t[:, None] - k[None, :] * a.T).to(torch.complex128)
+            mean = ((p ** (n - m) * p.conj() ** m).sum(1) * torch.exp(-1j * TAU * torch.frac(beta * t))).mean()
+        else:
+            if not (math.isfinite(lo) and math.isfinite(hi)):
+                lo, hi = -24 * a.T, 24 * a.T
+            dt = min(a.T / steps, 0.1)
+            t = torch.arange(lo, hi, dt, dtype=torch.float64)
+            pw = a.tf(t).to(torch.complex128) ** (n - m) * a.tf(t).to(torch.complex128).conj() ** m
+            mean = 0j
+            for r in range(-8, 9):                          # every continuous harmonic landing on β
+                k = (beta + r) * a.T
+                if abs(k - round(k)) <= tol * max(1.0, a.T):
+                    mean += complex((pw * torch.exp(-1j * TAU * round(k) * t / a.T)).sum()) * dt / a.T
+        total += ca * a.g ** (n - m) * a.g.conjugate() ** m * complex(mean)
     return total

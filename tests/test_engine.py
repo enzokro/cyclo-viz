@@ -52,3 +52,17 @@ def test_fast_sc_plane(session):
     meta, arrays = session.snapshot()
     _finite(arrays)
     assert meta["nc_threshold"] > 0 and meta["c_threshold"] > 0
+
+
+@pytest.mark.parametrize("rate", [1 / 3, 0.1], ids=["T3", "T10"])
+def test_fingerprint_error_bars_are_honest(rate):
+    """The standard errors are batch means over the record, so |estimate − theory| is a few of them
+    at most — at every order, aliased harmonics included (a formula √(E|x|^{2n}/N_sym) overstated
+    the 2nd order fivefold and understated the 6th almost threefold)."""
+    s = Session(device="cpu")
+    s.configure({"seed": 3, "noise_db": -10, "sources": [{"type": "linear", "constellation": "bpsk", "rate": rate,
+                                                           "carrier": 0.05}]}, {"n": 65536}, keep_selection=False)
+    s.snapshot()
+    rows = s.hos()[0]["hos"]["rows"]
+    z = [abs(r["est"] - r["theory"]) / r["se"] for r in rows if r["theory"] is not None]
+    assert len(z) == 45 and max(z) < 4.5

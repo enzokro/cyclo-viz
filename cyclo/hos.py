@@ -77,19 +77,33 @@ def cycle_set(k: int, j: int, f0: float, rate: float, harmonics: int):
     return [(k - 2 * j) * f0 + h * rate for h in range(-harmonics, harmonics + 1)]
 
 
+def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: float = 1e-9):
+    """Every distinct sampled cycle frequency of that lag product: |h| ≤ max(harmonics, k), which
+    covers a PAM pulse's k-th power for excess bandwidth up to 100 %, each frequency once mod 1 —
+    a moment synthesised from two copies of one sine wave (2/3 ≡ −1/3 at T = 3) counts it twice.
+    `tol` is the record's resolution: an estimated rate a hair off 1/4 puts h = ±2 1e-7 apart,
+    one sine wave to any record shorter than 10⁷."""
+    out = []
+    for a in cycle_set(k, j, f0, rate, max(harmonics, k)):
+        if all(abs((a - b + 0.5) % 1 - 0.5) > tol for b in out):
+            out.append(a)
+    return out
+
+
 def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)),
                      harmonics: int = 3, zero_mean: bool = True, n0: int = 0) -> dict:
     """Zero-lag cyclic cumulants C_x^α(n,m) at α = (n−2m)f₀ + h·rate, |h| ≤ harmonics.
 
     Method (time-domain, after Spooner): estimate each lower-order temporal moment function by
-    sine-wave extraction at its known cycle frequencies, combine the time-varying moments with
-    the moment→cumulant formula pointwise in t, then extract the cumulant's own sine waves.
-    Returns {(n, m): (alphas, values)}."""
+    sine-wave extraction at all of its cycle frequencies (`moment_set`), combine the time-varying
+    moments with the moment→cumulant formula pointwise in t, then extract the cumulant's own sine
+    waves. Returns {(n, m): (alphas, values)}; harmonics that alias onto one sampled frequency
+    (k and k ± T at integer T) share its value."""
     out, tmf = {}, {}
 
     def moment(k, j):
         if (k, j) not in tmf:
-            A = cycle_set(k, j, f0, rate, harmonics)
+            A = moment_set(k, j, f0, rate, harmonics, 0.5 / len(x))
             coef = sine_waves(lag_power(x, k, j), A, n0)
             tmf[k, j] = synthesize(coef, A, len(x), n0)
         return tmf[k, j]
