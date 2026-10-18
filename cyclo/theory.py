@@ -18,9 +18,16 @@ periodic in k with period Q (Laurent's CPM pseudo-symbols, coded symbols), c_ij/
 with ν₂ the second pulse's frequency argument: cycle frequencies fall on the finer grid 1/(QT).
 PSK, QAM, MSK (as OQPSK), OFDM (one atom per subcarrier), DSSS (one atom with a spread pulse),
 AM, and jittered impulse trains all fall out of it, through any multipath, delay, Doppler
-scaling or I/Q imbalance. Sampling is handled exactly by the cycle/frequency aliasing sum
+scaling or I/Q imbalance. Sampling enters through the cycle/frequency aliasing sum
 
-    S_d^α(f) = Σ_{r,q} S^{α+r}(f + q − r/2).
+    S_d^α(f) = Σ_{r,q} S^{α+r}(f + q − r/2),
+
+taken over just the terms whose two spectral components can reach the atoms' bands. That sum is
+exact for bandlimited pulses, but when T is a small ratio of samples (integer T above all) every
+symbol is sampled at the same few phases and the aliases of a slowly decaying spectrum add
+coherently, first order in its tails: a rect pulse's edges land on samples. There the theory
+takes the sampled correlation itself, periodic in n, whose average over one period and finite
+sum over lags give S^α(f) to rounding (see `_sampled`).
 
 Phase noise e^{iφ}, φ a Wiener process of linewidth β, multiplies a pair's lag product by
 e^{i(s_iφ(t+τ/2) ∓ s_jφ(t−τ/2))}: if the exponents cancel it is E = e^{−πs²β|τ|} — the feature is
@@ -85,24 +92,45 @@ def _wrap(f):
 _LEAK_CACHE = {}
 
 
-def _alias_order(a) -> int:
-    """How many cycle-aliases r this atom needs: 0 if it is bandlimited inside (−½, ½), 1 if a
-    little energy leaks out, 16 for slowly-decaying spectra (rect pulses: the alias sum over r
-    falls off only like 1/r)."""
+def _band(a) -> tuple:
+    """(b₀, b₁): the absolute band f₀ + ν that holds all but 1e-7 of this atom's energy (that, over
+    its share, for warp branches) — wider than (−½, ½) when the spectrum wraps. Slow decay is cut at
+    f₀ ± 16.5 (rect pulses: tails fall off like 1/ν², and the alias sum is truncated there)."""
     key = a  # atoms are hashable; holding the key keeps the cache entry valid
     if len(_LEAK_CACHE) > 4096:
         _LEAK_CACHE.clear()
     if key not in _LEAK_CACHE:
-        nu = torch.linspace(-3, 3, 24001, dtype=torch.float64)
-        e = a.ft(nu).abs() ** 2
-        out = a.share * float((e * ((nu + a.f0).abs() >= 0.5)).sum() / e.sum())   # absolute leakage
-        _LEAK_CACHE[key] = 0 if out < 1e-7 else 1 if out < 1e-2 else 16
+        eps = min(1e-7 / max(a.share, 1e-300), 0.5) / 2                      # per side
+
+        def edges(span):
+            nu = torch.linspace(-span, span, int(8000 * span) + 1, dtype=torch.float64)
+            c = torch.cumsum(a.ft(nu).abs() ** 2, 0)
+            c = c / c[-1]
+            outer = float(c[(nu < 0.5 - span)].max()) + 1 - float(c[nu < span - 0.5].max())
+            i0, i1 = int((c < eps).sum()), int((c <= 1 - eps).sum())
+            return float(nu[max(i0 - 1, 0)]), float(nu[min(i1, len(nu) - 1)]), outer < 0.1 * eps
+        lo, hi, ok = edges(3.0)                # the outermost half unit is quiet: the tails end here
+        if not ok:                             # slow decay: look further out (but warp branches
+            lo, hi = (-16.5, 16.5) if a.side else edges(17.5)[:2]    # would regrow their Bessel tables)
+            lo, hi = max(lo, -16.5), min(hi, 16.5)
+        _LEAK_CACHE[key] = (a.f0 + lo, a.f0 + hi)
     return _LEAK_CACHE[key]
 
 
-def _q_set(r, R):
-    "Frequency aliases q for cycle alias r (the full square: slow spectra matter even in nulls)."
-    return range(-R, R + 1)
+def _aliases(bi, bj, conj, f, lo, hi):
+    """The terms (r, q) of S_d^α(f) = Σ S^{α+r}(f + q − r/2) that can be non-zero for some f on the
+    grid (or in [−½, ½]) and α ∈ [lo, hi], grouped by r: those whose two components, f + α/2 + q
+    and f − α/2 + q − r (conjugate: α/2 − f − q + r), can lie in the atoms' bands bᵢ and bⱼ. On the
+    fundamental domain |f| + |α|/2 ≤ ½ and with bands inside (−½, ½) that is the one term r = q = 0."""
+    f_lo, f_hi = min(float(f.min()), -0.5), max(float(f.max()), 0.5)      # at least a period: which α
+    inside = lambda u, v: range(math.floor(u) + 1, math.ceil(v))             # exist must not depend on f
+    out = {}
+    for q in inside(bi[0] - f_hi - hi / 2, bi[1] - f_lo - lo / 2):
+        rs = inside(bj[0] - hi / 2 + f_lo + q, bj[1] - lo / 2 + f_hi + q) if conj else \
+            inside(f_lo - hi / 2 + q - bj[1], f_hi - lo / 2 + q - bj[0])
+        for r in rs:
+            out.setdefault(r, []).append(q)
+    return dict(sorted(out.items()))
 
 
 def _carrier(a):
@@ -203,10 +231,10 @@ def _smooth(X0, w, post, nus, reach, cap=1 << 20):
     return out, c, M
 
 
-def _far(c, M, w, post, f, r, Qn, Qmax=512):
-    """The Lorentzian tails' aliases beyond |q| > Qn: far from X's support, L_w ⊛ X =
-    (w/2π)·Σ_m (m+1)·M_m/(ν − c)^{m+2} + O(w³), so Σ_{Qn<|q|≤Qmax} post(ν)·(that) at ν = f + q − r/2."""
-    q = torch.cat([torch.arange(-Qmax, -Qn), torch.arange(Qn + 1, Qmax + 1)]).double()
+def _far(c, M, w, post, f, r, q_lo, q_hi, Qmax=512):
+    """The Lorentzian tails' aliases outside q_lo ≤ q ≤ q_hi: far from X's support, L_w ⊛ X =
+    (w/2π)·Σ_m (m+1)·M_m/(ν − c)^{m+2} + O(w³), so Σ_{|q|≤Qmax} post(ν)·(that) at ν = f + q − r/2."""
+    q = torch.cat([torch.arange(-Qmax, q_lo), torch.arange(q_hi + 1, Qmax + 1)]).double()
     nu = (f[None, :] + q[:, None] - r / 2).reshape(1, -1)
     d = nu - c
     series = sum((m + 1) * M[:, m:m + 1] / d ** (m + 2) for m in range(5))
@@ -242,6 +270,118 @@ def _pn_lines(proc):
     return out
 
 
+def _period(T, Qs, max_den=64, max_len=8192):
+    """(K, L): the fewest symbols K, a multiple of the source period Q_s, that span a whole number L
+    of samples — the period of a sampled train's correlation. None unless T = p/q with q ≤ max_den."""
+    fr = Fraction(T).limit_denominator(max_den)
+    if abs(float(fr) - T) > 1e-12 * T:
+        return None
+    K = math.lcm(fr.denominator, Qs)
+    L = int(K * fr)
+    return (K, L) if L <= max_len else None
+
+
+_CORR_CACHE, _CORR_BUDGET = {}, 1 << 23      # cached correlations, in complex128 elements (128 MB)
+
+
+def _sampled(ai, aj, conj, src, lo, hi, f):
+    """A pair's spectral correlation straight from its samples, exactly — no alias sum. With the
+    carriers taken out, c(n, τ) = E[x_i[n+τ]·x_j^(*)[n]] = Σ_{k,l} c_k(l)·p̃_i(n+τ−kT)·p̃_j^(*)(n−(k−l)T)
+    is periodic in n with period L, so R^α[τ] is its average over one period and, the pulses being
+    time-limited, S^α(f) = Σ_τ R^α[τ]·e^{−i2π(f+α/2)τ} a finite sum. It sees the samples as rendered
+    — a jump sampled exactly on its edge, every first-order alias of a slowly decaying spectrum —
+    where truncating Σ_{r,q} cannot. None when the pair is outside it (untracked or untimed pulse,
+    jitter, T not a small ratio) or too costly."""
+    key = (ai, aj, conj, id(src))               # the atoms, held, keep the key valid; the source is
+    if key not in _CORR_CACHE or _CORR_CACHE[key][0] is not src:   # held in the value and checked,
+        if sum(v[1][2].numel() for v in _CORR_CACHE.values() if v[1]) > _CORR_BUDGET:   # so its id
+            _CORR_CACHE.clear()                                                         # is never reused
+        _CORR_CACHE[key] = (src, _sampled_corr(ai, aj, conj, src))
+    if _CORR_CACHE[key][1] is None:
+        return None
+    L, tau_lo, Cb, Qs = _CORR_CACHE[key][1]
+    T = ai.T
+    D = ai.f0 + aj.f0 if conj else ai.f0 - aj.f0
+    ms = torch.arange(math.ceil((lo - D) * L - 1e-9), math.floor((hi - D) * L + 1e-9) + 1)
+    peak = float(Cb.abs().max())
+    ms = ms[Cb[ms % L].abs().amax(1) > 1e-13 * peak] if peak > 0 else ms[:0]
+    alpha = D + ms.double() / L
+    tau = tau_lo + torch.arange(Cb.shape[1], dtype=torch.float64)
+    R = Cb[ms % L] * torch.exp(-2j * math.pi * torch.frac(alpha[:, None] * tau[None, :] / 2))   # e^{−iπατ}
+    E = torch.exp(-2j * math.pi * torch.frac((f[:, None] - ai.f0) * tau[None, :]))  # (f, τ)
+    G = ai.g * (aj.g if conj else aj.g.conjugate())
+    S = G * (R @ E.T)
+    names = []
+    for m in ms.tolist():                    # the continuous harmonic h/(Q_s·T) − r that lands here
+        h = r = None
+        for rr in sorted(range(-8, 9), key=abs):
+            hh = (m / L + rr) * Qs * T
+            if abs(hh - round(hh)) < 1e-6:
+                h, r = round(hh), rr
+                break
+        names.append((_label(ai, aj, h, Qs, conj) + (f"{-r:+d}" if r else ""), r == 0) if h is not None
+                     else ((ai.tag + "·" if ai.tag else "") + f"α={float(D + m / L):.4f}", False))
+    return alpha, S, names
+
+
+def _sampled_corr(ai, aj, conj, src, cap=1 << 23):
+    "(L, τ₀, R^{m/L}[τ₀ + j], Q_s) for `_sampled`: the period average of c(n, τ), as a DFT over n."
+    if ai.tf is None or aj.tf is None or ai.jitter or aj.jitter:
+        return None
+    (lo_i, hi_i), (lo_j, hi_j) = ai.support, aj.support
+    if not all(map(math.isfinite, (lo_i, hi_i, lo_j, hi_j))):
+        return None
+    T = ai.T
+    lags, C = src.cov(ai.stream, ai.conj, aj.stream, aj.conj if conj else not aj.conj)
+    Qs = C.shape[0]
+    per = _period(T, Qs)
+    if per is None:
+        return None
+    _, L = per
+    spans = []
+    for l in lags.tolist():
+        t0, t1 = math.floor(lo_i - hi_j + l * T), math.ceil(hi_i - lo_j + l * T)
+        k0, k1 = math.floor((l * T - hi_j) / T), math.ceil((L - 1 + l * T - lo_j) / T)
+        spans.append((l, t0, t1, k0, k1))
+    if sum(L * (k1 - k0 + 1) * (t1 - t0 + 1) for _, t0, t1, k0, k1 in spans) > cap:
+        return None
+    tau_lo, tau_hi = min(s[1] for s in spans), max(s[2] for s in spans)
+    n = torch.arange(L, dtype=torch.float64)
+    cb = torch.zeros(L, tau_hi - tau_lo + 1, dtype=torch.complex128)
+    for li, (l, t0, t1, k0, k1) in enumerate(spans):
+        k = torch.arange(k0, k1 + 1)
+        tau = torch.arange(t0, t1 + 1, dtype=torch.float64)
+        kT = k.double() * T
+        pj = aj.tf(n[:, None] - kT[None, :] + l * T).to(torch.complex128)               # (n, k)
+        pi = ai.tf(n[:, None, None] + tau[None, None, :] - kT[None, :, None]).to(torch.complex128)
+        w = C[k % Qs, li]
+        cb[:, t0 - tau_lo:t1 - tau_lo + 1] += torch.einsum("nkt,nk,k->nt", pi, pj if conj else pj.conj(), w)
+    return L, tau_lo, torch.fft.fft(cb, dim=0) / L, Qs                  # R^β[τ] at β = m/L
+
+
+def _sampled_mean(a, mu):
+    """The sine waves of a train with non-zero mean symbols, exactly from its samples: the mean
+    g·e^{i2πf₀n}·Σ_k μ_k·p̃(n − kT) is periodic once the carrier is out, so its lines at f₀ + m/L are
+    the DFT of one period. [(frequency, amplitude, h)], h the harmonic h/(Q·T) or None; None if outside."""
+    lo, hi = a.support
+    if a.tf is None or a.jitter or not (math.isfinite(lo) and math.isfinite(hi)):
+        return None
+    per = _period(a.T, len(mu))
+    if per is None:
+        return None
+    _, L = per
+    n = torch.arange(L, dtype=torch.float64)
+    k = torch.arange(math.floor(-hi / a.T) - 1, math.ceil((L - lo) / a.T) + 2)
+    s = (a.tf(n[:, None] - k.double()[None, :] * a.T).to(torch.complex128) * mu[k % len(mu)][None, :]).sum(1)
+    M = torch.fft.fft(s) / L
+    out = []
+    for m in range(L):
+        mm = m if m <= L // 2 else m - L                        # the principal harmonic
+        h = mm / L * len(mu) * a.T
+        out.append((a.f0 + mm / L, complex(a.g * M[m]), round(h) if abs(h - round(h)) < 1e-6 else None))
+    return out
+
+
 def _lorentz(x, w):
     return (w / (2 * math.pi)) / (x * x + (w / 2) ** 2)
 
@@ -257,6 +397,14 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
         stages = _pn_stages(ai, aj, conj)
         if stages is None:                                                # the phase noise decorrelates them
             continue
+        exact = _sampled(ai, aj, conj, src, lo, hi, f) if alias and not stages else None
+        if exact is not None:
+            a_d, S, nm = exact
+            keys.append(torch.round(a_d / tol).long())
+            alphas.append(a_d)
+            rows.append(S)
+            names += nm
+            continue
         Q, lags, Cm, Mm = _stats(src, ai, aj, conj)
         live = (Cm.abs().amax(1) > 1e-15) | (Mm.abs() > 1e-15)          # harmonics m carrying anything
         if not bool(live.any()):
@@ -264,15 +412,22 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
         Pi, Pj = (ai.pre, aj.pre) if stages else (ai.ft, aj.ft)
         D = ai.f0 + aj.f0 if conj else ai.f0 - aj.f0
         G = ai.g * (aj.g if conj else aj.g.conjugate()) / T
-        A = min(alias, 1) * max(_alias_order(ai), _alias_order(aj)) if alias else 0
+        bi, bj = (_band(ai), _band(aj)) if alias else ((-0.5, 0.5), (-0.5, 0.5))
+        if stages:                     # Lorentzian tails reach every q, so every copy α_c − r in range
+            a0, a1 = (bi[0] + bj[0], bi[1] + bj[1]) if conj else (bi[0] - bj[1], bi[1] - bj[0])
+            rq = {r: None for r in range(math.floor(a0 - hi) + 1, math.ceil(a1 - lo))} if alias else {0: None}
+        else:                          # of the pair's cycle frequencies α_c ∈ (a0, a1) takes them all
+            rq = _aliases(bi, bj, conj, f, lo, hi) if alias else {0: [0]}
         sgn = 1 if conj else -1
-        for r in range(-A, A + 1):
+        for r, qs in rq.items():
             h_lo = math.ceil((lo + r - D) * Q * T - 1e-9)
             h_hi = math.floor((hi + r - D) * Q * T + 1e-9)
             if h_hi < h_lo:
                 continue
             hs = torch.arange(h_lo, h_hi + 1)
             hs = hs[live[hs % Q]]
+            if sigma > 0:                      # jitter scales every term by ≤ φ(β/2): beyond this, < 1e-16
+                hs = hs[(hs.double() / (Q * T)).abs() < 2 * math.sqrt(math.log(1e16) / 2) / (math.pi * sigma)]
             if not len(hs):
                 continue
             beta = (hs.double() / (Q * T))[:, None]
@@ -297,12 +452,13 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
                     a = 1.0 if pi is None else pi(u1)
                     b = 1.0 if pj is None else (pj(u2) if conj else pj(u2).conj())
                     return a * b
-                Qn = max(A, 3)                                            # its tails alias everywhere
-                near, c, M = _smooth(X, w, post, [(f + q - r / 2)[None, :] for q in range(-Qn, Qn + 1)],
+                Qn = max(3, math.ceil(max(map(abs, bi + bj))))           # near: around ν = f + q − r/2 ≈ 0
+                q_lo, q_hi = math.floor(r / 2) - Qn, math.ceil(r / 2) + Qn
+                near, c, M = _smooth(X, w, post, [(f + q - r / 2)[None, :] for q in range(q_lo, q_hi + 1)],
                                      _lag_reach(ai, aj, lags, T))
-                S = sum(near) + _far(c, M, w, post, f, r, Qn)
+                S = sum(near) + _far(c, M, w, post, f, r, q_lo, q_hi)
             else:
-                S = sum(X((f + q - r / 2)[None, :]) for q in _q_set(r, A))
+                S = sum(X((f + q - r / 2)[None, :]) for q in qs)
             a_d = D + hs.double() / (Q * T) - r
             keys.append(torch.round(a_d / tol).long())
             alphas.append(a_d)
@@ -374,8 +530,10 @@ def psd_interp(proc: Process, n: int = 4096, alias: int = 1):
 
 def features(proc: Process, f: torch.Tensor, conj: bool = False, alpha_range=(0.0, 1.0),
              alias: int = 1, min_strength: float = 1e-4, coherence: bool = True) -> list[Feature]:
-    """Every cycle frequency α in `alpha_range` with its S^α(f) and C^α(f) on the grid `f`.
-    The non-conjugate α = 0 'feature' is the PSD (included only if 0 is in range)."""
+    """Every cycle frequency α in `alpha_range` with its S^α(f) and C^α(f) on the grid `f`. The sampled
+    plane repeats, S^{α+1}(f) = S^α(f + ½), so each feature has one copy in the fundamental domain
+    |f| + |α|/2 ≤ ½ (a conjugate α spans (−1, 1)); C, which a cycle profile reads, is zero outside
+    it. The non-conjugate α = 0 'feature' is the PSD (included only if 0 is in range)."""
     f = torch.as_tensor(f, dtype=torch.float64)
     lo, hi = alpha_range
     acc = _accumulate(proc, conj, lo, hi, f, alias)
@@ -418,9 +576,17 @@ def lines(proc: Process, tol: float = 1e-9) -> list[tuple[float, complex, str]]:
         mu = proc.sources[a.src].mean_of(a.stream, a.conj)              # E[b_k] over one period
         if float(mu.abs().max()) < 1e-12:
             continue
+        exact = _sampled_mean(a, mu)
+        if exact is not None:
+            for fr, A, h in exact:
+                if abs(A) > 1e-9:
+                    add(fr, A, (a.tag + "·" if a.tag else "") + ("DC line" if h == 0 else
+                               _harm(h, len(mu), False) + " line" if h is not None else "line"))
+            continue
         Q = len(mu)
         K = int(1.5 * a.T * Q) + 1
         hs = torch.arange(-K, K + 1)
+        hs = hs[torch.argsort(hs.abs(), stable=True)]                     # principal harmonics name the line
         beta = hs.double() / (Q * a.T)
         muh = (mu[None, :] * torch.exp(-2j * math.pi * hs[:, None].double() * torch.arange(Q)[None, :] / Q)).sum(1) / Q
         amps = a.g * muh * a.ft(beta) * _phi(beta, a.jitter) / a.T

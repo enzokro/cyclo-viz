@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 193 checks against theory, the literature and the null
+pytest                                        # 202 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -150,6 +150,14 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   The numeric transform uses Hermite interpolation with exact derivatives, and Richardson-
   extrapolated sampling. Its accuracy is pinned by building MSK two independent ways and
   requiring the theories to agree to 2e-6.
+- **Theory of what is sampled.** The alias sum over `(r, q)` runs over just the terms whose two
+  spectral components can reach the atoms' bands, which is exact for bandlimited pulses. But when
+  `T` is a small ratio of samples (integer `T` above all), every symbol is sampled at the same few
+  phases: a rect pulse's edges land on samples, and the aliases of a slowly decaying spectrum add
+  coherently, first order in its tails. No truncation of the alias sum gets that right (it missed
+  rect BPSK at `T = 10` by 31 %). There the theory reads the sampled correlation itself, periodic
+  in `n`, and sums it exactly. Tests pin it to Gardner's discrete formula, built from the pulse
+  samples, to 1e-11.
 - **Conventions.** Time is in samples and frequency in cycles/sample. All SCFs use the symmetric
   convention `x(t+τ/2)x*(t−τ/2)`, with phases referenced to absolute time. That way FAM, SSCA, TSM,
   CAF and theory agree in phase as well as magnitude.
@@ -169,13 +177,18 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 | `estimate_rate`, `estimate_carrier`, `blind_cumulants` | blind carrier and symbol rate to ≪ 1/N: the second-order rate family whose harmonics are sine waves of the same `xⁿ` that gave the carrier, refined by ML frequency estimation | in the spirit of Spooner |
 | `search` | blind search: each SSCA cell standardised by its *exact* null variance `V = (Σg²/w_c²)∫|W(ν−f_k)|²S⁰(ν)S⁰(ν−α)dν` (+ the conjugate self-term), so `|Z|²/V ~ Exp(1)` under "stationary Gaussian with this PSD"; threshold `ln(n/p_fa)`, then prominence-based peak picking | — |
 
-## What the tests prove (`pytest`, about a minute)
+## What the tests prove (`pytest`, about two minutes)
 
 - **Primitives.** Pulses are Fourier pairs with energy T. Symbol cumulants match the literature
   (BPSK C₄₂ = −2, QPSK −1, 16QAM −0.68, C₆₃ = 16 / 4 / 2.08). m-sequences are maximal. Signals
   render identically in any window order, ten billion samples deep.
-- **Theory against estimators.** Thirteen scenarios cover rect aliasing, MSK, DSSS, OOK, jittered
-  impacts, cochannel, multipath, I/Q imbalance, Doppler, CFO and vibration. In each, the TSM slice
+- **Theory against independent constructions.** At integer `T` (rect, half-sine, OFDM) the theory
+  is Gardner's discrete formula built from the pulse samples, to 1e-11. Where both are exact, the
+  frequency-domain formula and the sampled correlation agree to 3e-5, CPM included. On spectra
+  across the Nyquist edge the alias terms match a brute-force square.
+- **Theory against estimators.** Fourteen scenarios cover rect pulses (at irrational and integer
+  `T`), MSK, DSSS, OOK, jittered impacts, cochannel, multipath, I/Q imbalance, Doppler, CFO and
+  vibration. In each, the TSM slice
   matches the window-smoothed exact theory to within about 4.7σ, in coherence units, for every
   strong feature.
   Further checks:
@@ -198,8 +211,9 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Phase noise.** The Wiener phase has the right statistics. A dissolved tone is the exact
   discrete Lorentzian to 1e-10. The smoothing agrees with an independent Wiener–Khinchin route to
   1e-4. Estimates match the theory, alone and with an echo after the noise. They refute the
-  noiseless theory and the wrong operator order. Conjugate features vanish in a long record but
-  not a short one.
+  noiseless theory and the wrong operator order. Two noise stages are two oscillators, their
+  linewidths adding as measured on the signal. Conjugate features vanish in a long record but not
+  a short one.
 - **Blind estimation.** Over 32 constellation, pulse and carrier cases, f₀ and 1/T are within a
   bound that keeps ±2/T harmonics within 1%. The blind cumulants match theory at the true cycle
   frequencies. A 1/N rate error measurably collapses them. Noise and OFDM are refused. With two
@@ -208,7 +222,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
   alarms. Detections are exactly the strong theoretical features. DSSS is found 14 dB under the
   noise.
-- **Devices.** MPS/CUDA results equal CPU results.
+- **Devices.** MPS/CUDA results equal CPU results (on Apple GPUs this holds from torch 2.10; on
+  2.7–2.9 the blind-rate test catches silently wrong statistics).
 - **Engine.** Every scene goes through every session path a browser drives on every available
   device: snapshots, drafts, both selection branches, the fingerprint, live ticks, Fast-SC.
   The test asserts finite output, catching plumbing bugs such as float64 reaching MPS.

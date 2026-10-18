@@ -1,7 +1,9 @@
-"""Estimators against exact theory.
+"""Estimators against exact theory, and the theory against independent constructions of it.
 
 Errors are measured in coherence units, |Ŝ − S|/√(S⁰(f₁)S⁰(f₂)), because an SCF estimate's noise
 scales with the PSD at the two components; that makes one tolerance meaningful everywhere."""
+import math
+
 import pytest
 import torch
 
@@ -15,6 +17,7 @@ CASES = {
     "bpsk-rrc": [{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}],
     "qpsk-rrc": [{"type": "linear", "constellation": "qpsk", "rate": 0.125, "carrier": -0.08, "rolloff": 0.5}],
     "bpsk-rect": [{"type": "linear", "constellation": "bpsk", "rate": 0.0731, "carrier": 0.02, "pulse": "rect"}],
+    "bpsk-rect-10": [{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.02, "pulse": "rect"}],
     "msk": [{"type": "offset", "rate": 0.1, "carrier": 0.03}],
     "dsss": [{"type": "dsss", "chip_rate": 0.25, "code_length": 15}],
     "ook": [{"type": "linear", "constellation": "ook", "rate": 0.1}],
@@ -254,3 +257,92 @@ def test_improper_noise_is_flagged():
     S = cyclo.scf_slice(y.render(1 << 16), 0.0, 256, conj=True)[1]
     assert float(S.abs().mean()) > 0.3 and not y.exact
     assert noise.iq_imbalance(0.0, 0.0).exact                          # K₂ = 0: still proper
+
+
+def gardner_discrete(x, alpha, f, conj=False):
+    """Gardner's formula for sampled trains with integer T, straight from the pulse samples — no alias
+    sum, no theory code: Σ over atoms (independent sources, uncorrelated symbols) of g·g^(*)·(c/T)·
+    P_d(f + α/2 − f₀)·P_d^(*)(±(f − α/2) ∓ f₀) at α = k/T (+ 2f₀ if conjugate), P_d(ν) = Σ_n p̃(n)·e^{−i2πνn}."""
+    S = torch.zeros(len(f), dtype=torch.complex128)
+    for a in x.atoms:
+        k = (alpha - (2 * a.f0 if conj else 0.0)) * a.T
+        if abs(k - round(k)) > 1e-9:
+            continue
+        n = torch.arange(math.floor(a.support[0]), math.ceil(a.support[1]) + 1, dtype=torch.float64)
+        p = a.tf(n).to(torch.complex128)
+        Pd = lambda nu: (p[None, :] * torch.exp(-2j * math.pi * nu[:, None] * n[None, :])).sum(1)
+        c = x.sources[a.src].cov(a.stream, a.conj, a.stream, a.conj if conj else not a.conj)[1][0, 0]
+        if conj:
+            S += a.g * a.g * c / a.T * Pd(f + alpha / 2 - a.f0) * Pd(alpha / 2 - f - a.f0)
+        else:
+            S += abs(a.g) ** 2 * c / a.T * Pd(f + alpha / 2 - a.f0) * Pd(f - alpha / 2 - a.f0).conj()
+    return S
+
+
+@pytest.mark.parametrize("src", [
+    {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.02, "pulse": "rect"},
+    {"type": "linear", "constellation": "ook", "rate": 0.125, "carrier": -0.1, "pulse": "half-sine"},
+    {"type": "ofdm", "subcarriers": 16, "spacing": 1 / 64, "cp": 0.25, "carrier": 0.05}],
+    ids=["rect-T10", "halfsine-T8", "ofdm-T80"])
+def test_sampled_trains_are_gardners_discrete_formula(src):
+    """At integer T every symbol is sampled at the same phase — a rect's edges land exactly on samples,
+    and every alias of a slowly decaying spectrum adds coherently — so the signal is exactly a discrete
+    PAM train. The theory must be Gardner's discrete formula to rounding (the truncated alias sum
+    missed rect by 31 % at α = 1/T, OFDM by 4 %, the half-sine by 1e-3)."""
+    x = cyclo.build({"seed": 1, "sources": [src]})
+    T = x.atoms[0].T
+    for conj, alphas in ((False, [0.0, 1 / T, 2 / T]), (True, [2 * x.atoms[0].f0 + k / T for k in (-1, 0, 1)])):
+        for al in alphas:
+            ref = gardner_discrete(x, al, GRID, conj)
+            fe = theory.features(x, GRID, conj, (al - 1e-9, al + 1e-9), coherence=False, min_strength=0)
+            S = fe[0].S if fe else torch.zeros_like(ref)
+            assert float((S - ref).abs().max()) <= 1e-11 * max(float(ref.abs().max()), 1.0), (conj, al)
+
+
+@pytest.fixture
+def frequency_path(monkeypatch):
+    "The theory with its sampled path switched off: Gardner's formula and the alias sum alone."
+    monkeypatch.setattr(theory, "_sampled", lambda *a, **k: None)
+    monkeypatch.setattr(theory, "_sampled_mean", lambda *a, **k: None)
+
+
+def _plane(x, f):
+    F = theory.features(x, f, True, (-1.0, 1.0), coherence=False, min_strength=0) + \
+        theory.features(x, f, False, (0.0, 1.0), coherence=False, min_strength=0)
+    return {(ft.conj, round(ft.alpha, 8)): ft.S for ft in F}
+
+
+def _distance(A, B):
+    scale = max(float(v.abs().max()) for v in B.values())
+    return max(float((A.get(k, 0 * v) - v).abs().max()) for k, v in B.items()) / scale
+
+
+EDGE = {"rrc": {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.45, "rolloff": 0.35},
+        "gmsk": {"type": "cpm", "index": "1/2", "shape": "gaussian", "memory": 3, "rate": 0.1, "carrier": 0.4}}
+
+
+@pytest.mark.parametrize("name", EDGE)
+def test_alias_terms_are_complete(name, frequency_path, monkeypatch):
+    """Spectra across the Nyquist edge wrap, and a feature's two components can wrap by different
+    counts: the alias set must hold every term that reaches the bands, as a brute-force square does."""
+    x = cyclo.build({"seed": 1, "sources": [EDGE[name]]})
+    f = torch.linspace(-0.5, 0.5, 129, dtype=torch.float64)[:-1]
+    ours = _plane(x, f)
+    monkeypatch.setattr(theory, "_aliases", lambda *a: {r: list(range(-6, 7)) for r in range(-12, 13)})
+    monkeypatch.setattr(theory, "_band", lambda a: (-6.5, 6.5))
+    assert _distance(ours, _plane(x, f)) < 2e-5
+
+
+def test_two_constructions_agree():
+    """Where both are exact — bandlimited pulses, carriers, I/Q image, multipath, correlated CPM
+    pseudo-symbols — the frequency-domain formula and the sampled correlation are the same theory."""
+    f = torch.linspace(-0.5, 0.5, 129, dtype=torch.float64)[:-1]
+    for spec in [scene("qpsk-rrc") | {"channel": [{"type": "iq", "gain_db": 1.5, "phase_deg": 8},
+                                                   {"type": "multipath", "delay": 3.3, "level_db": -4}]},
+                 {"seed": 1, "sources": [EDGE["gmsk"]]}]:
+        x = cyclo.build(spec)
+        sampled = _plane(x, f)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(theory, "_sampled", lambda *a, **k: None)
+            freq = _plane(x, f)
+        assert _distance(sampled, freq) < 3e-5 and _distance(freq, sampled) < 3e-5
