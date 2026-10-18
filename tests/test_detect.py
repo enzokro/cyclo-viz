@@ -39,7 +39,8 @@ def test_no_false_alarms_on_stationary_signals(seed):
     [{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}],
     [{"type": "offset", "rate": 0.08, "carrier": -0.04}],
     [{"type": "linear", "constellation": "bpsk", "rate": 0.1}, {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.03}],
-], ids=["bpsk", "msk", "cochannel"])
+    [{"type": "linear", "constellation": "bpsk", "rate": 0.125, "carrier": 0.4, "rolloff": 0.5}],
+], ids=["bpsk", "msk", "cochannel", "band-at-nyquist"])
 def test_detections_are_exactly_the_strong_theoretical_features(spec):
     x = cyclo.build({"seed": 4, "noise_db": -6, "sources": spec})
     s = x.render(1 << 16)
@@ -47,8 +48,9 @@ def test_detections_are_exactly_the_strong_theoretical_features(spec):
         dets, *_ = cyclo.search(s, 64, conj=conj)
         truth = [ft for ft in theory.features(x, GRID, conj, (-0.98, 0.98) if conj else (0.002, 0.98))]
         tol = 3 / (1 << 15)
-        for d in dets:                                  # everything found is real …
-            assert min(abs(d.alpha - t.alpha) for t in truth) < tol, (conj, d)
+        for d in dets:                                  # everything found is real, and explained:
+            t = min(truth, key=lambda t: abs(d.alpha - t.alpha))   # a theory near-zero is not a match
+            assert abs(d.alpha - t.alpha) < tol and t.strength > 0.3 * d.strength, (conj, d, t.strength)
         for t in truth:                                 # … and every strong feature is found
             if t.strength > 0.6:
                 assert any(abs(d.alpha - t.alpha) < tol for d in dets), (conj, t.label)
@@ -63,3 +65,12 @@ def test_spread_spectrum_below_the_noise_floor():
     dets, *_ = cyclo.search(s, 64)
     code_rate = 0.25 / 31
     assert any(abs(d.alpha / code_rate - round(d.alpha / code_rate)) < 0.01 for d in dets)
+
+
+def test_no_copies_from_the_nyquist_edge():
+    """A band that reaches ½ leaks into cells whose second component wraps: they would book its
+    conjugate features one unit low (2f₀ = 0.8 again at −0.2, coherence 0.5). Only the features."""
+    x = cyclo.build({"seed": 5, "noise_db": -10, "sources": [{"type": "linear", "constellation": "bpsk",
+                                                               "rate": 0.125, "carrier": 0.4, "rolloff": 0.5}]})
+    dets, *_ = cyclo.search(x.render((1 << 16) + 256), 64, conj=True)
+    assert sorted(round(d.alpha, 4) for d in dets) == [0.675, 0.8, 0.925]

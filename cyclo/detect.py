@@ -107,15 +107,23 @@ def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e
            plane: Plane | None = None):
     """Blind cycle-frequency search with the SSCA and the standardised null statistic.
     Returns (detections, α axis, coherence profile, coherence guide threshold). The plane's tips
-    (|α| → 1, which alias α ≈ 0) and the α ≈ 0 PSD itself are excluded."""
+    (|α| → 1, which alias α ≈ 0), the α ≈ 0 PSD itself and the cells at the Nyquist edge are excluded."""
     pl = plane or ssca(x, nchan, conj)
     N = pl.S.shape[0]
     V = null_variance(x, nchan, N, conj)
     floor = 1e-6 * float(V.max())
     T = pl.S.abs() ** 2 / V.clamp(min=floor)
+    # A cell whose component f + α/2 or f ∓ α/2 lies within a channel width of ±½ also correlates
+    # the component one period over, and books it one unit off in α: a copy of a feature that its
+    # inner cells show in place. (The strip at f_k = −½ is the strip at +½.)
+    A, F = torch.broadcast_tensors(pl.alpha, pl.f)
+    c1, c2 = F + A / 2, (A / 2 - F) if conj else (F - A / 2)
+    near = lambda c: ((c + 0.5) % 1 - 0.5).abs() > 0.5 - pl.df
+    edge = (near(c1) | near(c2)).to(T.device)
+    T = T.masked_fill(edge, 0.0)
     lo = -1.0 if conj else 0.0
     alpha, score = pl.profile(T, (lo, 1.0))
-    _, prof = pl.profile("C", (lo, 1.0))
+    _, prof = pl.profile(pl.C.abs().masked_fill(edge, 0.0), (lo, 1.0))
     n_tests = pl.S.numel() / (1 if conj else 2)
     gamma = math.log(n_tests / pfa)
     keep = alpha.abs() < 1 - 2 * pl.df

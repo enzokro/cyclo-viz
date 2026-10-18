@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 207 checks against theory, the literature and the null
+pytest                                        # 210 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -221,7 +221,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   signals in one band, the rate and carrier belong to the same one.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
-  alarms. Detections are exactly the strong theoretical features. DSSS is found 14 dB under the
+  alarms. Detections are exactly the strong theoretical features, each explained by one, with no
+  copies leaking in from a band at the Nyquist edge. DSSS is found 14 dB under the
   noise.
 - **Devices.** MPS/CUDA results equal CPU results (on Apple GPUs this holds from torch 2.10; on
   2.7–2.9 the blind-rate test catches silently wrong statistics).
