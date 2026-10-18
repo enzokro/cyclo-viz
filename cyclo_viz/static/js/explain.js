@@ -31,7 +31,7 @@ const INFO = {
       "Drag the <em>est ⟷ theory</em> wipe to compare against the exact theory computed from the signal's construction. Violet ridgelines are theoretical features. The white line is the selected α-slice. Drag to orbit, scroll to zoom, click to select.",
     ],
     eq: String.raw`S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)\,e^{-i2\pi f\tau}\,d\tau,\qquad R_x^{\alpha}(\tau)=\big\langle x(t+\tfrac{\tau}{2})\,x^{*}(t-\tfrac{\tau}{2})\,e^{-i2\pi\alpha t}\big\rangle`,
-    how: "Estimated with the FFT Accumulation Method (Roberts, Brown & Loomis 1991): channelize with N′-point FFTs, multiply every pair of channels, then FFT each product over time to resolve α finely. Δf = 1/N′, Δα = 1/Δt. Theory: Gardner's PAM formula summed over the signal's atoms, with discrete-time aliasing — or, when T is a small ratio of samples, straight from the sampled correlation.",
+    how: "Estimated with the FFT Accumulation Method (Roberts, Brown & Loomis 1991): channelize with N′-point FFTs, multiply every pair of channels, then FFT each product over time to resolve α finely; each cell is equalised for its channels' offset from its α, as Fast-SC does. Δf = 1/N′, Δα = 1/Δt. Theory: Gardner's PAM formula summed over the signal's atoms, with discrete-time aliasing — or, when T is a small ratio of samples, straight from the sampled correlation.",
   },
   cdp: {
     title: "Cycle-domain profile",

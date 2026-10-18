@@ -20,7 +20,7 @@ import cyclo
 from cyclo import theory
 from cyclo._util import cumsum, ramp, window as make_window
 from cyclo.caf import _exp_matrix
-from cyclo.scf import fam_image, scf_slice
+from cyclo.scf import fam_guide, fam_image, scf_slice
 from cyclo.spec import Param, build
 from cyclo.spectral import frames, psd, spectrogram
 
@@ -140,10 +140,9 @@ class Session:
                 meta[f"{key}_threshold"] = math.sqrt(med / math.log(2) * math.log(pl.C.numel() / A["pfa"]))
             else:
                 img = fam_image(x, nchan, conj, ROWS, nchan, ranges[conj], n0=n0)
-                # H0 guide for the displayed (FAM) profile: Beta(1, K−1) null with K_eff ≈ 1.9·P/4
-                # (calibrated in tests), Bonferroni over the FAM cells in view
-                n_cells = img["K"] * 4 * nchan * nchan / 4 * (ranges[conj][1] - ranges[conj][0])
-                meta[f"{key}_threshold"] = cyclo.threshold(1.9 * img["K"], n_cells, A["pfa"])
+                # H0 guide for the displayed (FAM) profile: |C|² is Exp(μ) per cell offset, the
+                # conjugate self-pairs Exp(2μ), each level measured; Bonferroni over the cells in view
+                meta[f"{key}_threshold"] = fam_guide(img, A["pfa"])
             arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
             arrays[f"{key}_cdp"] = img["profile"]
             res = dict(df=img["df"], dalpha=img["dalpha"], dt=img["dt"], K=img["K"])

@@ -15,21 +15,21 @@ from test_theory import GRID, N, expected, scene
 NW = 128
 
 
-def strip_kernel(delta, over=8, reach=6):
+def strip_kernel(delta, over=8, reach=6, nw=NW):
     "K_δ sampled on μ_j = j/(over·Nw), |μ| ≤ reach/Nw, normalised to sum 1 (its integral is R_w(δ))."
-    w = cyclo.scf.make_window("hann", NW).double()
-    mu = torch.arange(-reach * over, reach * over + 1, dtype=torch.float64) / (over * NW)
-    n = torch.arange(NW, dtype=torch.float64)
+    w = cyclo.scf.make_window("hann", nw).double()
+    mu = torch.arange(-reach * over, reach * over + 1, dtype=torch.float64) / (over * nw)
+    n = torch.arange(nw, dtype=torch.float64)
     W = lambda v: (w[None, :] * torch.exp(-2j * math.pi * v[:, None] * n[None, :])).sum(1)
     K = W(mu - delta / 2) * W(mu + delta / 2).conj()
     Rw = (w ** 2 * torch.exp(2j * math.pi * delta * n)).sum()
-    assert abs(complex(K.sum() / (over * NW) - Rw)) < 1e-4 * abs(complex(Rw))   # the window is captured
+    assert abs(complex(K.sum() / (over * nw) - Rw)) < 1e-4 * abs(complex(Rw))   # the window is captured
     return mu, K / K.sum()
 
 
-def expected_fsc(x, alpha, conj, f, delta):
+def expected_fsc(x, alpha, conj, f, delta, nw=NW):
     "E[Ŝ^α(f)] for Fast-SC: exact theory smoothed by the normalised strip kernel."
-    mu, k = strip_kernel(delta)
+    mu, k = strip_kernel(delta, nw=nw)
     F = (f[:, None] - mu[None, :]).flatten()
     fe = theory.features(x, F, conj, (alpha - 1e-9, alpha + 1e-9), coherence=False, min_strength=0)
     S = fe[0].S if fe else torch.zeros_like(F, dtype=torch.complex128)
@@ -180,3 +180,50 @@ def test_mps_matches_cpu():
         e = cyclo.fast_sc(s, 64, conj=conj, alphas=[0.1, 0.2], n0=10 ** 8)
         m = cyclo.fast_sc(s.to("mps"), 64, conj=conj, alphas=[0.1, 0.2], n0=10 ** 8)
         assert torch.allclose(e.S, m.S.cpu(), atol=2e-3 * float(e.S.abs().max()), rtol=1e-3)
+
+
+@pytest.mark.parametrize("conj,alpha", [(False, 0.125), (False, 0.25), (True, 0.125), (True, 0.25)])
+def test_fam_cells_are_unbiased(conj, alpha):
+    """A FAM cell pairs channels f_k, f_l whose difference (sum, conjugate) misses its α by δ, up to a
+    channel: it has the strip kernel K_δ, gain R_w(δ) — Hann's 2/3 on every other column — and must
+    be equalised by it, as Fast-SC is. Every cell of the row, against the theory under its own K_δ."""
+    Np = 64
+    x = cyclo.build({"seed": 3, "noise_db": -10, "sources": [{"type": "linear", "constellation": "bpsk",
+                                                               "rate": 0.125, "carrier": 0.0625}]})
+    pl = cyclo.fam(x.render(N), Np, conj=conj)
+    row = int((pl.alpha[:, 0] - alpha).abs().argmin())
+    assert abs(float(pl.alpha[row, 0]) - alpha) < 1e-12                # on the grid: no cycle leakage
+    S, f = pl.S[row], pl.f[0].double()
+    ok = S != 0
+    S, f = S[ok].to(torch.complex128), f[ok]
+    c = torch.round(2 * f * Np).long()                                 # f_k ± f_l = 2f, in half channels
+    m = math.floor(alpha * Np)
+    D = torch.where((m - c) % 2 == 0, torch.full_like(c, m), torch.full_like(c, m + 1))   # parity of 2f
+    delta = alpha - D.double() / Np                                    # ∈ (−1/Np, 1/Np]
+    E = torch.zeros_like(S)
+    for d in delta.unique():
+        sel = delta == d
+        E[sel] = expected_fsc(x, alpha, conj, f[sel], float(d), nw=Np)
+    f2 = (alpha / 2 - f) if conj else (f - alpha / 2)
+    den = torch.sqrt(expected(x, 0.0, False, f + alpha / 2, Np).real * expected(x, 0.0, False, f2, Np).real)
+    assert float(((S - E) / den).abs().max()) < 0.15
+    C = pl.C[row][ok].to(torch.complex128)                             # and the coherence it shows,
+    strong = den > 0.1 * den.max()                                     # over the PSDs at its components
+    assert float((C - E / den)[strong].abs().max()) < 0.15
+
+
+@pytest.mark.parametrize("conj", [False, True])
+def test_fam_guide_is_calibrated(conj):
+    """The engine's H₀ guide over FAM's coherence profile: noise |C|² is Exp(μ) per cell offset (the
+    equalisation lifts off-centre cells), self-pairs Exp(2μ), each level measured. Band noise stays
+    under it at p_fa = 1e-3 — about 0.83 of it, as the maximum of n Exp cells should — and BPSK
+    clears it. (The former fixed Beta(1, 1.9·P/4) guide was crossed by most conjugate noise planes.)"""
+    rng = (-0.5, 0.5) if conj else (0.0, 0.5)
+    for seed in range(4):
+        x = cyclo.build({"seed": seed, "noise_db": -20, "sources": [{"type": "noise_band", "center": 0.1, "bandwidth": 0.3}]})
+        img = cyclo.scf.fam_image(x.render(1 << 16), 128, conj, 256, 128, rng)
+        a = img["profile_alpha"]
+        top = float(img["profile"][(a.abs() > 4e-4).to(img["profile"].device)].max())
+        assert 0.6 < top / cyclo.scf.fam_guide(img, 1e-3) < 1.0, (seed, top / cyclo.scf.fam_guide(img, 1e-3))
+    img = cyclo.scf.fam_image(cyclo.build(scene("bpsk-rrc")).render(1 << 16), 128, conj, 256, 128, rng)
+    assert float(img["profile"].max()) > 2 * cyclo.scf.fam_guide(img, 1e-3)

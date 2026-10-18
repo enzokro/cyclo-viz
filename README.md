@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 209 checks against theory, the literature and the null
+pytest                                        # 215 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -204,8 +204,9 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
     converge to Neumann's addition theorem, `J_n(2παε)` times the unwarped feature, at the
     predicted O(1/P) rate.
   - A vibrated carrier is FM: lines at `f + m/P` with amplitudes `|J_m(2πfε)|`.
-  - FAM, SSCA, TSM and Fast-SC agree with each other. Fast-SC also matches the theory smoothed by
-    its own exact kernel, and fails without the strip equalisation.
+  - FAM, SSCA, TSM and Fast-SC agree with each other. Fast-SC and every FAM cell match the theory
+    smoothed by their own exact kernels, and fail without the equalisation. The FAM plane's H₀
+    guide holds on noise at p_fa = 10⁻³.
 - **CPM.** The generated waveform equals Laurent's sum of PAM trains to 1e-15, a billion samples
   deep. The correlated-source theory matches the estimates for GMSK, CPFSK (h = 1/3) and 2RC.
   I.i.d. pseudo-symbols are refuted. MSK built as CPM and as OQPSK agree to 2e-6.

@@ -172,15 +172,31 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
     # reference each product to its frame centre in absolute time: e^{−i2π·q·(n0 + Np/2)/(PL)}
     ph = ((q * (n0 + Np // 2)) % (P * L)).to(torch.float64) * (-2 * math.pi / (P * L))
     ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
+    # a cell's two channels sit δ = q/(PL) off its α, so E[Z] = R_w(δ)/R_w(0)·S^α (Hann: 2/3 at the
+    # strip's edge, every other column of the grid): equalise, as Fast-SC does (Antoni 2017)
+    wd = make_window(window, Np).double() ** 2
+    tn = torch.arange(Np, dtype=torch.float64) - Np // 2
+    Rw = (wd[None, :] * torch.cos(2 * math.pi * (q[:, None].double() / (P * L)) * tn[None, :])).sum(1) / wd.sum()
+    ref = ref / Rw.to(ref)[:, None].to(x.device)
     floor = 1e-4 * S0.max()
     Xg = X * g[:, None]
     meta = dict(P=P, L=L, n_rows=n_rows)
     blocks = []
+    # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/P channels off the centres:
+    # the coherence divides by the PSD there, linearly interpolated between channels (periodic in f)
+    off = (2 * q.double() / P).to(torch.float32).to(x.device)[:, None]
+
+    def S0_at(ch, d):
+        u = ch[None, :].to(torch.float32) + d
+        i = torch.floor(u)
+        t = u - i
+        i = i.long()
+        return S0[i % Np] * (1 - t) + S0[(i + 1) % Np] * t
     for b in range(0, len(k), block):
         kb, lb = k[b:b + block], l[b:b + block]
         Y = Xg[:, kb] * (X[:, lb] if conj else X[:, lb].conj())
         Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0)[P // 4: 3 * P // 4] * ref
-        Cz = _coherence(Z, S0[kb][None, :], S0[lb][None, :], floor)
+        Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
         rb, okb = rows[:, b:b + block], ok[:, b:b + block]
         blocks.append((Z, Cz, [(rb * (2 * Np) + col[b:b + block][None, :]) for col in cols], okb))
     return meta, blocks
@@ -199,7 +215,8 @@ def fam(x, nchan=64, conj=False, frames_=None, window="hann", twin="hamming", n0
 
     1. channelize with nchan-point windowed FFTs, hop L = nchan/4, phases on absolute time;
     2. multiply every pair of channels, X_k·X_l* (or X_k·X_l), giving P-sample product sequences;
-    3. an FFT over time of each product resolves the fine cycle frequency α = f_k − f_l + q/(PL).
+    3. an FFT over time of each product resolves the fine cycle frequency α = f_k − f_l + q/(PL),
+       each cell equalised by the window's R_w(q/(PL)) for its channels' offset from α.
     Δf = 1/nchan, Δα = 1/(PL), Δt·Δf = P/4. Grid: α ∈ [0,1) (or [−1,1) conj), f ∈ [−½, ½) in Δf/2 steps."""
     Np = nchan
     meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block)
@@ -217,9 +234,9 @@ def fam(x, nchan=64, conj=False, frames_=None, window="hann", twin="hamming", n0
 def fam_image(x, nchan=64, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.0), profile_bins=2048,
               frames_=None, window="hann", twin="hamming", n0=0, block=2048):
     """FAM pooled straight onto a display grid (max-pooling keeps peak heights), without ever
-    materialising the full-resolution plane. Pairs of half-bin columns are pooled together
-    (cols = nchan by default), which evens out FAM's alternating channel-pair scalloping.
-    Returns dict(S, C (rows, cols) magnitudes; alpha, f centres; profile = max_f |C| per α-bin)."""
+    materialising the full-resolution plane; pairs of half-bin columns are pooled together
+    (cols = nchan by default). Returns dict(S, C (rows, cols) magnitudes; alpha, f centres;
+    profile = max_f |C| per α-bin; null = the H₀ levels of |C|² behind `fam_guide`)."""
     Np = nchan
     cols = cols or Np
     lo, hi = alpha_range
@@ -230,7 +247,27 @@ def fam_image(x, nchan=64, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.
     S_img = torch.zeros(rows * cols, device=x.device)
     C_img = torch.zeros(rows * cols, device=x.device)
     prof = torch.zeros(profile_bins, device=x.device)
+    k_all, l_all = _fam_index(Np, P, conj, x.device)[:2]
+    q_sum = torch.zeros(P // 2, device=x.device)            # per offset δ (row q): clipped Σ|C|², count
+    q_cnt = torch.zeros(P // 2, device=x.device)
+    self_sum = self_cnt = 0.0                                # conjugate k = l cells: X·X, twice the variance
+    seen = 0
     for Z, Cz, flats, okb in blocks:
+        width = Cz.shape[1]
+        own = (k_all[seen:seen + width] == l_all[seen:seen + width]) if conj else None
+        seen += width
+        ar = a_all[torch.div(flats[0], 2 * Np, rounding_mode="floor").clamp(0, n_rows - 1)]
+        view = okb & (ar >= lo) & (ar < hi)
+        c2 = Cz.abs() ** 2
+        groups = [(view & ~own[None, :], False), (view & own[None, :], True)] if conj else [(view, False)]
+        for sel, is_self in groups:
+            m1 = (c2 * sel).sum(1) / sel.sum(1).clamp(min=1)
+            sel = sel & (c2 < 10 * m1[:, None])              # clip the (sparse) features: an Exp(μ) tail
+            if is_self:
+                self_sum, self_cnt = self_sum + float((c2 * sel).sum()), self_cnt + float(sel.sum())
+            else:
+                q_sum += (c2 * sel).sum(1)
+                q_cnt += sel.sum(1)
         zs, zc = Z.abs()[okb], Cz.abs()[okb]
         for flat in flats:
             fl = flat[okb]
@@ -245,9 +282,23 @@ def fam_image(x, nchan=64, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.
             gp = (pb >= 0) & (pb < profile_bins)
             prof.scatter_reduce_(0, pb[gp], zc[gp], "amax")
     centres = lambda n, a, b: a + (torch.arange(n, dtype=torch.float64) + 0.5) * (b - a) / n
+    mu = q_sum / q_cnt.clamp(min=1)
+    null = dict(mu=float(mu[q_cnt > 0].max()) if bool((q_cnt > 0).any()) else 0.0, cells=float(q_cnt.sum()),
+                mu_self=self_sum / max(self_cnt, 1.0), self_cells=self_cnt)
     return dict(S=S_img.reshape(rows, cols), C=C_img.reshape(rows, cols), alpha=centres(rows, lo, hi),
                 f=centres(cols, -0.5, 0.5), profile=prof, profile_alpha=centres(profile_bins, lo, hi),
-                df=1 / Np, dalpha=1 / (P * L), dt=P * L, K=P / 4)
+                df=1 / Np, dalpha=1 / (P * L), dt=P * L, K=P / 4, null=null)
+
+
+def fam_guide(img, pfa):
+    """The H₀ level of a FAM coherence profile for overall false-alarm probability `pfa`: noise |C|² is
+    Exp(μ) per cell offset δ (equalisation lifts the off-centre cells, so the largest μ), and the
+    conjugate self-pairs X·X are Exp(2μ); Bonferroni over the cells in view."""
+    n = img["null"]
+    g2 = n["mu"] * math.log(max(n["cells"], 1.0) / pfa)
+    if n["self_cells"]:
+        g2 = max(g2, n["mu_self"] * math.log(n["self_cells"] / pfa))
+    return math.sqrt(g2)
 
 
 def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None):
