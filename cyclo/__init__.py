@@ -10,13 +10,15 @@ Layers (each builds only on the ones above it):
                              and declarative specs → Process
   spectral, scf, caf, hos    estimators: channelizers, SCF/coherence (TSM, FSM, FAM, SSCA, CMS),
                              cyclic moments, cyclic cumulants
-  detect, theory             blind cycle-frequency search, and the exact theory to check it all
+  detect, blind, theory      blind cycle-frequency search, blind carrier/rate estimation, and the
+                             exact theory to check it all
 
 Units: time in samples, frequency in cycles/sample.
 """
-from . import alphabets, caf, channel, detect, hos, pulses, signals, spectral, theory
+from . import alphabets, blind, caf, channel, detect, hos, pulses, signals, spectral, theory
 from ._util import get_device
 from .alphabets import ALPHABETS, alphabet
+from .blind import blind_cumulants, estimate_carrier, estimate_rate
 from .caf import caf as cyclic_autocorrelation, cyclic_mean, find_lines, tv_autocorr
 from .detect import search, threshold
 from .hos import cyclic_cumulants
@@ -28,7 +30,8 @@ from .spectral import psd, stft
 
 __all__ = [
     "Atom", "Process", "Tone", "Plane", "ALPHABETS", "SOURCES", "CHANNELS",
-    "alphabet", "awgn", "build", "caf", "cms", "const", "cyclic_autocorrelation", "cyclic_cumulants",
-    "cyclic_mean", "fam", "find_lines", "get_device", "make_pulse", "pam", "pam_train", "psd",
+    "alphabet", "awgn", "blind", "blind_cumulants", "build", "caf", "cms", "const", "cyclic_autocorrelation",
+    "cyclic_cumulants", "cyclic_mean", "estimate_carrier", "estimate_rate", "fam", "find_lines", "get_device",
+    "make_pulse", "pam", "pam_train", "psd",
     "schema", "scf_fsm", "scf_slice", "search", "ssca", "stft", "threshold", "theory", "tv_autocorr",
 ]

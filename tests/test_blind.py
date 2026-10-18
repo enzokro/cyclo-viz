@@ -1,0 +1,90 @@
+"""Blind carrier and symbol-rate estimation, and the fingerprint built on them.
+
+The bound that matters: a sine wave extracted over N samples at a frequency error Δα keeps
+|sinc(N·Δα)| ≈ 1 − (πNΔα)²/6 of its amplitude. The fingerprint's worst cycle frequency is
+6f₀ ± 2/T (C(6,0) at the second harmonic), whose error is 6Δf₀ + 2Δ(1/T); keeping it under 1%
+attenuation needs N·(6|Δf₀| + 2|Δr|) < 0.078."""
+import itertools
+import math
+
+import pytest
+import torch
+
+import cyclo
+from cyclo import blind, theory
+
+N = 1 << 17
+ORDER = {"bpsk": 2, "qpsk": 4, "8psk": 8, "16qam": 4}            # lowest n with E[aⁿ] ≠ 0
+
+
+def linear(constellation, pulse, carrier, seed=5, rate=0.1):
+    return cyclo.build({"seed": seed, "noise_db": -10, "sources": [{"type": "linear", "constellation": constellation,
+                                                                     "rate": rate, "carrier": carrier, "pulse": pulse}]})
+
+
+@pytest.mark.parametrize("c,pulse,f0", list(itertools.product(ORDER, ["rrc", "rect"], [0.0, 0.05, -0.13, 0.21])))
+def test_blind_estimates_are_far_finer_than_one_over_N(c, pulse, f0):
+    s = linear(c, pulse, f0).render(N)
+    rate = blind.estimate_rate(s)
+    f0_hat, n = blind.estimate_carrier(s)
+    assert n == ORDER[c]
+    err = N * (6 * abs(f0_hat - f0) + 2 * abs(rate - 0.1))
+    assert err < 0.078, (rate, f0_hat, err)                    # ≤ 1% loss at 6f₀ ± 2/T
+    assert abs(math.sin(math.pi * err) / (math.pi * err) if err else 1.0) > 0.99
+
+
+@pytest.mark.parametrize("c,pulse", [("bpsk", "rect"), ("qpsk", "rrc"), ("16qam", "rrc"), ("qpsk", "half-sine")])
+def test_blind_cumulants_match_theory(c, pulse):
+    "Every harmonic k = −2…2, measured blind, against theory at the TRUE cycle frequencies."
+    x = cyclo.build({"seed": 2, "noise_db": -10, "sources": [{"type": "linear", "constellation": c, "rate": 0.1,
+                                                               "carrier": 0.03, "pulse": pulse}]})
+    out = blind.blind_cumulants(x.render(N), orders=((4, 0), (4, 2), (6, 3)), harmonics=2)
+    assert out["order"] == ORDER[c]
+    for (n, m), (_, V) in out["cumulants"].items():
+        for i, k in enumerate(range(-2, 3)):
+            th = theory.cyclic_cumulant(x, n, m, (n - 2 * m) * 0.03 + k * 0.1)
+            assert abs(abs(complex(V[i])) - abs(th)) < 0.06 * max(abs(th), 1) + 0.03, (c, n, m, k)
+
+
+def test_rate_precision_is_what_keeps_the_harmonics():
+    """Negative control: the same signal with the rate off by 1/N. The k = ±2 harmonics are then
+    extracted 2/N off frequency (|sinc(2)| = 0) and collapse, while blind ones match theory."""
+    x = cyclo.build({"seed": 2, "noise_db": -10, "sources": [{"type": "linear", "constellation": "qpsk", "rate": 0.1,
+                                                               "carrier": 0.03, "pulse": "half-sine"}]})
+    s = x.render(N)
+    out = blind.blind_cumulants(s, orders=((4, 0), (6, 3)), harmonics=2)
+    off = cyclo.cyclic_cumulants(s, out["f0"], out["rate"] + 1 / N, ((4, 0), (6, 3)), harmonics=2)
+    for key in ((4, 0), (6, 3)):
+        n, m = key
+        for i, k in ((0, -2), (4, 2)):
+            th = abs(theory.cyclic_cumulant(x, n, m, (n - 2 * m) * 0.03 + k * 0.1))
+            good, bad = abs(complex(out["cumulants"][key][1][i])), abs(complex(off[key][1][i]))
+            assert th > 0.2 and abs(good - th) < 0.1 * th and bad < 0.3 * th, (key, k, th, good, bad)
+
+
+def test_no_rate_no_fingerprint():
+    "Nothing is invented: stationary noise has no rate; OFDM has a (real) rate but no carrier line."
+    noise = cyclo.build({"seed": 12, "noise_db": -10, "sources": [{"type": "noise_band", "center": 0.0, "bandwidth": 0.3}]})
+    s = noise.render(N)
+    assert blind.estimate_rate(s) is None and blind.blind_cumulants(s) is None
+    ofdm = cyclo.build({"seed": 5, "noise_db": -10, "sources": [{"type": "ofdm", "subcarriers": 32, "spacing": 1 / 64,
+                                                                  "cp": 0.25}]})
+    s = ofdm.render(N)
+    assert abs(blind.estimate_rate(s) - 1 / 80) < 0.1 / N         # genuine: the OFDM symbol rate 1/(T_u + T_cp)
+    assert blind.estimate_carrier(s) is None and blind.blind_cumulants(s) is None
+
+
+def test_msk_carrier_is_the_centre_of_its_lines():
+    "MSK's x² lines sit at 2f₀ ± R_b/2 with nothing at 2f₀: the carrier is their centre of symmetry."
+    x = cyclo.build({"seed": 4, "noise_db": -10, "sources": [{"type": "offset", "rate": 0.1, "carrier": 0.05}]})
+    f0, n = blind.estimate_carrier(x.render(N))
+    assert n == 2 and abs(f0 - 0.05) < 0.01 / N
+
+
+def test_works_on_the_accelerator():
+    dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else None
+    if dev is None:
+        pytest.skip("no accelerator")
+    s = linear("16qam", "rrc", -0.13).render(1 << 16, device=dev)
+    rate, (f0, n) = blind.estimate_rate(s), blind.estimate_carrier(s)
+    assert n == 4 and (1 << 16) * (6 * abs(f0 + 0.13) + 2 * abs(rate - 0.1)) < 0.078
