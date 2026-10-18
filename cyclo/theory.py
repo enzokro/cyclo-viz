@@ -308,9 +308,7 @@ def _sampled(ai, aj, conj, src, lo, hi, f):
     alpha = D + ms.double() / L
     tau = tau_lo + torch.arange(Cb.shape[1], dtype=torch.float64)
     R = Cb[ms % L] * torch.exp(-2j * math.pi * torch.frac(alpha[:, None] * tau[None, :] / 2))   # e^{−iπατ}
-    E = torch.exp(-2j * math.pi * torch.frac((f[:, None] - ai.f0) * tau[None, :]))  # (f, τ)
-    G = ai.g * (aj.g if conj else aj.g.conjugate())
-    S = G * (R @ E.T)
+    S = ai.g * (aj.g if conj else aj.g.conjugate()) * _dtft(R, tau_lo, f - ai.f0)
     names = []
     for m in ms.tolist():                    # the continuous harmonic h/(Q_s·T) − r that lands here
         h = r = None
@@ -322,6 +320,25 @@ def _sampled(ai, aj, conj, src, lo, hi, f):
         names.append((_label(ai, aj, h, Qs, conj) + (f"{-r:+d}" if r else ""), r == 0) if h is not None
                      else ((ai.tag + "·" if ai.tag else "") + f"α={float(D + m / L):.4f}", False))
     return alpha, S, names
+
+
+def _dtft(R, t0, nu):
+    """Σ_j R[:, j]·e^{−i2πν(t₀ + j)} at every ν, exactly. On a uniform grid of spacing 1/n (every grid
+    the views use) fold the lags mod n and take one FFT; elsewhere a matrix product, chunked."""
+    J = R.shape[1]
+    if len(nu) > 1:
+        d = float(nu[1] - nu[0])
+        n = round(1 / d) if d > 0 else 0
+        if n >= len(nu) and abs(n * d - 1) < 1e-12 and \
+                float((nu - (nu[0] + d * torch.arange(len(nu), dtype=torch.float64))).abs().max()) < 1e-12:
+            j = torch.arange(J, dtype=torch.float64)
+            Y = R * torch.exp(-2j * math.pi * torch.frac(float(nu[0]) * j))[None, :]
+            Z = torch.zeros(R.shape[0], n, dtype=R.dtype).index_add_(1, torch.arange(J) % n, Y)
+            return torch.fft.fft(Z, dim=1)[:, :len(nu)] * torch.exp(-2j * math.pi * torch.frac(nu * t0))[None, :]
+    step = max(1, (1 << 21) // max(J, 1))                                # bounded memory
+    t = t0 + torch.arange(J, dtype=torch.float64)
+    return torch.cat([R @ torch.exp(-2j * math.pi * torch.frac(c[None, :] * t[:, None])) for c in nu.split(step)], 1) \
+        if len(nu) else R[:, :0]
 
 
 def _sampled_corr(ai, aj, conj, src, cap=1 << 23):
@@ -348,12 +365,26 @@ def _sampled_corr(ai, aj, conj, src, cap=1 << 23):
     tau_lo, tau_hi = min(s[1] for s in spans), max(s[2] for s in spans)
     n = torch.arange(L, dtype=torch.float64)
     cb = torch.zeros(L, tau_hi - tau_lo + 1, dtype=torch.complex128)
+    if T == round(T):                  # integer T: every argument is an integer, so read the pulses'
+        Ti = int(T)                    # samples from one table each (bit-identical: k·T is exact)
+        tab = lambda a: (math.floor(a.support[0]), a.tf(torch.arange(math.floor(a.support[0]),
+                         math.ceil(a.support[1]) + 1, dtype=torch.float64)).to(torch.complex128))
+        (mi, ti), (mj, tj) = tab(ai), tab(aj)
+
+        def at(m0, t, idx):
+            j = idx - m0
+            ok = (j >= 0) & (j < len(t))
+            return torch.where(ok, t[j.clamp(0, len(t) - 1)], torch.zeros((), dtype=torch.complex128))
+        ev_i = lambda k, tau: at(mi, ti, torch.arange(L)[:, None, None] + tau.long()[None, None, :] - k[None, :, None] * Ti)
+        ev_j = lambda k, l: at(mj, tj, torch.arange(L)[:, None] - (k[None, :] - l) * Ti)
+    else:                              # a fractional T: evaluate as the renderer does, t − k·T in float64
+        ev_i = lambda k, tau: ai.tf(n[:, None, None] + tau[None, None, :] - (k.double() * T)[None, :, None]).to(torch.complex128)
+        ev_j = lambda k, l: aj.tf(n[:, None] - (k.double() * T)[None, :] + l * T).to(torch.complex128)
     for li, (l, t0, t1, k0, k1) in enumerate(spans):
         k = torch.arange(k0, k1 + 1)
         tau = torch.arange(t0, t1 + 1, dtype=torch.float64)
-        kT = k.double() * T
-        pj = aj.tf(n[:, None] - kT[None, :] + l * T).to(torch.complex128)               # (n, k)
-        pi = ai.tf(n[:, None, None] + tau[None, None, :] - kT[None, :, None]).to(torch.complex128)
+        pj = ev_j(k, l)                                                                  # (n, k)
+        pi = ev_i(k, tau)                                                                # (n, k, τ)
         w = C[k % Qs, li]
         cb[:, t0 - tau_lo:t1 - tau_lo + 1] += torch.einsum("nkt,nk,k->nt", pi, pj if conj else pj.conj(), w)
     return L, tau_lo, torch.fft.fft(cb, dim=0) / L, Qs                  # R^β[τ] at β = m/L
