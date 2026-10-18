@@ -7,11 +7,13 @@ bandlimited message. Because every recipe is built from atoms, `cyclo.theory` kn
 spectral correlation without any per-recipe derivation.
 """
 import math
+from fractions import Fraction
 
 import torch
 
 from ._util import db2amp
 from .alphabets import ALPHABETS, Alphabet, alphabet
+from .cpm import cpm
 from .process import Atom, Process, const, pam, pam_train, source_id
 from .pulses import PULSES, OFDMBank, RaisedCosine, Resonance, Spread, make_pulse
 from .rng import Spread as SpreadStream, Stream
@@ -80,6 +82,29 @@ def offset(rate, carrier, power_db, pulse, rolloff, phase_deg, span, *, key, see
     i = pam(alphabet("bpsk"), p, T, key=key, seed=seed, sub=0, tag=tag)
     q = pam(alphabet("bpsk"), p, T, key=key, seed=seed, sub=1, tag=tag).delay(T / 2)
     return _finish((i + q * 1j) * math.sqrt(0.5), carrier, phase_deg, power_db, tag)
+
+
+@source("cpm", "CPM · GMSK · CPFSK", group="Continuous phase",
+        doc="s(t) = exp(i·2πh·Σₙαₙq(t − nT)): constant envelope, and a phase that remembers every "
+            "symbol. Exactly Laurent's sum of 2^{L−1} PAM trains with correlated pseudo-symbols. "
+            "Non-conjugate features at k/T; conjugate ones at 2f₀ ± 1/(2T), only for h = ½ (MSK, GMSK).",
+        params=[P("index", "1/2", "Modulation index h", choices=["1/2", "1/3", "1/4", "2/3", "3/4", "1/5", "3/8", "5/16"]),
+                P("rate", 0.1, "Symbol rate 1/T", **RATE),
+                P("carrier", 0.05, "Carrier f₀", **FREQ),
+                POWER,
+                P("shape", "gaussian", "Frequency pulse", choices=["gaussian", "rec", "rc"],
+                  doc="gaussian: GMSK's rect ⊛ Gaussian (BT) · rec: CPFSK (L = 1 and h = ½ is MSK) · rc: raised cosine."),
+                P("bt", 0.3, "Gaussian BT", lo=0.15, hi=1.0, step=0.01),
+                P("memory", 3, "Pulse length L", lo=1, hi=4, step=1, unit="symbols"),
+                PHASE])
+def cpm_source(index, rate, carrier, power_db, shape, bt, memory, phase_deg, *, key, seed):
+    h = Fraction(index)
+    if h == Fraction(1, 2):
+        tag = "GMSK" if shape == "gaussian" else "MSK" if (shape == "rec" and memory == 1) else "CPM"
+    else:
+        tag = f"CPM h={index}"
+    x = cpm(h, int(memory), shape, 1 / rate, key=key, seed=seed, bt=bt, tag=tag)
+    return _finish(x, carrier, phase_deg, power_db, tag)
 
 
 @source("ofdm", "OFDM", group="Multicarrier",

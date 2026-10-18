@@ -42,6 +42,7 @@ class Atom:
     jitter: float = 0.0       # std of i.i.d. Gaussian timing jitter ε_k (samples)
     tag: str = ""
     support: tuple = (-math.inf, math.inf)   # where p̃(t) lives
+    stream: int = 0           # which symbol sequence of the source (Laurent pseudo-symbols, …)
     side: tuple = ()          # ((P, m), …): this atom is Bessel branch m of a period-P warp
     share: float = 1.0        # the fraction of its parent's energy it carries (for truncation only)
 

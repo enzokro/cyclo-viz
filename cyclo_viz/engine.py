@@ -247,7 +247,7 @@ class Session:
         if self.block is None:
             self.snapshot()
         x, n0 = self.block
-        atoms = [a for a in self.proc.atoms if a.tf is not None and self.proc.sources[a.src].points is not None]
+        atoms = [a for a in self.proc.atoms if a.tf is not None and getattr(self.proc.sources[a.src], "points", None) is not None]
         if not atoms or not self.proc.exact:
             return dict(version=self.version, hos=None), {}
         t0 = time.perf_counter()

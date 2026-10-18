@@ -61,3 +61,64 @@ class Spread:
         d0 = k0 // N
         d = self.data.get(d0, (k1 - 1) // N + 1)
         return d[torch.div(k, N, rounding_mode="floor") - d0] * self.code[k % N]
+
+
+def hash_uniform(seed: int, key: int, level: int, idx) -> torch.Tensor:
+    "Uniforms in [0, 1) addressed by (seed, key, level, idx): SplitMix64 on uint64, vectorised."
+    import numpy as np
+    z = np.asarray(idx, dtype=np.int64).astype(np.uint64)
+    with np.errstate(over="ignore"):
+        z = z * np.uint64(0x9E3779B97F4A7C15) + np.uint64(seed_of(seed, key, level))
+        z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        z = z ^ (z >> np.uint64(31))
+    return torch.from_numpy((z >> np.uint64(11)).astype(np.float64) * 2.0 ** -53)
+
+
+class Walk:
+    """An infinite i.i.d. ±1 sequence α_k whose prefix sums S_k = Σ_{j<k} α_j are known *mod W*
+    at any k in O(log k) — what continuous-phase modulation needs to be a function of absolute time
+    (its phase remembers every symbol ever sent).
+
+    A dyadic tree over 2^D symbols, k ∈ [−2^{D−1}, 2^{D−1}): each node holds its block's sum mod W.
+    The root is drawn from the exact law of a 2^D-step walk mod W; each left child from its exact
+    law given the parent, P(u | v) = P_n(u)·P_n(v − u)/P_{2n}(v) with P_n(v) = (1/W)·Σ_j cos^n(2πj/W)
+    ·e^{i2πjv/W}; the right child is v − u. Every draw is addressed by (level, node), so the leaves
+    are i.i.d. fair ±1 and any window is consistent with every other. W must be ≥ 3."""
+
+    def __init__(self, W: int, seed: int, key: int, D: int = 48):
+        assert W >= 3
+        self.W, self.seed, self.key, self.D = W, seed, key, D
+        j = torch.arange(W, dtype=torch.float64)
+        v = torch.arange(W, dtype=torch.float64)
+        E = torch.exp(2j * torch.pi * j[:, None] * v[None, :] / W)          # (j, v)
+
+        def law(n):                                                          # P_n over v, n = 2^ℓ
+            c = torch.cos(2 * torch.pi * j / W).to(torch.complex128)
+            cn = torch.where(c.abs() < 1, c ** min(n, 1 << 60), c ** (n % 2 + 2))  # |c| < 1 underflows
+            return (cn[:, None] * E).sum(0).real.clamp(min=0) / W
+        self._cdf = {}
+        for lvl in range(1, D + 1):
+            Ph, P = law(1 << (lvl - 1)), law(1 << lvl)
+            V, U = v.long()[:, None], v.long()[None, :]                       # rows: parent, cols: left
+            joint = Ph[U] * Ph[(V - U) % W]                                   # P_n(u)·P_n(v − u)
+            cond = joint / joint.sum(1, keepdim=True).clamp(min=1e-300)
+            self._cdf[lvl] = torch.cumsum(cond, 1)
+        self._root = torch.cumsum(law(1 << D), 0)
+
+    def get(self, k0: int, k1: int):
+        "(α_k for k0 ≤ k < k1 as ±1 int64, S_{k0} = Σ_{j<k0} α_j mod W)."
+        W, D = self.W, self.D
+        leaf = torch.arange(k0, k1, dtype=torch.int64) + (1 << (D - 1))
+        u0 = hash_uniform(self.seed, self.key, D + 1, [0])
+        v = torch.searchsorted(self._root, u0).clamp(max=W - 1).expand(len(leaf)).clone()
+        pre = torch.zeros_like(leaf)                                         # Σ of blocks left of the leaf
+        for lvl in range(D, 0, -1):
+            node = leaf >> lvl
+            u = hash_uniform(self.seed, self.key, lvl, node.numpy())
+            left = torch.searchsorted(self._cdf[lvl][v], u[:, None]).squeeze(1).clamp(max=W - 1)
+            right = (leaf >> (lvl - 1)) & 1
+            pre = torch.where(right == 1, (pre + left) % W, pre)
+            v = torch.where(right == 1, (v - left) % W, left)
+        alpha = torch.where(v == 1, 1, -1)
+        return alpha, int(pre[0]) if len(pre) else 0

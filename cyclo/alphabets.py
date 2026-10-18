@@ -43,6 +43,21 @@ class Alphabet:
             return float(math.prod(range(k - 1, 0, -2))) if k % 2 == 0 else 0.0
         return float(math.factorial(j)) if k - j == j else 0.0
 
+    # -- the source interface used by `cyclo.theory` (i.i.d.: period 1, only lag 0) -----------
+    period = 1
+
+    def mean_of(self, stream: int = 0, conj: bool = False) -> torch.Tensor:
+        "E[b_k] over one period, b = a or a*."
+        return torch.tensor([self.mean.conjugate() if conj else self.mean], dtype=torch.complex128)
+
+    def cov(self, si: int, ci: bool, sj: int, cj: bool):
+        """Covariance E[x_k·y_{k−l}] − E[x_k]·E[y_{k−l}] of x = a^(*), y = a^(*) (ci, cj: conjugated),
+        as (lags, C[k mod period, lag]). I.i.d. symbols correlate only with themselves."""
+        mx = self.mean.conjugate() if ci else self.mean
+        my = self.mean.conjugate() if cj else self.mean
+        c = self.moment(2, int(ci) + int(cj)) - mx * my
+        return torch.zeros(1, dtype=torch.long), torch.tensor([[c]], dtype=torch.complex128)
+
     def cumulant(self, n: int, m: int) -> complex:
         "Symbol cumulant C_a(n,m) (n factors, last m conjugated)."
         return complex(cumulant(n, m, self.moment))

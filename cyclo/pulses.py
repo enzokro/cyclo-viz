@@ -58,25 +58,41 @@ class Pulse:
         return f"{type(self).__name__}({args})"
 
 
-def numeric_ft(p: Pulse, per_T: int = 32, oversample: int = 8):
-    """P(f) of the pulse *as generated* (truncated and tapered), by a finely sampled, zero-padded
-    FFT, linearly interpolated. Theory built on this matches the waveform exactly — even where an
-    ideal formula would not (a truncated 'ideal' sinc still has a sliver of excess bandwidth)."""
+def numeric_ft(p: Pulse, per_T: int = 64, oversample: int = 32):
+    """P(f) of the pulse *as generated* (truncated and tapered), from finely sampled, zero-padded FFTs.
+    Theory built on this matches the waveform exactly — even where an ideal formula would not (a
+    truncated 'ideal' sinc still has a sliver of excess bandwidth).
+
+    Sampling at dt aliases the spectrum's tails, an O(dt²) error where p has kinks (Laurent's CPM
+    pulses); sampling at dt/2 too and Richardson-combining (4·X_{dt/2} − X_dt)/3 cancels it. The
+    table is read back by cubic Hermite interpolation with the exact derivative dP/df (the FFT of
+    −i2πt·p): with ω = 2π·support·step the error is ≲ ω⁴/384 ≈ 4e-6 at 32× padding. (Linear
+    interpolation at 8×, as before, erred by ~2% on short pulses.)"""
+    def table(dt, M):
+        t = torch.arange(p.lo, p.hi, dt, dtype=torch.float64)
+        x = p.time(t).to(torch.complex128)
+        grid = (torch.arange(M, dtype=torch.float64) - M // 2) / (M * dt)
+        ref = torch.exp(-1j * TAU * grid * float(t[0]))                   # time origin at t[0]
+        X = torch.fft.fftshift(torch.fft.fft(x, M)) * dt * ref
+        dX = torch.fft.fftshift(torch.fft.fft(-1j * TAU * (t - t[0]) * x, M)) * dt * ref - 1j * TAU * float(t[0]) * X
+        return grid, X, dX
+
     dt = p.T / per_T
-    t = torch.arange(p.lo, p.hi, dt, dtype=torch.float64)
-    x = p.time(t).to(torch.complex128)
-    M = 1 << int(math.ceil(math.log2(len(t) * oversample)))
-    X = torch.fft.fftshift(torch.fft.fft(x, M)) * dt
-    grid = (torch.arange(M, dtype=torch.float64) - M // 2) / (M * dt)
-    X = X * torch.exp(-1j * TAU * grid * float(t[0]))                       # time origin at t[0]
+    M = 1 << int(math.ceil(math.log2((p.hi - p.lo) / dt * oversample)))
+    grid, X1, D1 = table(dt, M)
+    _, X2, D2 = table(dt / 2, 2 * M)                                       # same step, twice the span
+    X, dX = (4 * X2[M // 2: M // 2 + M] - X1) / 3, (4 * D2[M // 2: M // 2 + M] - D1) / 3
     step, f0 = 1 / (M * dt), float(grid[0])
+    dX = dX * step                                                         # per grid step
 
     def ev(f):
         f = _f64(f)
         u = (f - f0) / step
         i = torch.floor(u).long().clamp(0, M - 2)
         w = (u - i).clamp(0, 1)
-        v = X[i] * (1 - w) + X[i + 1] * w
+        w2, w3 = w * w, w * w * w
+        v = ((2 * w3 - 3 * w2 + 1) * X[i] + (w3 - 2 * w2 + w) * dX[i]
+             + (3 * w2 - 2 * w3) * X[i + 1] + (w3 - w2) * dX[i + 1])
         return torch.where((u >= 0) & (u <= M - 1), v, torch.zeros_like(v))
     return ev
 

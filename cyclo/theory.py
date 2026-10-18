@@ -10,6 +10,12 @@ generalised to pairs of atoms (i, j) that share a symbol source, with carriers f
     conjugate      α = (f_i + f_j) + k/T,   S^α(f) = g_i g_j ·(c_ij/T)·P̃_i(f − δ + β/2)·P̃_j(β/2 − f + δ)
 
 with f̄ = (f_i+f_j)/2, δ = (f_i−f_j)/2 and c_ij the symbol covariance. Independent sources add.
+Symbols need not be i.i.d.: for sequences whose covariance c(k, l) = E[b_{i,k}·b_{j,k−l}^(*)] is
+periodic in k with period Q (Laurent's CPM pseudo-symbols, coded symbols), c_ij/T becomes
+
+    (1/T)·Σ_l c_m(l)·e^{∓i2πν₂lT},    c_m(l) = (1/Q)·Σ_k c(k, l)·e^{−i2πmk/Q},    β = h/(QT), m = h mod Q,
+
+with ν₂ the second pulse's frequency argument: cycle frequencies fall on the finer grid 1/(QT).
 PSK, QAM, MSK (as OQPSK), OFDM (one atom per subcarrier), DSSS (one atom with a spread pulse),
 AM, and jittered impulse trains all fall out of it, through any multipath, delay, Doppler
 scaling or I/Q imbalance. Sampling is handled exactly by the cycle/frequency aliasing sum
@@ -21,7 +27,10 @@ from dataclasses import dataclass
 
 import torch
 
+from fractions import Fraction
+
 from ._util import TAU
+from .alphabets import Alphabet
 from .process import Process
 
 
@@ -41,14 +50,16 @@ def _phi(x, sigma):
     return torch.exp(-2 * (math.pi * sigma * x) ** 2) if sigma > 0 else 1.0
 
 
-def _coef(alph, ci, cj, conj):
-    "(raw second moment of the pair, product of means) for factors b_i and b_j or b_j*."
-    q = int(ci) + (int(cj) if conj else int(not cj))
-    m2 = alph.moment(2, q)
-    mi = alph.mean.conjugate() if ci else alph.mean
-    second_conj = cj if conj else not cj
-    mj = alph.mean.conjugate() if second_conj else alph.mean
-    return m2, mi * mj
+def _stats(src, ai, aj, conj):
+    """The pair's symbol statistics as Fourier coefficients over the source's period Q:
+    (Q, lags, c_m(l) of the covariance, M_m of the same-time mean product)."""
+    cx, cy = ai.conj, (aj.conj if conj else not aj.conj)      # second factor b_j* (non-conj) or b_j
+    lags, C = src.cov(ai.stream, cx, aj.stream, cy)
+    Q = C.shape[0]
+    mx, my = src.mean_of(ai.stream, cx), src.mean_of(aj.stream, cy)
+    k = torch.arange(Q)
+    mm = mx[k % len(mx)] * my[k % len(my)]                    # means tiled onto the period
+    return Q, lags, torch.fft.fft(C, dim=0) / Q, torch.fft.fft(mm) / Q
 
 
 def _pairs(proc: Process):
@@ -103,15 +114,22 @@ def _sidebands(ai, aj, conj):
     return "".join(f"{v:+d}/P" for v in n.values() if v)
 
 
-def _label(ai, aj, k, conj):
+def _harm(h, Q, signed):
+    "h/(QT) as text: '1/T', '−2/T', '+1/(2T)' …"
+    r = Fraction(h, Q)
+    num = f"{r.numerator:+d}" if signed else ("−" + str(-r.numerator) if r.numerator < 0 else str(r.numerator))
+    return num + ("/T" if r.denominator == 1 else f"/({r.denominator}T)")
+
+
+def _label(ai, aj, h, Q, conj):
     tag = f"{ai.tag}·" if ai.tag else ""
     same = abs(_carrier(ai) - _carrier(aj)) < 1e-12
     if conj:
-        base = ("2f₀" if same else "f_i+f_j") + (f"{k:+d}/T" if k else "")
+        base = ("2f₀" if same else "f_i+f_j") + (_harm(h, Q, True) if h else "")
     elif not same:
-        base = "Δf" + (f"{k:+d}/T" if k else "")
+        base = "Δf" + (_harm(h, Q, True) if h else "")
     else:
-        base = "1/T" if k == 1 else "−1/T" if k == -1 else f"{k}/T"
+        base = _harm(h, Q, False)
     sb = _sidebands(ai, aj, conj)
     return tag + (base if base != "0/T" or not sb else "") + sb
 
@@ -120,23 +138,29 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
     "Σ over atom pairs and aliases of S^α(f), for every cycle frequency α ∈ [lo, hi]."
     keys, alphas, rows, names = [], [], [], []
     for ai, aj in _pairs(proc):
-        T, alph = ai.T, proc.sources[ai.src]
+        T, src = ai.T, proc.sources[ai.src]
         if abs(ai.T - aj.T) > 1e-9 * T:
             continue
         sigma = ai.jitter
-        m2, mm = _coef(alph, ai.conj, aj.conj, conj)
-        if abs(m2) < 1e-15 and abs(mm) < 1e-15:
+        Q, lags, Cm, Mm = _stats(src, ai, aj, conj)
+        live = (Cm.abs().amax(1) > 1e-15) | (Mm.abs() > 1e-15)          # harmonics m carrying anything
+        if not bool(live.any()):
             continue
         D = ai.f0 + aj.f0 if conj else ai.f0 - aj.f0
         G = ai.g * (aj.g if conj else aj.g.conjugate()) / T
         A = min(alias, 1) * max(_alias_order(ai), _alias_order(aj)) if alias else 0
+        sgn = 1 if conj else -1
         for r in range(-A, A + 1):
-            k_lo = math.ceil((lo + r - D) * T - 1e-9)
-            k_hi = math.floor((hi + r - D) * T + 1e-9)
-            if k_hi < k_lo:
+            h_lo = math.ceil((lo + r - D) * Q * T - 1e-9)
+            h_hi = math.floor((hi + r - D) * Q * T + 1e-9)
+            if h_hi < h_lo:
                 continue
-            ks = torch.arange(k_lo, k_hi + 1, dtype=torch.float64)
-            beta = (ks / T)[:, None]
+            hs = torch.arange(h_lo, h_hi + 1)
+            hs = hs[live[hs % Q]]
+            if not len(hs):
+                continue
+            beta = (hs.double() / (Q * T))[:, None]
+            Ch, Mh = Cm[hs % Q], Mm[hs % Q][:, None]
             S = 0
             for q in _q_set(r, A):
                 nu = (f + q - r / 2)[None, :]
@@ -148,12 +172,18 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
                     u1 = nu - (ai.f0 + aj.f0) / 2 + beta / 2
                     u2 = nu - (ai.f0 + aj.f0) / 2 - beta / 2
                     p = ai.ft(u1) * aj.ft(u2).conj()
-                S = S + G * p * (m2 * _phi(beta, sigma) - mm * _phi(u1, sigma) * _phi(u2, sigma))
-            a_d = D + ks / T - r
+                both = _phi(u1, sigma) * _phi(u2, sigma)                  # independent jitters (k ≠ k′)
+                core = Mh * (_phi(beta, sigma) - both)
+                for i, l in enumerate(lags.tolist()):
+                    w = _phi(beta, sigma) if l == 0 else both
+                    e = 1.0 if l == 0 else torch.exp(sgn * 2j * math.pi * u2 * (l * T))
+                    core = core + Ch[:, i:i + 1] * e * w
+                S = S + G * p * core
+            a_d = D + hs.double() / (Q * T) - r
             keys.append(torch.round(a_d / tol).long())
             alphas.append(a_d)
             rows.append(S)
-            names += [(_label(ai, aj, k, conj) + (f"{-r:+d}" if r else ""), r == 0) for k in ks.long().tolist()]
+            names += [(_label(ai, aj, h, Q, conj) + (f"{-r:+d}" if r else ""), r == 0) for h in hs.tolist()]
     if not keys:
         return {}
     keys, alphas, rows = torch.cat(keys), torch.cat(alphas), torch.cat(rows)
@@ -228,16 +258,18 @@ def lines(proc: Process, tol: float = 1e-9) -> list[tuple[float, complex, str]]:
     for z in proc.tones:
         add(z.f, z.A, z.tag or "tone")
     for a in proc.atoms:
-        mu = proc.sources[a.src].mean
-        mu = mu.conjugate() if a.conj else mu
-        if abs(mu) < 1e-12:
+        mu = proc.sources[a.src].mean_of(a.stream, a.conj)              # E[b_k] over one period
+        if float(mu.abs().max()) < 1e-12:
             continue
-        K = int(1.5 * a.T) + 1
-        beta = torch.arange(-K, K + 1, dtype=torch.float64) / a.T
-        amps = a.g * mu * a.ft(beta) * _phi(beta, a.jitter) / a.T
-        for k, A in zip(range(-K, K + 1), amps.tolist()):
+        Q = len(mu)
+        K = int(1.5 * a.T * Q) + 1
+        hs = torch.arange(-K, K + 1)
+        beta = hs.double() / (Q * a.T)
+        muh = (mu[None, :] * torch.exp(-2j * math.pi * hs[:, None].double() * torch.arange(Q)[None, :] / Q)).sum(1) / Q
+        amps = a.g * muh * a.ft(beta) * _phi(beta, a.jitter) / a.T
+        for h, A in zip(hs.tolist(), amps.tolist()):
             if abs(A) > 1e-9:
-                add(a.f0 + k / a.T, A, (a.tag + "·" if a.tag else "") + (f"{k}/T line" if k else "DC line"))
+                add(a.f0 + h / (Q * a.T), A, (a.tag + "·" if a.tag else "") + (_harm(h, Q, False) + " line" if h else "DC line"))
     return [tuple(v) for v in acc.values() if abs(v[1]) > 1e-6]
 
 
@@ -265,7 +297,8 @@ def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e
     counts = {}
     for a in proc.atoms:
         counts[a.src] = counts.get(a.src, 0) + 1
-    if any(c > 1 for c in counts.values()) or any(a.jitter or a.tf is None for a in proc.atoms):
+    if any(c > 1 for c in counts.values()) or any(a.jitter or a.tf is None for a in proc.atoms) \
+            or any(not isinstance(proc.sources[a.src], Alphabet) for a in proc.atoms):
         return None
     total = 0j
     for a in proc.atoms:
