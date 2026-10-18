@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 83 checks against theory, the literature and the null
+pytest                                        # 159 checks against theory, the literature and the null
 ```
 
 ---
@@ -29,10 +29,10 @@ the app walks through it with equations.
 
 | view | what it shows | computed with |
 |---|---|---|
-| **Spectral correlation plane** (3-D surface or map) | `|C^α(f)|` or `|S^α(f)|`, non-conjugate or conjugate; drag the *est ⟷ theory* wipe to compare against exact theory | FFT Accumulation Method |
+| **Spectral correlation plane** (3-D surface or map) | `|C^α(f)|` or `|S^α(f)|`, non-conjugate or conjugate; drag the *est ⟷ theory* wipe to compare against exact theory | FFT Accumulation Method or Antoni's Fast-SC (your choice) |
 | **Cycle-domain profile** | `max_f |C^α(f)|`: the cycle frequencies, blindly detected and labelled from theory | SSCA + a standardised null test |
 | **α-slice** | `S^α(f)`, `C^α(f)` at the selected α, with theory | Gardner's frequency-shift TSM |
-| **Higher order** | cyclic-cumulant fingerprint `|C(n,m)|^{2/n}/P` with standard errors | time-varying moments → cumulants |
+| **Higher order** | cyclic-cumulant fingerprint `|C(n,m)|^{2/n}/P` with standard errors, the carrier and symbol rate estimated *blind* (shown against the truth when the scene knows it) | blind f₀ and 1/T → time-varying moments → cumulants |
 | **Channelizer** | PSD + scrolling waterfall; click two sub-bands to correlate them | STFT |
 | **Sub-band probe** | the products `X(f+α/2)·X*(f−α/2)` scattering, and their average converging to `C^α(f)` | complex demodulates |
 | **Time-varying moments** | `R(t, τ)` synthesised from the detected cycle frequencies (toggle each one, or *synthesize* them in order), plus power `R(t,0)` and the mean `m(t)` | cyclic autocorrelation |
@@ -43,13 +43,14 @@ scrolls, the FAM integrates over a sliding window, and the probe and the moments
 you watch features condense out of the noise as `Δt·Δf` grows. Change a parameter mid-stream and
 the stream simply continues with the new signal.
 
-Fourteen curated scenes tell the field's classic stories:
+Sixteen curated scenes tell the field's classic stories:
 
 - BPSK
 - QPSK (no conjugate features)
 - rectangular pulses (infinite harmonics)
 - excess bandwidth
 - MSK (OQPSK in disguise)
+- GMSK (nonlinear, yet exactly a sum of PAM trains)
 - OFDM (the cyclic prefix is the feature)
 - spread spectrum 14 dB under the noise
 - two signals in one band
@@ -58,6 +59,7 @@ Fourteen curated scenes tell the field's classic stories:
 - a vibrating platform: every cycle frequency grows FM (Bessel) sidebands
 - the same warp slowed down, so the cycle frequencies breathe instead
 - I/Q imbalance
+- phase noise (what a free-running oscillator erases)
 - stationary noise (the null hypothesis)
 
 ![Rectangular pulses on the map, estimate on the left, exact theory on the right](docs/rect-wipe.png)
@@ -67,11 +69,12 @@ Fourteen curated scenes tell the field's classic stories:
 Layered so that each module only builds on the ones before it:
 
 ```
-pulses, alphabets, rng     pulse shapes with their spectra · symbol statistics · counter-based random streams
+pulses, alphabets, rng     pulse shapes with their spectra · symbol statistics · counter-based streams, walks, Wiener paths
 process                    signals as functions of continuous time + the PAM "atoms" they are made of
+cpm                        continuous-phase modulation and Laurent's decomposition
 signals, channel, spec     recipes · channel operators · declarative specs → Process
-spectral, scf, caf, hos    channelizers · SCF/coherence (TSM, FSM, FAM, SSCA, CMS) · cyclic moments · cumulants
-detect, theory             blind cycle-frequency search · the exact theory everything is tested against
+spectral, scf, caf, hos    channelizers · SCF/coherence (TSM, FSM, FAM, SSCA, CMS, Fast-SC) · cyclic moments · cumulants
+detect, blind, theory      blind cycle-frequency search · blind carrier and rate · the exact theory to check it all
 ```
 
 ```python
@@ -108,7 +111,10 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   in any order with perfect continuity, which is Gardner's fraction-of-time view made literal. It
   is also what lets the live stream keep going while you change parameters. Times are float64 and
   carrier phases are computed as `2π·frac(f·t)`, so the series stays exact ten billion samples in
-  (a test checks).
+  (a test checks). Two processes with infinite memory are built the same way: CPM's bits come from a
+  dyadic tree of walk sums mod 2M, each node drawn from its exact law given its parent, so the
+  phase πh·Σα at any absolute time costs O(log t); a Wiener phase uses Lévy's midpoint construction
+  on the same kind of tree.
 - **Everything is an atom.** Every modulation is a sum of PAM trains `g·e^{i2πf₀t} Σ b_k p̃(t − kT)`.
   These are PSK/QAM, MSK (two offset rails), OFDM (one atom per subcarrier: the pulse *is* the
   subcarrier with its cyclic prefix), DSSS (one atom whose pulse is the spread code), AM, and
@@ -122,9 +128,24 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   branches on one symbol source and every α grows sidebands `α + n/P`. An operator that really
   leaves almost-cyclostationarity (a general warp, or a periodic one too slow and deep for a
   bounded branch bank) marks the process `exact=False`.
-- **Theory of what is generated.** Truncated pulses (RRC, RC, Gaussian) take their spectra from
-  the truncated, tapered waveform itself, not the ideal formula, so theory and signal never
-  disagree.
+- **Symbols need not be independent.** A source declares its covariance `c(k, l)`, periodic in `k`,
+  and Gardner's `c/T` becomes `(1/T)·Σ_l c_m(l)·e^{∓i2πν₂lT}` on the cycle grid `1/(QT)`. The i.i.d.
+  alphabet is the one-lag, period-1 case. CPM uses it: Laurent's decomposition makes GMSK and
+  CPFSK exact sums of PAM trains with correlated pseudo-symbols, whose statistics are closed-form
+  (each bit contributes `cos(πhc)`). The conjugate statistics carry the whole past and vanish
+  unless `h ∈ ½ + ℤ`, where they alternate in sign: GMSK's conjugate features at `2f₀ ± 1/(2T)`.
+- **Phase noise, exactly.** `phase_noise(β)` multiplies by `e^{iφ}`, a Wiener phase. A pair whose
+  phase exponents cancel is smoothed by a Lorentzian of width `s²β`, applied exactly in the lag
+  domain, including the discrete-time aliases of its tails. A pair whose exponents don't cancel
+  vanishes: conjugate features and spectral lines go, and lines become Lorentzian lumps. Atoms keep
+  their spectrum from before the noise and the filters after it, so an echo after a noisy
+  transmitter keeps its sharp notches. That vanishing is a statement about infinite time, and the
+  Primer says so.
+- **Theory of what is generated.** Truncated pulses (RRC, RC, Gaussian, Laurent's) take their
+  spectra from the waveform itself, not an ideal formula, so theory and signal never disagree.
+  The numeric transform uses Hermite interpolation with exact derivatives, and Richardson-
+  extrapolated sampling. Its accuracy is pinned by building MSK two independent ways and
+  requiring the theories to agree to 2e-6.
 - **Conventions.** Time is in samples and frequency in cycles/sample. All SCFs use the symmetric
   convention `x(t+τ/2)x*(t−τ/2)`, with phases referenced to absolute time. That way FAM, SSCA, TSM,
   CAF and theory agree in phase as well as magnitude.
@@ -138,11 +159,13 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 | `fam`, `fam_image` | FFT Accumulation Method (dense plane, or pooled straight to a display grid) | Roberts, Brown & Loomis (1991) |
 | `ssca` | Strip Spectral Correlation Analyzer, α-resolution 1/N | Brown & Loomis (1993) |
 | `cms` | cyclic modulation spectrum / coherence | Antoni (2007, 2017) |
+| `fast_sc` | Fast-SC: frequency-shifted STFT channel pairs, FFT over frames, each strip equalised by the window's response `R_w(δ)` | Antoni, Xin & Hamzaoui (2017) |
 | `cyclic_autocorrelation`, `cyclic_mean`, `tv_autocorr`, `find_lines` | cyclic moments, time-varying moments, additive sine waves | Gardner; Napolitano (2019) |
 | `cyclic_cumulants` | sine-wave extraction of temporal moments → moment-to-cumulant formula → cyclic cumulants | Spooner & Gardner (1994) |
+| `estimate_rate`, `estimate_carrier`, `blind_cumulants` | blind carrier and symbol rate to ≪ 1/N: the second-order rate family whose harmonics are sine waves of the same `xⁿ` that gave the carrier, refined by ML frequency estimation | in the spirit of Spooner |
 | `search` | blind search: each SSCA cell standardised by its *exact* null variance `V = (Σg²/w_c²)∫|W(ν−f_k)|²S⁰(ν)S⁰(ν−α)dν` (+ the conjugate self-term), so `|Z|²/V ~ Exp(1)` under "stationary Gaussian with this PSD"; threshold `ln(n/p_fa)`, then prominence-based peak picking | — |
 
-## What the tests prove (`pytest`, ~11 s)
+## What the tests prove (`pytest`, about a minute)
 
 - **Primitives.** Pulses are Fourier pairs with energy T. Symbol cumulants match the literature
   (BPSK C₄₂ = −2, QPSK −1, 16QAM −0.68, C₆₃ = 16 / 4 / 2.08). m-sequences are maximal. Signals
@@ -163,7 +186,20 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
     converge to Neumann's addition theorem, `J_n(2παε)` times the unwarped feature, at the
     predicted O(1/P) rate.
   - A vibrated carrier is FM: lines at `f + m/P` with amplitudes `|J_m(2πfε)|`.
-  - FAM, SSCA and TSM agree with each other.
+  - FAM, SSCA, TSM and Fast-SC agree with each other. Fast-SC also matches the theory smoothed by
+    its own exact kernel, and fails without the strip equalisation.
+- **CPM.** The generated waveform equals Laurent's sum of PAM trains to 1e-15, a billion samples
+  deep. The correlated-source theory matches the estimates for GMSK, CPFSK (h = 1/3) and 2RC.
+  I.i.d. pseudo-symbols are refuted. MSK built as CPM and as OQPSK agree to 2e-6.
+- **Phase noise.** The Wiener phase has the right statistics. A dissolved tone is the exact
+  discrete Lorentzian to 1e-10. The smoothing agrees with an independent Wiener–Khinchin route to
+  1e-4. Estimates match the theory, alone and with an echo after the noise. They refute the
+  noiseless theory and the wrong operator order. Conjugate features vanish in a long record but
+  not a short one.
+- **Blind estimation.** Over 32 constellation, pulse and carrier cases, f₀ and 1/T are within a
+  bound that keeps ±2/T harmonics within 1%. The blind cumulants match theory at the true cycle
+  frequencies. A 1/N rate error measurably collapses them. Noise and OFDM are refused. With two
+  signals in one band, the rate and carrier belong to the same one.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
   alarms. Detections are exactly the strong theoretical features. DSSS is found 14 dB under the
@@ -201,7 +237,10 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - W. A. Gardner, A. Napolitano, L. Paura, "Cyclostationarity: half a century of research",
   Signal Processing (2006).
 - J. Antoni, "Cyclic spectral analysis in practice", MSSP (2007); "Cyclostationarity by
-  examples", MSSP (2009).
+  examples", MSSP (2009); with S. Xin and Y. Hamzaoui, "Fast computation of the spectral
+  correlation", MSSP (2017).
+- P. A. Laurent, "Exact and approximate construction of digital phase modulations by superposition
+  of amplitude modulated pulses (AMP)", IEEE Trans. Comm. (1986).
 - A. Napolitano, *Cyclostationary Processes and Time Series* (2019).
 - C. M. Spooner, *The Cyclostationary Signal Processing* blog.
 

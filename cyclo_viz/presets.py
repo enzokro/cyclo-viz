@@ -32,6 +32,15 @@ PRESETS = [
                "The offset cancels the odd non-conjugate harmonics; the conjugate features move to 2f₀ ± R_b/2.",
          spec={"seed": 4, "noise_db": -10, "sources": [{"type": "offset", "rate": 0.1, "carrier": 0.05}]},
          view={"alpha_max": 0.5}),
+    dict(id="gmsk", title="GMSK", tagline="Nonlinear, yet exactly PAM",
+         story="GSM's modulation: a Gaussian-smoothed frequency pulse, a constant envelope, and a phase that "
+               "remembers every bit ever sent. It is not linear in its symbols, but Laurent showed it is exactly a "
+               "sum of PAM trains whose pseudo-symbols are correlated; that is how its theory is computed here. "
+               "The pseudo-symbols alternate between real and imaginary, so a_k² flips sign every symbol: "
+               "conjugate features at 2f₀ ± 1/(2T), with coherence ≈ 1.",
+         spec={"seed": 14, "noise_db": -10, "sources": [
+             {"type": "cpm", "index": "1/2", "shape": "gaussian", "bt": 0.3, "memory": 3, "rate": 0.1, "carrier": 0.05}]},
+         view={"alpha_max": 0.5}),
     dict(id="ofdm", title="OFDM", tagline="The cyclic prefix is the feature",
          story="Each OFDM symbol repeats its tail as a prefix, so x(t) and x(t + T_u) correlate once per "
                "symbol: features at multiples of 1/(T_u + T_cp). Set the prefix to zero and watch them die.",
@@ -85,6 +94,17 @@ PRESETS = [
          spec={"seed": 11, "noise_db": -15, "sources": [
              {"type": "linear", "constellation": "qpsk", "rate": 0.125, "carrier": -0.08, "rolloff": 0.5}],
              "channel": [{"type": "iq", "gain_db": 1.5, "phase_deg": 8}]},
+         view={"alpha_max": 0.5}),
+    dict(id="phasenoise", title="Phase noise", tagline="What a free-running oscillator erases",
+         story="The oscillator's phase random-walks. Non-conjugate features see only its change over the lag τ: "
+               "they survive, blurred by a Lorentzian of width β. Conjugate features and the pilot tone's spectral "
+               "line see the phase itself, which wanders without bound, so they vanish and the line melts into a "
+               "Lorentzian. That 'vanish' is a statement about infinite time: drag β down toward 10⁻⁷ and this "
+               "finite record shows the conjugate features again.",
+         spec={"seed": 15, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05},
+             {"type": "tone", "freq": -0.2, "power_db": -6}],
+             "channel": [{"type": "phase_noise", "linewidth": 0.005}]},
          view={"alpha_max": 0.5}),
     dict(id="noise", title="Stationary noise", tagline="The null hypothesis",
          story="Bandlimited Gaussian noise with a modulated-looking PSD. In the cycle domain: nothing. "

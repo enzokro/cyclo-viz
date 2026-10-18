@@ -88,3 +88,15 @@ def test_works_on_the_accelerator():
     s = linear("16qam", "rrc", -0.13).render(1 << 16, device=dev)
     rate, (f0, n) = blind.estimate_rate(s), blind.estimate_carrier(s)
     assert n == 4 and (1 << 16) * (6 * abs(f0 + 0.13) + 2 * abs(rate - 0.1)) < 0.078
+
+
+def test_rate_and_carrier_belong_to_one_signal():
+    """Two signals in one band: BPSK (1/T = 0.1, f₀ = 0) under QPSK (1/T = 0.0731, f₀ = 0.03). The
+    carrier comes from BPSK's x² lines; the rate must be the family whose harmonics are sine waves
+    of that same x² (n·f₀ ± 1/T), not merely the strongest second-order feature."""
+    x = cyclo.build({"seed": 7, "noise_db": -10, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.0},
+        {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.03, "power_db": -3}]}).render(1 << 16)
+    assert len(blind.rate_candidates(x)) == 2
+    b = blind.blind_cumulants(x, ((2, 0), (4, 0)))
+    assert b["order"] == 2 and abs(b["f0"]) < 1e-5 and abs(b["rate"] - 0.1) < 1e-5

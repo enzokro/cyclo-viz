@@ -26,6 +26,7 @@ import math
 import numpy as np
 import torch
 
+from ._util import ramp
 from .caf import caf, find_lines
 from .detect import search
 from .hos import cyclic_cumulants
@@ -92,31 +93,44 @@ def _prepared(x, filtered):
     return (bandpass(x, f, mask) if filtered else x), centre
 
 
-def estimate_rate(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
-                  lags: int = 4, filtered: bool = True):
-    """Symbol rate 1/T from the non-conjugate cycle frequencies, or None if there are none.
-    Coarse: SSCA search on the first `coarse` samples. Fine: the ML frequency of the strongest
-    feature's lag products over all of x, divided by its harmonic number."""
+def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
+                    lags: int = 4, filtered: bool = True, families: int = 3):
+    """Every distinct symbol-rate family among the non-conjugate cycle frequencies, strongest first,
+    each refined: [] if there are none. A family's fundamental is the smallest detection its
+    strongest member is a multiple of (≤ 6); the refinement is the ML frequency of that member's
+    lag products over all of x, divided by its harmonic number."""
     xb, _ = _prepared(x, filtered)
     seg = xb[: min(coarse, len(xb))]
     dets, *_ = search(seg, nchan, conj=False, pfa=pfa)
-    dets = [d for d in dets if 0 < d.alpha < 0.5]
-    if not dets:
-        return None
-    top = max(dets, key=lambda d: d.strength)
-    m, tol = 1, 3 / len(seg)                       # harmonic number: smallest detection it is a multiple of
-    for d in dets:
-        k = round(top.alpha / d.alpha)
-        if 1 < k <= 6 and abs(top.alpha - k * d.alpha) < k * tol and k > m:
-            m = k
-    T = m / top.alpha
-    taus = torch.arange(0, int(math.ceil(1.5 * T)) + 1)
-    R = caf(seg, [top.alpha], taus)[0].abs().cpu()
-    best = taus[torch.argsort(R, descending=True)[:lags]].tolist()
-    L = len(xb) - max(best)
-    z = torch.stack([xb[tau:tau + L] * xb[:L].conj() for tau in best])
-    z = z - z.mean(-1, keepdim=True)
-    return ml_frequency(z, top.alpha, 2 / len(seg)) / m
+    dets = sorted([d for d in dets if 0 < d.alpha < 0.5], key=lambda d: -d.strength)
+    tol, out, fund = 3 / len(seg), [], []
+    for top in dets:
+        if any(abs(top.alpha / F - round(top.alpha / F)) * F < round(top.alpha / F) * tol for F in fund):
+            continue                                 # a harmonic of a family already found
+        m = 1
+        for d in dets:
+            k = round(top.alpha / d.alpha)
+            if 1 < k <= 6 and abs(top.alpha - k * d.alpha) < k * tol and k > m:
+                m = k
+        fund.append(top.alpha / m)
+        T = m / top.alpha
+        taus = torch.arange(0, int(math.ceil(1.5 * T)) + 1)
+        R = caf(seg, [top.alpha], taus)[0].abs().cpu()
+        best = taus[torch.argsort(R, descending=True)[:lags]].tolist()
+        L = len(xb) - max(best)
+        z = torch.stack([xb[tau:tau + L] * xb[:L].conj() for tau in best])
+        z = z - z.mean(-1, keepdim=True)
+        out.append(ml_frequency(z, top.alpha, 2 / len(seg)) / m)
+        if len(out) == families:
+            break
+    return out
+
+
+def estimate_rate(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
+                  lags: int = 4, filtered: bool = True):
+    """Symbol rate 1/T of the strongest non-conjugate feature family, or None if there are none."""
+    c = rate_candidates(x, nchan, pfa, coarse, lags, filtered, families=1)
+    return c[0] if c else None
 
 
 def _wrap(f):
@@ -169,12 +183,20 @@ def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4,
     docstring). Returns dict(f0, rate, order, cumulants={(n, m): (alphas, values)}), where `order`
     is the power n whose line gave the carrier — or None when x shows no symbol rate or no
     carrier line (stationary noise, OFDM): nothing is invented."""
-    rate = estimate_rate(x, nchan, pfa)
-    if rate is None:
+    rates = rate_candidates(x, nchan, pfa)
+    if not rates:
         return None
     car = estimate_carrier(x)
     if car is None:
         return None
     f0, n = car
+    rate = rates[0]
+    if len(rates) > 1:                               # several signals: the rate whose harmonics are
+        xb, _ = _prepared(x, True)                   # sine waves of the same xⁿ that gave the carrier
+        z = (xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n).to(torch.complex64)
+
+        def side(r):
+            return sum(float((z * ramp(-(n * f0 + s * r), len(z), 0, z.device)).mean().abs()) for s in (-1, 1))
+        rate = max(rates, key=side)
     return dict(f0=f0, rate=rate, order=n,
                 cumulants=cyclic_cumulants(x, f0, rate, orders, harmonics=harmonics, n0=n0))

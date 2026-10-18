@@ -33,6 +33,9 @@ ANALYSIS = [
           doc="Spectral resolution Δf of the bifrequency plane: the FAM channelizer size."),
     Param("alpha_max", 0.5, "Cycle-frequency span", lo=0.01, hi=1.0, log=True, unit="cyc/sample",
           doc="Show α ∈ [0, α_max] (non-conjugate) and [−α_max, α_max] (conjugate)."),
+    Param("estimator", "fam", "Plane estimator", choices=["fam", "fast-sc"],
+          doc="FFT Accumulation Method (Roberts, Brown & Loomis) or Antoni's Fast-SC: frequency-shifted "
+              "channel pairs, FFT over frames, each strip equalised by its window's response."),
     Param("pfa", 1e-3, "False-alarm probability", choices=[1e-6, 1e-4, 1e-3, 1e-2], advanced=True,
           doc="Overall p_fa of the blind search across every cell of the plane."),
     Param("live_chunk", 4096, "Live speed", choices=[1024, 2048, 4096, 8192, 16384], unit="samples/frame"),
@@ -126,15 +129,25 @@ class Session:
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
-            img = fam_image(x, nchan, conj, ROWS, nchan, ranges[conj], n0=n0)
+            if A["estimator"] == "fast-sc":
+                pl = cyclo.fast_sc(x, nchan, conj, alpha_range=ranges[conj], pad=2, n0=n0)
+                img = dict(C=pl.image(ROWS, nchan, ranges[conj], "C"), S=pl.image(ROWS, nchan, ranges[conj], "S"),
+                           profile=pl.profile("C", ranges[conj], bins=2048)[1],
+                           df=pl.df, dalpha=pl.dalpha, dt=pl.dt, K=pl.K)
+                # H0 guide: each strip offset δ has its own null level (the equalisation lifts strip
+                # edges); the per-δ median of |C|² estimates it (features are sparse), Exp(1) above
+                med = float((pl.C.abs() ** 2).median(dim=1).values.max())
+                meta[f"{key}_threshold"] = math.sqrt(med / math.log(2) * math.log(pl.C.numel() / A["pfa"]))
+            else:
+                img = fam_image(x, nchan, conj, ROWS, nchan, ranges[conj], n0=n0)
+                # H0 guide for the displayed (FAM) profile: Beta(1, K−1) null with K_eff ≈ 1.9·P/4
+                # (calibrated in tests), Bonferroni over the FAM cells in view
+                n_cells = img["K"] * 4 * nchan * nchan / 4 * (ranges[conj][1] - ranges[conj][0])
+                meta[f"{key}_threshold"] = cyclo.threshold(1.9 * img["K"], n_cells, A["pfa"])
             arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
             arrays[f"{key}_cdp"] = img["profile"]
             res = dict(df=img["df"], dalpha=img["dalpha"], dt=img["dt"], K=img["K"])
-            # H0 guide for the displayed (FAM) profile: Beta(1, K−1) null with K_eff ≈ 1.9·P/4
-            # (calibrated in tests), Bonferroni over the FAM cells in view
-            n_cells = img["K"] * 4 * nchan * nchan / 4 * (ranges[conj][1] - ranges[conj][0])
-            meta[f"{key}_threshold"] = cyclo.threshold(1.9 * img["K"], n_cells, A["pfa"])
-            tm[f"fam_{key}"] = _ms(t0)
+            tm[f"plane_{key}"] = _ms(t0)
             if exact:
                 t0 = time.perf_counter()
                 lo, hi = ranges[conj]
@@ -243,38 +256,50 @@ class Session:
         return out
 
     def hos(self):
-        "Higher-order cyclic cumulant fingerprint of the first finite-alphabet component."
+        "Higher-order cyclic-cumulant fingerprint, blind: carrier and symbol rate from the data alone."
         if self.block is None:
             self.snapshot()
         x, n0 = self.block
-        atoms = [a for a in self.proc.atoms if a.tf is not None and getattr(self.proc.sources[a.src], "points", None) is not None]
-        if not atoms or not self.proc.exact:
-            return dict(version=self.version, hos=None), {}
         t0 = time.perf_counter()
-        out = self._hos(x, n0, atoms[0])
+        out = self._hos(x.cpu(), n0)                     # many small steps: ~7× faster on the CPU than MPS
         return dict(version=self.version, hos=out, ms=_ms(t0)), {}
 
-    def _hos(self, x, n0, a):
+    def _truth(self, f0, rate):
+        "The scene's finite-alphabet component that the blind estimates found, if it is exactly known."
+        if not self.proc.exact:
+            return None
+        cand = [a for a in self.proc.atoms
+                if a.tf is not None and getattr(self.proc.sources[a.src], "points", None) is not None]
+        tol = 20 / self.analysis["n"]
+        hits = [a for a in cand if abs(1 / a.T - rate) < tol and abs((a.f0 - f0 + 0.5) % 1 - 0.5) < tol]
+        return min(hits, key=lambda a: abs(1 / a.T - rate), default=None)
+
+    def _hos(self, x, n0):
         orders = [(2, 0), (2, 1), (4, 0), (4, 1), (4, 2), (6, 0), (6, 1), (6, 2), (6, 3)]
         H = 2
-        est = cyclo.cyclic_cumulants(x, a.f0, 1 / a.T, orders, harmonics=H, n0=n0)
-        P_ref = theory.cyclic_cumulant(self.proc, 2, 1, 0.0)
+        b = cyclo.blind_cumulants(x, orders, harmonics=H, n0=n0)
+        if b is None:
+            return None
+        est, a = b["cumulants"], self._truth(b["f0"], b["rate"])
+        P_ref = theory.cyclic_cumulant(self.proc, 2, 1, 0.0) if a is not None else None
         noise = self.proc.noise
         if P_ref is None or abs(P_ref) < 1e-9:
             P_ref = abs(complex(est[2, 1][1][H])) - noise
         P_ref = max(abs(P_ref), 1e-9)
         rows = []
-        n_sym = max(len(x) / a.T, 1.0)                  # cumulant estimates average over symbols
+        n_sym = max(len(x) * b["rate"], 1.0)                 # cumulant estimates average over symbols
         for (n, m) in orders:
             A, V = est[n, m]
             # standard error ≈ √(E|x|^{2n} / N_symbols), in the same normalised units
             se = math.sqrt(float((x.abs() ** (2 * n)).mean()) / n_sym) / P_ref ** (n / 2)
             for i, k in enumerate(range(-H, H + 1)):
-                th = theory.cyclic_cumulant(self.proc, n, m, float(A[i]))
+                th = None if a is None else theory.cyclic_cumulant(self.proc, n, m, (n - 2 * m) * a.f0 + k / a.T)
                 val = complex(V[i]) - (noise if (n, m) == (2, 1) and k == 0 else 0)
                 rows.append(dict(n=n, m=m, k=k, alpha=float(A[i]), est=abs(val) / P_ref ** (n / 2), se=se,
                                  theory=None if th is None else abs(th) / P_ref ** (n / 2)))
-        return dict(tag=a.tag, f0=a.f0, rate=1 / a.T, rows=rows, power_db=10 * math.log10(P_ref))
+        return dict(tag=a.tag if a is not None else "blind", f0=b["f0"], rate=b["rate"], order=b["order"],
+                    true_f0=None if a is None else a.f0, true_rate=None if a is None else 1 / a.T,
+                    rows=rows, power_db=10 * math.log10(P_ref))
 
     # ------------------------------------------------------------------ selection
     def select(self, f, alpha, conj):

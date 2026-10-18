@@ -182,7 +182,7 @@ export class SidePanel {
     const ax = this.ax, ctx = ax.begin(), h = this.hos;
     if (!h) {
       ctx.fillStyle = "#6b7183"; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("Higher-order fingerprint needs a finite-alphabet linear modulation.", ax.W / 2, ax.H / 2);
+      ctx.fillText("No carrier and symbol rate found blind — the fingerprint needs a single-carrier linear modulation.", ax.W / 2, ax.H / 2);
       return;
     }
     const rows = h.rows.filter((r) => r.k === 0);
@@ -209,6 +209,10 @@ export class SidePanel {
     });
     ctx.font = `600 10.5px ${MONO}`; ctx.textAlign = "left"; ctx.textBaseline = "top";
     haloText(ctx, `${h.tag} · |C(n,m)|²ᐟⁿ/P`, R.x + 6, 3, "#e8eaf0");
+    ctx.font = `10px ${MONO}`;                                       // what the blind estimator found
+    const est = `blind  f₀ ${h.f0.toFixed(5)} · 1/T ${h.rate.toFixed(5)} · from x${"⁰¹²³⁴⁵⁶⁷⁸"[h.order] || h.order}`;
+    haloText(ctx, est, R.x + 6, 17, "#c9cfdb");
+    if (h.true_f0 != null) haloText(ctx, `true   f₀ ${h.true_f0.toFixed(5)} · 1/T ${h.true_rate.toFixed(5)}`, R.x + 6, 30, TH);
     ctx.textAlign = "right"; ctx.font = `10px ${MONO}`;
     haloText(ctx, "▮ est ± s.e.  ━ theory", R.x + R.w, 3, "#7c8293");
   }

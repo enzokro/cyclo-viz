@@ -144,11 +144,20 @@ const PRIMER = [
     "The stochastic view averages over an ensemble of possible signals; Gardner's <em>fraction-of-time</em> view uses one infinite time series and defines expectation as extracting its additive sine waves. In this instrument every signal literally is a single infinite time series — a deterministic function of absolute time — and the estimators average along it. The theory is computed as an ensemble expectation; they agree because these signals are cycloergodic.",
     String.raw`\hat{\mathbb{E}}^{\{\alpha\}}\{z(t)\}=\sum_{\alpha}\big\langle z(u)\,e^{-i2\pi\alpha u}\big\rangle_u\,e^{i2\pi\alpha t}`],
   ["07", "Resolution and reliability",
-    "Spectral resolution Δf and integration time Δt trade against each other. A reliable estimate needs Δt·Δf ≫ 1; cycle-frequency resolution is about 1/Δt. Press play and watch features condense out of the noise as the live integration time grows — and watch an oscillating Doppler smear them, because then the cycle frequencies themselves are moving.",
+    "Spectral resolution Δf and integration time Δt trade against each other. A reliable estimate needs Δt·Δf ≫ 1; cycle-frequency resolution is about 1/Δt. Press play and watch features condense out of the noise as the live integration time grows — and watch a slowly oscillating Doppler sweep them, faster than any window can pin them down.",
     String.raw`\Delta t\,\Delta f\gg1,\qquad \Delta\alpha\approx 1/\Delta t`],
   ["08", "Higher order",
     "Cyclic cumulants generalise all of this to orders three and up. Gaussian noise has no cumulants beyond order two, so these features are blind to it, and their pattern over (n, m) is a fingerprint of the modulation.",
     String.raw`C_x^{\alpha}(n,m)=\Big\langle \sum_{P}(-1)^{p-1}(p-1)!\prod_{\nu\in P}R_x(t;\nu)\;e^{-i2\pi\alpha t}\Big\rangle`],
+  ["09", "Beyond independent symbols",
+    "GMSK and every continuous-phase modulation are nonlinear: the phase remembers each symbol ever sent. Laurent showed they are nonetheless <em>exactly</em> sums of pulse trains, whose pseudo-symbols are correlated. Gardner's formula still holds with the symbols' correlation spectrum in place of their variance. For h = ½ the pseudo-symbols alternate between real and imaginary, and that alternation is the conjugate feature at 2f₀ ± 1/(2T).",
+    String.raw`S_x^{\alpha}(f)=\frac{1}{T}\sum_{K,K'}C_K\big(f+\tfrac{\alpha}{2}\big)C^{*}_{K'}\big(f-\tfrac{\alpha}{2}\big)\sum_{l}c^{KK'}_{m}(l)\,e^{-i2\pi(f-\frac{\alpha}{2})lT}`],
+  ["10", "A shaking clock",
+    "A vibrating receiver warps time periodically. That is a linear, periodically time-varying system, so the signal stays cyclostationary: by Jacobi–Anger each cycle frequency grows Bessel sidebands, exactly like FM. When the period is longer than the record the sidebands are too close to resolve, and you see the cycle frequency itself sweep instead — line spectrum or instantaneous frequency, one phenomenon.",
+    String.raw`x\big(t+\varepsilon\sin\tfrac{2\pi t}{P}\big):\quad \alpha\;\to\;\alpha+\tfrac{n}{P},\qquad\text{weight}\;\approx J_n(2\pi\alpha\varepsilon)`],
+  ["11", "A wandering clock",
+    "Oscillator phase noise is a random walk φ(t). A non-conjugate lag product keeps only the phase <em>difference</em> over τ, so those features survive, smoothed by a Lorentzian. A conjugate one keeps the phase itself, which wanders without bound: the feature, and every spectral line, averages away. That is a statement about infinite time — a record much shorter than 1/(2πβ) still shows them.",
+    String.raw`\mathbb{E}\{e^{i[\varphi(t+\tau/2)-\varphi(t-\tau/2)]}\}=e^{-\pi\beta|\tau|}\;\Rightarrow\;S_y^{\alpha}=L_\beta\otimes S_x^{\alpha},\qquad S_{y^{*}}^{\alpha}=0`],
 ];
 
 export function initPrimer() {
@@ -166,7 +175,8 @@ export function initPrimer() {
     "R. S. Roberts, W. A. Brown, H. H. Loomis, “Computationally efficient algorithms for cyclic spectral analysis”, IEEE SP Magazine (1991) · " +
     "W. A. Gardner &amp; C. M. Spooner, “The cumulant theory of cyclostationary time-series”, IEEE Trans. SP (1994) · " +
     "W. A. Gardner, A. Napolitano, L. Paura, “Cyclostationarity: half a century of research”, Signal Processing (2006) · " +
-    "J. Antoni, “Cyclic spectral analysis in practice”, MSSP (2007) and “Cyclostationarity by examples”, MSSP (2009) · " +
+    "J. Antoni, “Cyclic spectral analysis in practice”, MSSP (2007), “Cyclostationarity by examples”, MSSP (2009), and with Xin and Hamzaoui “Fast computation of the spectral correlation”, MSSP (2017) · " +
+    "P. A. Laurent, “Exact and approximate construction of digital phase modulations by superposition of amplitude modulated pulses”, IEEE Trans. Comm. (1986) · " +
     "A. Napolitano, <em>Cyclostationary Processes and Time Series</em> (2019) · C. M. Spooner, <em>The Cyclostationary Signal Processing</em> blog." }));
   sheet.replaceChildren(...blocks);
   $("#primer-btn").onclick = () => modal.classList.add("on");
