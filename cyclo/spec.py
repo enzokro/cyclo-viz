@@ -10,6 +10,7 @@ Sources are summed, the channel operators applied in order, then white noise is 
 Every recipe declares its parameters (`Param`) — high-level knobs first, low-level ones
 flagged `advanced` — and the UI renders controls straight from that schema.
 """
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
@@ -42,10 +43,11 @@ class Param:
             self.kind = "int"
 
     def coerce(self, v):
-        if self.kind == "float":
-            return float(v)
-        if self.kind == "int":
-            return int(round(float(v)))
+        if self.kind in ("float", "int"):                  # lo/hi bound the UI's slider, not the
+            x = float(v)                                   # physics; a non-number is never valid
+            if not math.isfinite(x):
+                raise ValueError(f"{self.name}: {v!r} is not a finite number")
+            return x if self.kind == "float" else int(round(x))
         if self.kind == "bool":
             return bool(v)
         if v not in self.choices:

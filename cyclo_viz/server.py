@@ -115,8 +115,14 @@ async def ws(sock: WebSocket):
     tasks = [asyncio.create_task(worker()), asyncio.create_task(live())]
     try:
         while True:
-            msg = json.loads(await sock.receive_text())
-            op = msg.pop("op")
+            try:
+                msg = json.loads(await sock.receive_text())
+                op = msg.pop("op")
+                if op not in ("play", "pause", "configure", "snapshot", "select"):
+                    raise ValueError(f"unknown op {op!r}")
+            except (ValueError, KeyError, TypeError, AttributeError) as e:     # malformed: answer, carry on
+                await sock.send_text(json.dumps({"type": "error", "message": f"bad message: {e}"}))
+                continue
             if op == "play":
                 state["playing"] = True
             elif op == "pause":
