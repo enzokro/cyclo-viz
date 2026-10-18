@@ -1,0 +1,302 @@
+"""Spectral correlation estimators.
+
+The spectral correlation function (SCF) measures how strongly the spectral components of x at
+f + α/2 and f − α/2 are correlated:
+
+    S_x^α(f)  = lim  Δf·⟨ X_Δf(t, f + α/2) · X_Δf*(t, f − α/2) ⟩_Δt          (non-conjugate)
+    S_x*^α(f) = lim  Δf·⟨ X_Δf(t, f + α/2) · X_Δf (t, α/2 − f) ⟩_Δt          (conjugate)
+
+and the spectral coherence normalises it by the two powers, C^α(f) = S^α(f)/√(S⁰(f+α/2)·S⁰(f∓α/2)),
+so |C| ∈ [0, 1] is a correlation coefficient between two sub-bands. For a stationary signal every
+α ≠ 0 gives zero; a cyclostationary signal has a discrete set of α (cycle frequencies) where it
+does not.
+
+Estimators here (all torch, any device; Δf = spectral resolution, Δt = integration time, and
+reliability needs Δt·Δf ≫ 1 — Gardner's resolution product):
+
+  scf_slice  one α, time-smoothed: Welch cross-spectrum of u = x·e^{−iπαt} and v = x·e^{+iπαt}
+             (Gardner's frequency-shift view: shift both components to f, then cross-correlate)
+  scf_fsm    one α, frequency-smoothed cyclic periodogram (high α-resolution 1/N)
+  fam        the whole (f, α) plane: FFT Accumulation Method (Roberts, Brown & Loomis 1991)
+  ssca       the whole plane at α-resolution 1/N: Strip Spectral Correlation Analyzer
+             (Brown & Loomis 1993) — the workhorse for blind cycle-frequency search
+  cms        cyclic modulation spectrum (Antoni): the spectrum of each band's squared envelope,
+             the fast low-α estimator used for machinery diagnostics
+"""
+import math
+from dataclasses import dataclass
+
+import torch
+
+from ._util import ramp, window as make_window
+from .spectral import frames, stft
+
+
+@dataclass
+class Plane:
+    """A sampled (f, α) plane. `alpha` and `f` broadcast against S (FAM: a column and a row;
+    SSCA: full 2-D arrays, because its strips are slanted)."""
+    S: torch.Tensor
+    C: torch.Tensor
+    alpha: torch.Tensor
+    f: torch.Tensor
+    conj: bool
+    method: str
+    df: float
+    dalpha: float
+    dt: float
+    K: float              # effective number of averages ≈ Δt·Δf (sets the coherence noise floor)
+
+    def _flat(self, use):
+        V = use if torch.is_tensor(use) else (self.C if use == "C" else self.S).abs()
+        A, F = torch.broadcast_tensors(self.alpha.to(V.device, torch.float32), self.f.to(V.device, torch.float32))
+        A, F = torch.broadcast_to(A, V.shape), torch.broadcast_to(F, V.shape)
+        return V.reshape(-1), A.reshape(-1), F.reshape(-1)
+
+    def profile(self, use="C", alpha_range=(0.0, 1.0), bins=None):
+        "Cycle-domain profile: max over f of |C| (or |S|, or a given magnitude tensor) per α-bin."
+        lo, hi = alpha_range
+        bins = bins or max(1, int(round((hi - lo) / self.dalpha)))
+        V, A, _ = self._flat(use)
+        idx = torch.floor((A - lo) / (hi - lo) * bins).long()
+        ok = (idx >= 0) & (idx < bins)
+        out = torch.zeros(bins, device=V.device).scatter_reduce_(0, idx[ok], V[ok], "amax")
+        centres = lo + (torch.arange(bins, dtype=torch.float64) + 0.5) * (hi - lo) / bins
+        return centres, out
+
+    def image(self, rows=512, cols=128, alpha_range=(0.0, 1.0), use="C"):
+        "Max-pooled |C| (or |S|) on a display grid: rows over α_range, cols over f ∈ [−½, ½)."
+        lo, hi = alpha_range
+        V, A, F = self._flat(use)
+        r = torch.floor((A - lo) / (hi - lo) * rows).long()
+        c = torch.floor((F + 0.5) * cols).long()
+        ok = (r >= 0) & (r < rows) & (c >= 0) & (c < cols)
+        img = torch.zeros(rows * cols, device=V.device).scatter_reduce_(0, (r * cols + c)[ok], V[ok], "amax")
+        return img.reshape(rows, cols)
+
+
+def _coherence(S, d1, d2, floor):
+    den = torch.sqrt(d1 * d2)
+    return torch.where(den > floor, S / den.clamp(min=1e-30), torch.zeros_like(S))
+
+
+def _shifted(x, alpha, conj, n0):
+    "u = x·e^{−iπαn},  v = x·e^{+iπαn}  (or x*·e^{+iπαn} for the conjugate SCF)."
+    u = x * ramp(-alpha / 2, len(x), n0, x.device)
+    v = (x.conj() if conj else x) * ramp(alpha / 2, len(x), n0, x.device)
+    return u, v
+
+
+def scf_slice(x, alpha, nfft=256, hop=None, window="hann", conj=False, n0=0):
+    """S^α(f) and C^α(f) at one cycle frequency by time smoothing (TSM). Returns (f, S, C).
+
+    Gardner's frequency-shift view, literally: the spectral components at f ± α/2 are both
+    moved to f by u = x·e^{−iπαt}, v = x·e^{+iπαt}, and the SCF is just their cross-spectrum."""
+    u, v = _shifted(x, alpha, conj, n0)
+    U, f, _ = stft(u, nfft, hop, window, absolute=False)
+    V, _, _ = stft(v, nfft, hop, window, absolute=False)
+    w2 = (make_window(window, nfft, x.device) ** 2).sum()
+    S = (U * V.conj()).mean(0) / w2
+    Su, Sv = (U.abs() ** 2).mean(0) / w2, (V.abs() ** 2).mean(0) / w2
+    return f, S, _coherence(S, Su, Sv, 1e-4 * torch.maximum(Su.max(), Sv.max()))
+
+
+def _smooth_circ(z, L):
+    "Circular moving average over L bins along the last axis (via cumulative sums)."
+    if L <= 1:
+        return z
+    n = z.shape[-1]
+    zz = torch.cat([z[..., -(L // 2):], z, z[..., : L - L // 2]], -1)
+    c = torch.cumsum(zz, -1)
+    c = torch.cat([torch.zeros_like(c[..., :1]), c], -1)
+    return (c[..., L: L + n] - c[..., :n]) / L
+
+
+def scf_fsm(x, alpha, df=1 / 128, conj=False, window="hann", n0=0, points=None):
+    """S^α(f) and C^α(f) at one α by frequency smoothing: the cyclic periodogram U·V*/N of the
+    whole block, averaged over Δf. α-resolution ≈ 1/N, reliability N·Δf. Returns (f, S, C)."""
+    N = len(x)
+    u, v = _shifted(x, alpha, conj, n0)
+    w = make_window(window, N, x.device)
+    w2 = (w ** 2).sum()
+    U = torch.fft.fftshift(torch.fft.fft(u * w))
+    V = torch.fft.fftshift(torch.fft.fft(v * w))
+    L = max(1, int(round(df * N)))
+    S = _smooth_circ(U * V.conj(), L) / w2
+    Su, Sv = _smooth_circ(U.abs() ** 2, L) / w2, _smooth_circ(V.abs() ** 2, L) / w2
+    C = _coherence(S, Su, Sv, 1e-4 * torch.maximum(Su.max(), Sv.max()))
+    f = (torch.arange(N, dtype=torch.float64) - N // 2) / N
+    step = max(1, N // (points or max(256, int(4 / df))))
+    return f[::step], S[::step], C[::step]
+
+
+_FAM_INDEX = {}
+
+
+def _fam_index(Np, P, conj, device):
+    "Scatter indices taking FAM's (q, pair) outputs to its rectangular (α, f) grid. Cached."
+    key = (Np, P, conj, str(device))
+    if key in _FAM_INDEX:
+        return _FAM_INDEX[key]
+    k, l = torch.tril_indices(Np, Np)                       # pairs with k ≥ l
+    q = torch.arange(-P // 4, P // 4)
+    if conj:
+        rows = (k + l - Np)[None, :] * (P // 4) + q[:, None] + Np * P // 4
+        n_rows, cols = Np * P // 2, [Np + (k - l), Np - (k - l)]
+    else:
+        rows = (k - l)[None, :] * (P // 4) + q[:, None]
+        n_rows, cols = Np * P // 4, [k + l]
+    ok = (rows >= 0) & (rows < n_rows)
+    out = (k.to(device), l.to(device), rows.to(device), [c.to(device) for c in cols], ok.to(device), n_rows)
+    _FAM_INDEX[key] = out
+    return out
+
+
+def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
+    "The FAM pipeline, one block of channel pairs at a time: yields (Z, C, flat grid index, ok)."
+    Np = nchan
+    L = Np // 4
+    P = frames_ or 2 ** int(math.floor(math.log2((len(x) - Np) // L + 1)))
+    x = x[: (P - 1) * L + Np]
+    X, fk, _ = stft(x, Np, L, window, n0=n0, absolute=True)
+    w2 = (make_window(window, Np, x.device) ** 2).sum()
+    X = X / torch.sqrt(w2)
+    g = make_window(twin, P, x.device)
+    g = g / g.sum()
+    S0 = (g[:, None] * X.abs() ** 2).sum(0)
+    k, l, rows, cols, ok, n_rows = _fam_index(Np, P, conj, x.device)
+    q = torch.arange(-P // 4, P // 4)
+    # reference each product to its frame centre in absolute time: e^{−i2π·q·(n0 + Np/2)/(PL)}
+    ph = ((q * (n0 + Np // 2)) % (P * L)).to(torch.float64) * (-2 * math.pi / (P * L))
+    ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
+    floor = 1e-4 * S0.max()
+    Xg = X * g[:, None]
+    meta = dict(P=P, L=L, n_rows=n_rows)
+    blocks = []
+    for b in range(0, len(k), block):
+        kb, lb = k[b:b + block], l[b:b + block]
+        Y = Xg[:, kb] * (X[:, lb] if conj else X[:, lb].conj())
+        Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0)[P // 4: 3 * P // 4] * ref
+        Cz = _coherence(Z, S0[kb][None, :], S0[lb][None, :], floor)
+        rb, okb = rows[:, b:b + block], ok[:, b:b + block]
+        blocks.append((Z, Cz, [(rb * (2 * Np) + col[b:b + block][None, :]) for col in cols], okb))
+    return meta, blocks
+
+
+def _fam_axes(Np, P, L, n_rows, conj):
+    if conj:
+        alpha = (torch.arange(n_rows, dtype=torch.float64) - Np * P // 4) / (P * L)
+    else:
+        alpha = torch.arange(n_rows, dtype=torch.float64) / (P * L)
+    return alpha, (torch.arange(2 * Np, dtype=torch.float64) - Np) / (2 * Np)
+
+
+def fam(x, nchan=64, conj=False, frames_=None, window="hann", twin="hamming", n0=0, block=2048):
+    """FFT Accumulation Method: the whole bifrequency plane.
+
+    1. channelize with nchan-point windowed FFTs, hop L = nchan/4, phases on absolute time;
+    2. multiply every pair of channels, X_k·X_l* (or X_k·X_l), giving P-sample product sequences;
+    3. an FFT over time of each product resolves the fine cycle frequency α = f_k − f_l + q/(PL).
+    Δf = 1/nchan, Δα = 1/(PL), Δt·Δf = P/4. Grid: α ∈ [0,1) (or [−1,1) conj), f ∈ [−½, ½) in Δf/2 steps."""
+    Np = nchan
+    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block)
+    P, L, n_rows = meta["P"], meta["L"], meta["n_rows"]
+    Sg = torch.zeros(n_rows * 2 * Np, dtype=torch.complex64, device=x.device)
+    Cg = torch.zeros_like(Sg)
+    for Z, Cz, flats, okb in blocks:
+        for flat in flats:
+            Sg[flat[okb]], Cg[flat[okb]] = Z[okb], Cz[okb]
+    alpha, f = _fam_axes(Np, P, L, n_rows, conj)
+    return Plane(Sg.reshape(n_rows, 2 * Np), Cg.reshape(n_rows, 2 * Np), alpha[:, None], f[None, :],
+                 conj, "fam", 1 / Np, 1 / (P * L), P * L, P / 4)
+
+
+def fam_image(x, nchan=64, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.0), profile_bins=2048,
+              frames_=None, window="hann", twin="hamming", n0=0, block=2048):
+    """FAM pooled straight onto a display grid (max-pooling keeps peak heights), without ever
+    materialising the full-resolution plane. Pairs of half-bin columns are pooled together
+    (cols = nchan by default), which evens out FAM's alternating channel-pair scalloping.
+    Returns dict(S, C (rows, cols) magnitudes; alpha, f centres; profile = max_f |C| per α-bin)."""
+    Np = nchan
+    cols = cols or Np
+    lo, hi = alpha_range
+    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block)
+    P, L, n_rows = meta["P"], meta["L"], meta["n_rows"]
+    a_all, f_all = _fam_axes(Np, P, L, n_rows, conj)
+    a_all, f_all = a_all.to(torch.float32).to(x.device), f_all.to(torch.float32).to(x.device)
+    S_img = torch.zeros(rows * cols, device=x.device)
+    C_img = torch.zeros(rows * cols, device=x.device)
+    prof = torch.zeros(profile_bins, device=x.device)
+    for Z, Cz, flats, okb in blocks:
+        zs, zc = Z.abs()[okb], Cz.abs()[okb]
+        for flat in flats:
+            fl = flat[okb]
+            a, f = a_all[torch.div(fl, 2 * Np, rounding_mode="floor")], f_all[fl % (2 * Np)]
+            r = torch.floor((a - lo) / (hi - lo) * rows).long()
+            c = torch.floor((f + 0.5) * cols).long().clamp(0, cols - 1)
+            good = (r >= 0) & (r < rows)
+            idx = (r * cols + c)[good]
+            S_img.scatter_reduce_(0, idx, zs[good], "amax")
+            C_img.scatter_reduce_(0, idx, zc[good], "amax")
+            pb = torch.floor((a - lo) / (hi - lo) * profile_bins).long()
+            gp = (pb >= 0) & (pb < profile_bins)
+            prof.scatter_reduce_(0, pb[gp], zc[gp], "amax")
+    centres = lambda n, a, b: a + (torch.arange(n, dtype=torch.float64) + 0.5) * (b - a) / n
+    return dict(S=S_img.reshape(rows, cols), C=C_img.reshape(rows, cols), alpha=centres(rows, lo, hi),
+                f=centres(cols, -0.5, 0.5), profile=prof, profile_alpha=centres(profile_bins, lo, hi),
+                df=1 / Np, dalpha=1 / (P * L), dt=P * L, K=P / 4)
+
+
+def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None):
+    """Strip Spectral Correlation Analyzer: each channel's complex demodulate X_k(n), at full rate,
+    times x*(n) (or x(n)), then one long FFT over n. Strip k covers α = f_k + q/N at
+    f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan averages."""
+    Np, c = nchan, nchan // 2
+    N = N or 2 ** int(math.floor(math.log2(len(x) - Np)))
+    seg = x[: N + Np - 1]
+    X, fk, _ = stft(seg, Np, 1, window, n0=n0, absolute=True)
+    w = make_window(window, Np, x.device)
+    y = seg[c: c + N]
+    g = make_window(twin, N, x.device)
+    g = g / g.sum()
+    Y = X[:N] * ((y if conj else y.conj()) * g)[:, None]
+    q = torch.arange(N) - N // 2
+    # FFT time index n is absolute time n0 + c + n: reference to absolute zero
+    ph = ((q * (n0 + c)) % N).to(torch.float64) * (-2 * math.pi / N)
+    ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
+    # E[strip] = Σ_τ w[τ+c]·e^{−i2πf_kτ}·R^α(τ) = (W ⊛ S)(f_k), and ∫W = w[c]: normalise by w[c]
+    Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0) * ref / w[c]
+    fk32 = fk.to(torch.float32).to(x.device)
+    alpha = fk32[None, :] + (q.to(torch.float32) / N).to(x.device)[:, None]
+    f = fk32[None, :] - alpha / 2
+    S0 = (X.abs() ** 2).mean(0) / (w ** 2).sum()
+    f2 = alpha - fk32[None, :] if conj else fk32[None, :] - alpha
+    # S0 at the second component, linearly interpolated between channel centres (periodic in f)
+    u = (f2 + 0.5) * Np
+    j0 = torch.floor(u).long()
+    frac = u - j0
+    S0f2 = S0[j0 % Np] * (1 - frac) + S0[(j0 + 1) % Np] * frac
+    C = _coherence(Z, S0[None, :], S0f2, 1e-4 * S0.max())
+    return Plane(Z, C, alpha, f, conj, "ssca", 1 / Np, 1 / N, N, N / Np)
+
+
+def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0):
+    """Cyclic modulation spectrum (Antoni): Fourier transform over time of each band's squared
+    envelope |X(t, f)|². Valid for α below ~Δf, which is exactly where machinery faults live.
+    Coherence normalisation by S⁰(f) gives Antoni's 'cyclic modulation coherence'."""
+    hop = hop or nfft // 4
+    X, f, starts = stft(x, nfft, hop, window, absolute=False)
+    w2 = (make_window(window, nfft, x.device) ** 2).sum()
+    E = X.abs() ** 2 / w2
+    M = E.shape[0]
+    g = make_window(twin, M, x.device)
+    g = g / g.sum()
+    S0 = (g[:, None] * E).sum(0)
+    Z = torch.fft.fft(E * g[:, None], dim=0)[: M // 2]
+    qa = torch.arange(M // 2)
+    ph = ((qa * (n0 + nfft // 2)) % (M * hop)).to(torch.float64) * (-2 * math.pi / (M * hop))
+    Z = Z * torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
+    C = _coherence(Z, S0[None, :], S0[None, :], 1e-4 * S0.max())
+    alpha = qa.to(torch.float64) / (M * hop)
+    return Plane(Z.to(torch.complex64), C, alpha[:, None], f[None, :], False, "cms", 1 / nfft,
+                 1 / (M * hop), M * hop, M * hop / nfft)

@@ -1,0 +1,199 @@
+# cyclo · a living visualizer of cyclostationary signals
+
+A small, principled **PyTorch toolbox** for cyclostationary signal processing (CSP), and a
+**live, GPU-rendered instrument** built on it. You compose a signal from primitives and watch its
+spectral correlation, cycle frequencies, time-varying moments and higher-order cumulants. Every
+view is checked against the **exact theory** of the signal you built.
+
+![Bearing fault: periodic impacts ringing a resonance, seen in the bifrequency plane](docs/bearing.png)
+
+```bash
+uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
+python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
+pytest                                        # 79 checks against theory, the literature and the null
+```
+
+---
+
+## The idea in one paragraph
+
+A stationary signal's spectral components at different frequencies are uncorrelated. A
+*cyclostationary* signal — anything with a clock: symbols, carriers, chips, a rotating shaft — has
+components at `f + α/2` and `f − α/2` that **are** correlated, for a discrete set of *cycle
+frequencies* α. The spectral correlation function `S^α(f)` measures it; the coherence `C^α(f)` is
+that correlation as a coefficient in [0, 1]. Seen in time, the moments themselves oscillate:
+`R_x(t, τ) = Σ_α R^α(τ) e^{i2παt}`, and `R^α(τ) ⟷ S^α(f)` are a Fourier pair. The **Primer** in
+the app walks through it with equations.
+
+## The instrument
+
+| view | what it shows | computed with |
+|---|---|---|
+| **Spectral correlation plane** (3-D surface or map) | `|C^α(f)|` or `|S^α(f)|`, non-conjugate or conjugate; drag the *est ⟷ theory* wipe to compare against exact theory | FFT Accumulation Method |
+| **Cycle-domain profile** | `max_f |C^α(f)|`: the cycle frequencies, blindly detected and labelled from theory | SSCA + a standardised null test |
+| **α-slice** | `S^α(f)`, `C^α(f)` at the selected α, with theory | Gardner's frequency-shift TSM |
+| **Higher order** | cyclic-cumulant fingerprint `|C(n,m)|^{2/n}/P` with standard errors | time-varying moments → cumulants |
+| **Channelizer** | PSD + scrolling waterfall; click two sub-bands to correlate them | STFT |
+| **Sub-band probe** | the products `X(f+α/2)·X*(f−α/2)` scattering, and their average converging to `C^α(f)` | complex demodulates |
+| **Time-varying moments** | `R(t, τ)` synthesised from the detected cycle frequencies (toggle each one, or *synthesize* them in order), plus power `R(t,0)` and the mean `m(t)` | cyclic autocorrelation |
+
+Everything is linked to a single selected `(f, α)`. Click it on the plane, the profile or the
+waterfall, and every view follows. **Play** streams the infinite time series. The waterfall
+scrolls, the FAM integrates over a sliding window, and the probe and the moments accumulate, so
+you watch features condense out of the noise as `Δt·Δf` grows. Change a parameter mid-stream and
+the stream simply continues with the new signal.
+
+Thirteen curated scenes tell the field's classic stories:
+
+- BPSK
+- QPSK (no conjugate features)
+- rectangular pulses (infinite harmonics)
+- excess bandwidth
+- MSK (OQPSK in disguise)
+- OFDM (the cyclic prefix is the feature)
+- spread spectrum 14 dB under the noise
+- two signals in one band
+- AM (first-order cyclostationarity)
+- a bearing fault (Antoni)
+- an oscillating Doppler that makes cycle frequencies breathe (non-ACS)
+- I/Q imbalance
+- stationary noise (the null hypothesis)
+
+![Rectangular pulses on the map, estimate on the left, exact theory on the right](docs/rect-wipe.png)
+
+## The toolbox: `cyclo`
+
+Layered so that each module only builds on the ones before it:
+
+```
+pulses, alphabets, rng     pulse shapes with their spectra · symbol statistics · counter-based random streams
+process                    signals as functions of continuous time + the PAM "atoms" they are made of
+signals, channel, spec     recipes · channel operators · declarative specs → Process
+spectral, scf, caf, hos    channelizers · SCF/coherence (TSM, FSM, FAM, SSCA, CMS) · cyclic moments · cumulants
+detect, theory             blind cycle-frequency search · the exact theory everything is tested against
+```
+
+```python
+import cyclo
+from cyclo import theory
+from cyclo.alphabets import alphabet
+from cyclo.pulses import RootRaisedCosine
+
+# compose: a signal is a function of continuous time
+T = 10.0
+bpsk = cyclo.pam(alphabet("bpsk"), RootRaisedCosine(T, 0.35), T, key=1, seed=0)
+x = bpsk.delay(2.5).mix(0.05) * 0.8 + cyclo.awgn(0.1, seed=0)
+s = x.render(1 << 16)                            # any window — x.render(4096, n0=10**9) too
+
+# estimate
+f, S, C = cyclo.scf_slice(s, alpha=0.1, nfft=256)   # one cycle frequency
+plane = cyclo.fam(s, nchan=64)                      # the whole bifrequency plane
+dets, *_ = cyclo.search(s, conj=True)               # blind detection → [0.1, 0.0, 0.2]
+
+# and compare with exact theory
+for ft in theory.features(x, f, conj=True, alpha_range=(-0.5, 0.5)):
+    print(ft.label, ft.alpha, ft.strength)          # 2f₀-1/T 0.0 0.969 · 2f₀ 0.1 0.985 · 2f₀+1/T 0.2 0.97
+
+# or declaratively, exactly as the visualizer does
+y = cyclo.build({"seed": 1, "noise_db": -10,
+                 "sources": [{"type": "offset", "rate": 0.1}],                     # MSK
+                 "channel": [{"type": "multipath", "delay": 3.5, "level_db": -6}]})
+```
+
+### Design decisions worth knowing
+
+- **One infinite time series.** Every symbol, jitter and noise sample is a deterministic function
+  of `(seed, stream, index)`, drawn by counter-based RNG. A signal can be rendered over any window
+  in any order with perfect continuity, which is Gardner's fraction-of-time view made literal. It
+  is also what lets the live stream keep going while you change parameters. Times are float64 and
+  carrier phases are computed as `2π·frac(f·t)`, so the series stays exact ten billion samples in
+  (a test checks).
+- **Everything is an atom.** Every modulation is a sum of PAM trains `g·e^{i2πf₀t} Σ b_k p̃(t − kT)`.
+  These are PSK/QAM, MSK (two offset rails), OFDM (one atom per subcarrier: the pulse *is* the
+  subcarrier with its cyclic prefix), DSSS (one atom whose pulse is the spread code), AM, and
+  jittered impacts. Every operator (`mix`, `delay`, `filter`, `conj`, `timescale`, `+`, `×`)
+  transforms the waveform *and* its atoms together. So `cyclo.theory` predicts the exact SCF of
+  anything you compose with one formula, Gardner's PAM formula, generalized to atom pairs that
+  share a symbol source. It handles discrete-time aliasing, carrier offsets, multipath, Doppler
+  scaling, I/Q imbalance and timing jitter. An operator that leaves almost-cyclostationarity (an
+  oscillating time warp) marks the process `exact=False`.
+- **Theory of what is generated.** Truncated pulses (RRC, RC, Gaussian) take their spectra from
+  the truncated, tapered waveform itself, not the ideal formula, so theory and signal never
+  disagree.
+- **Conventions.** Time is in samples and frequency in cycles/sample. All SCFs use the symmetric
+  convention `x(t+τ/2)x*(t−τ/2)`, with phases referenced to absolute time. That way FAM, SSCA, TSM,
+  CAF and theory agree in phase as well as magnitude.
+
+### Estimators
+
+| function | method | reference |
+|---|---|---|
+| `scf_slice` | time-smoothed cyclic periodogram, as the cross-spectrum of `x·e^{∓iπαt}` | Gardner (1986, 1991) |
+| `scf_fsm` | frequency-smoothed cyclic periodogram | Gardner (1986) |
+| `fam`, `fam_image` | FFT Accumulation Method (dense plane, or pooled straight to a display grid) | Roberts, Brown & Loomis (1991) |
+| `ssca` | Strip Spectral Correlation Analyzer, α-resolution 1/N | Brown & Loomis (1993) |
+| `cms` | cyclic modulation spectrum / coherence | Antoni (2007, 2017) |
+| `cyclic_autocorrelation`, `cyclic_mean`, `tv_autocorr`, `find_lines` | cyclic moments, time-varying moments, additive sine waves | Gardner; Napolitano (2019) |
+| `cyclic_cumulants` | sine-wave extraction of temporal moments → moment-to-cumulant formula → cyclic cumulants | Spooner & Gardner (1994) |
+| `search` | blind search: each SSCA cell standardised by its *exact* null variance `V = (Σg²/w_c²)∫|W(ν−f_k)|²S⁰(ν)S⁰(ν−α)dν` (+ the conjugate self-term), so `|Z|²/V ~ Exp(1)` under "stationary Gaussian with this PSD"; threshold `ln(n/p_fa)`, then prominence-based peak picking | — |
+
+## What the tests prove (`pytest`, ~11 s)
+
+- **Primitives.** Pulses are Fourier pairs with energy T. Symbol cumulants match the literature
+  (BPSK C₄₂ = −2, QPSK −1, 16QAM −0.68, C₆₃ = 16 / 4 / 2.08). m-sequences are maximal. Signals
+  render identically in any window order, ten billion samples deep.
+- **Theory against estimators.** Twelve scenarios cover rect aliasing, MSK, DSSS, OOK, jittered
+  impacts, cochannel, multipath, I/Q imbalance, Doppler and CFO. In each, the TSM slice matches the
+  window-smoothed exact theory to within about 4.7σ, in coherence units, for every strong feature.
+  Further checks:
+  - PSD matches, spectral lines included.
+  - OFDM's cyclic-prefix features match.
+  - The cyclic Wiener relation holds.
+  - First-order lines match.
+  - Cyclic cumulants match theory.
+  - CMS finds bearing-fault harmonics.
+  - FAM, SSCA and TSM agree with each other.
+- **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
+  white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
+  alarms. Detections are exactly the strong theoretical features. DSSS is found 14 dB under the
+  noise.
+- **Devices.** MPS/CUDA results equal CPU results.
+
+## The visualizer: `cyclo_viz`
+
+- **Backend:** FastAPI. One WebSocket per viewer and one dedicated torch thread for the process.
+  MPS does not tolerate tensors being touched from several threads, so compute *and* serialization
+  happen there.
+- **Request handling:** requests are coalesced latest-first, so dragging a slider sends cheap
+  *draft* snapshots (N/4) and never builds a backlog. Higher-order fingerprints arrive
+  asynchronously.
+- **Wire format:** binary frames, a JSON header followed by raw float32 arrays. The browser reads
+  them as zero-copy views.
+- **Frontend:** vanilla ES modules, with no build step.
+  - **Rendering:** WebGL2 for the surface (lit, iso-contoured, heightfield-picked), the map and the
+    waterfall ring buffer; Canvas2D for plots.
+  - **Colour:** perceptual colormaps (magma, aurora in OKLab, berlin).
+  - **Typesetting:** KaTeX for the equations. KaTeX and the fonts load from public CDNs, and fall
+    back to plain text offline.
+- **Extending:** to add a signal, write a recipe in `cyclo/signals.py` and decorate it with
+  `@source(...)`, declaring its `Param`s. The UI picks it up, and its theory comes free if it is
+  built from atoms.
+
+## Further reading
+
+- W. A. Gardner, *Statistical Spectral Analysis: A Nonprobabilistic Theory* (1988);
+  "Exploitation of spectral redundancy in cyclostationary signals", IEEE SP Magazine (1991).
+- R. S. Roberts, W. A. Brown, H. H. Loomis, "Computationally efficient algorithms for cyclic
+  spectral analysis", IEEE SP Magazine (1991).
+- W. A. Gardner & C. M. Spooner, "The cumulant theory of cyclostationary time-series", IEEE
+  Trans. SP (1994).
+- W. A. Gardner, A. Napolitano, L. Paura, "Cyclostationarity: half a century of research",
+  Signal Processing (2006).
+- J. Antoni, "Cyclic spectral analysis in practice", MSSP (2007); "Cyclostationarity by
+  examples", MSSP (2009).
+- A. Napolitano, *Cyclostationary Processes and Time Series* (2019).
+- C. M. Spooner, *The Cyclostationary Signal Processing* blog.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

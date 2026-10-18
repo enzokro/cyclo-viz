@@ -1,0 +1,164 @@
+// The channelizer: PSD on top, a scrolling waterfall below (newest at the top), and the pair of
+// sub-bands being correlated drawn across both — click two sub-bands to probe their correlation.
+import { context, floatTexture, lutTexture, program, QUAD_VS, quad, upload, uploadRows } from "./gl.js";
+import { Axes, MONO } from "./plot.js";
+import { clamp, fitCanvas, fmtA, fmtF, haloText, ticks } from "./util.js";
+
+const M = { l: 38, r: 10 };
+const NC = "#ffb35c", CJ = "#59d0ff", TH = "#b49cff", DT = "#f4f1bb";
+
+const WF_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex, u_lut;
+uniform float u_head, u_rows, u_shift;
+out vec4 o;
+void main() {
+  float row = u_head - 0.5 - (1.0 - v_uv.y) * u_rows;
+  float v = texture(u_tex, vec2(v_uv.x + u_shift, row / u_rows)).r;
+  o = vec4(texture(u_lut, vec2(0.01 + 0.98 * clamp(v, 0.0, 1.0), 0.5)).rgb, 1.0);
+}`;
+
+export class Channelizer {
+  constructor(root, { onPair, hint }) {
+    this.psdCanvas = root.querySelector("canvas.psd");
+    this.glc = root.querySelector(".wfwrap canvas.gl");
+    this.ovl = root.querySelector(".wfwrap canvas.ovl");
+    this.hint = hint;
+    this.onPair = onPair;
+    const gl = (this.gl = context(this.glc));
+    this.prog = program(gl, QUAD_VS, WF_FS);
+    this.quad = quad(gl);
+    this.lut = lutTexture(gl, "aurora");
+    this.rows = 256; this.nfft = 256;
+    this.tex = floatTexture(gl, this.nfft, this.rows, null, { wrapT: "repeat" });
+    this.head = 0;
+    this.range = [-20, 10];
+    this.ax = new Axes(this.psdCanvas, { l: M.l, r: M.r, t: 8, b: 3 });
+    this.psd = null; this.lines = []; this.sel = null; this.pending = null; this.hoverF = null;
+    for (const c of [this.ovl, this.psdCanvas]) {
+      c.addEventListener("pointermove", (e) => { this.hoverF = this._f(e, c); });
+      c.addEventListener("pointerleave", () => { this.hoverF = null; });
+      c.addEventListener("click", (e) => this._click(e, c));
+    }
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") this._setPending(null); });
+  }
+
+  _f(e, c) {
+    const r = c.getBoundingClientRect(), w = r.width - M.l - M.r;
+    const f = (e.clientX - r.left - M.l) / w - 0.5;
+    return f >= -0.5 && f <= 0.5 ? f : null;
+  }
+
+  _setPending(f) {
+    this.pending = f;
+    this.hint.textContent = f == null ? "click two sub-bands  ·  ⌥ for conjugate" : `f₁ = ${fmtF(f)} — now click f₂`;
+  }
+
+  _click(e, c) {
+    const f = this._f(e, c);
+    if (f == null) return;
+    if (this.pending == null) return this._setPending(f);
+    const f1 = this.pending, f2 = f;
+    this._setPending(null);
+    if (e.altKey) this.onPair({ f: (f1 - f2) / 2, alpha: f1 + f2, conj: true });
+    else this.onPair({ f: (f1 + f2) / 2, alpha: Math.abs(f1 - f2), conj: false, fsign: Math.sign(f1 - f2) });
+  }
+
+  _normalise(db, out) {
+    const [lo, hi] = this.range, s = 1 / (hi - lo);
+    for (let i = 0; i < db.length; i++) out[i] = (db[i] - lo) * s;
+    return out;
+  }
+
+  setImage(db, rows, nfft) {
+    const sorted = Float32Array.from(db).sort();
+    const floor = sorted[Math.floor(sorted.length * 0.25)], top = sorted[sorted.length - 1];
+    this.range = [floor - 4, Math.max(top + 1, floor + 12)];
+    this.rows = rows; this.nfft = nfft;
+    upload(this.gl, this.tex, nfft, rows, this._normalise(db, new Float32Array(db.length)));
+    this.head = 0;
+  }
+
+  pushRows(db, k) {
+    const n = this.nfft, out = this._normalise(db, new Float32Array(db.length));
+    for (let i = 0; i < k; i++) {
+      uploadRows(this.gl, this.tex, this.head, 1, out.subarray(i * n, (i + 1) * n));
+      this.head = (this.head + 1) % this.rows;
+    }
+  }
+
+  setPSD(f, est, th) { this.psd = { f, est, th }; }
+
+  frame() {
+    this._drawPSD();
+    const gl = this.gl;
+    fitCanvas(this.glc, "gl");
+    const ctx = fitCanvas(this.ovl);
+    const r = this.ovl.getBoundingClientRect(), dpr = this.glc.width / Math.max(1, r.width);
+    const B = 20, w = r.width - M.l - M.r, h = r.height - B;
+    gl.viewport(Math.round(M.l * dpr), Math.round(B * dpr), Math.round(w * dpr), Math.round(h * dpr));
+    gl.useProgram(this.prog.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex.tex); gl.uniform1i(this.prog.u.u_tex, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.uniform1i(this.prog.u.u_lut, 1);
+    gl.uniform1f(this.prog.u.u_head, this.head);
+    gl.uniform1f(this.prog.u.u_rows, this.rows);
+    gl.uniform1f(this.prog.u.u_shift, 0.5 / this.nfft);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    ctx.clearRect(0, 0, r.width, r.height);
+    const X = (f) => M.l + (f + 0.5) * w;
+    ctx.font = `10px ${MONO}`; ctx.fillStyle = "#7c8293"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (const f of ticks(-0.5, 0.5, 8)) ctx.fillText(f.toFixed(2).replace(/0$/, ""), X(f), h + 5);
+    ctx.save(); ctx.translate(13, h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("time →", 0, 0); ctx.restore();
+    this._markers(ctx, X, 0, h);
+  }
+
+  _pair() {
+    const s = this.sel;
+    if (!s) return null;
+    return s.conj ? { a: s.f + s.alpha / 2, b: s.alpha / 2 - s.f, conj: true, mid: s.alpha / 2 }
+                  : { a: s.f + s.alpha / 2, b: s.f - s.alpha / 2, conj: false, mid: s.f };
+  }
+
+  _markers(ctx, X, y0, y1) {
+    const p = this._pair();
+    const vl = (f, color, dash) => {
+      const wrapped = ((f + 0.5) % 1 + 1) % 1 - 0.5;
+      ctx.strokeStyle = color; ctx.setLineDash(dash || []); ctx.beginPath(); ctx.moveTo(X(wrapped) + 0.5, y0); ctx.lineTo(X(wrapped) + 0.5, y1); ctx.stroke(); ctx.setLineDash([]);
+    };
+    if (p) { const c = p.conj ? CJ : NC; vl(p.a, c); vl(p.b, c, p.conj ? [4, 3] : null); }
+    if (this.pending != null) vl(this.pending, DT, [2, 3]);
+    if (this.hoverF != null) vl(this.hoverF, "rgba(255,255,255,0.3)", [1, 3]);
+  }
+
+  _drawPSD() {
+    const ax = this.ax, ctx = ax.begin(), d = this.psd;
+    if (!d) return;
+    ax.x = [-0.5, 0.5];
+    let mx = -1e9, mn = 1e9;
+    for (const v of d.est) { mx = Math.max(mx, v); mn = Math.min(mn, v); }
+    const sorted = Float32Array.from(d.est).sort();
+    const floor = sorted[Math.floor(sorted.length * 0.1)];
+    ax.y = [floor - 6, mx + 9];
+    ax.axes({ xt: [], yfmt: (v) => v.toFixed(0), grid: true });
+    if (d.th) ax.line(d.f, d.th, { color: TH, width: 1.1, dash: [4, 3] });
+    ax.line(d.f, d.est, { color: "rgba(232,234,240,0.92)", width: 1.2, fill: "rgba(126,224,176,0.18)" });
+    for (const l of this.lines) {
+      const x = ax.X(l.f);
+      ctx.fillStyle = TH; ctx.beginPath(); ctx.moveTo(x, ax.R.y + 2); ctx.lineTo(x + 3, ax.R.y + 6); ctx.lineTo(x, ax.R.y + 10); ctx.lineTo(x - 3, ax.R.y + 6); ctx.fill();
+    }
+    ctx.font = `9.5px ${MONO}`; ctx.fillStyle = "#7c8293"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText("PSD dB", ax.R.x + 4, ax.R.y + 1);
+    const X = (f) => ax.X(f);
+    this._markers(ctx, X, ax.R.y, ax.R.y + ax.R.h);
+    const p = this._pair();
+    if (p) {
+      const c = p.conj ? CJ : NC, xa = X(p.a), xb = X(p.b), top = ax.R.y + 12, base = ax.R.y + ax.R.h * 0.42;
+      ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.setLineDash(p.conj ? [4, 3] : []);
+      ctx.beginPath(); ctx.moveTo(xa, base); ctx.bezierCurveTo(xa, top, xb, top, xb, base); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+      ctx.font = `600 10px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+      haloText(ctx, `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`, (xa + xb) / 2, top + 6, c);
+    }
+  }
+}

@@ -1,0 +1,33 @@
+[project]
+name = "cyclo-viz"
+version = "0.1.0"
+description = "A principled PyTorch toolbox for cyclostationary signal processing, and a living visualizer built on it."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.2",
+    "numpy>=1.26",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "matplotlib>=3.8"]
+
+[project.scripts]
+cyclo-viz = "cyclo_viz.__main__:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["cyclo*"]
+
+[tool.setuptools.package-data]
+cyclo_viz = ["static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

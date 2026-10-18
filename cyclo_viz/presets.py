@@ -1,0 +1,85 @@
+"""Curated scenes: each one tells one of the field's classic stories."""
+
+PRESETS = [
+    dict(id="bpsk", title="BPSK", tagline="The canonical cyclostationary signal",
+         story="Spectral components separated by the symbol rate are correlated (non-conjugate feature "
+               "at α = 1/T₀). Because the symbols are real, components mirrored about the carrier are "
+               "correlated too: conjugate features at 2f₀ and 2f₀ ± 1/T₀.",
+         spec={"seed": 1, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, "rolloff": 0.35}]},
+         view={"alpha_max": 0.5}),
+    dict(id="qpsk", title="QPSK", tagline="Conjugate features vanish",
+         story="Same pulse, same rate — but E[a²] = 0 for QPSK, so every conjugate feature is gone. The "
+               "non-conjugate symbol-rate feature remains: it only needs E[|a|²].",
+         spec={"seed": 1, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "qpsk", "rate": 0.1, "carrier": 0.05, "rolloff": 0.35}]},
+         view={"alpha_max": 0.5}),
+    dict(id="rect", title="Rectangular pulses", tagline="Infinite harmonics",
+         story="A rectangular pulse has unlimited bandwidth, so P(f + α/2)·P*(f − α/2) never vanishes: "
+               "features at every harmonic k/T₀ — and, because sampling aliases them, beyond.",
+         spec={"seed": 2, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.0731, "carrier": 0.0, "pulse": "rect"}]},
+         view={"alpha_max": 0.5}),
+    dict(id="rolloff", title="Excess bandwidth", tagline="Drag the roll-off to zero",
+         story="With an RRC pulse the symbol-rate feature lives only where the two shifted spectra overlap — "
+               "the roll-off bands. Drag β → 0 and the ridge narrows to a sliver (what is left of it stays "
+               "coherent: wherever both components exist, a clean PAM signal correlates them perfectly).",
+         spec={"seed": 3, "noise_db": -15, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.125, "carrier": 0.0, "rolloff": 0.25}]},
+         view={"alpha_max": 0.4}),
+    dict(id="msk", title="MSK", tagline="OQPSK in disguise",
+         story="Two BPSK rails, offset by half a symbol, with half-sine pulses: a constant-envelope signal. "
+               "The offset cancels the odd non-conjugate harmonics; the conjugate features move to 2f₀ ± R_b/2.",
+         spec={"seed": 4, "noise_db": -10, "sources": [{"type": "offset", "rate": 0.1, "carrier": 0.05}]},
+         view={"alpha_max": 0.5}),
+    dict(id="ofdm", title="OFDM", tagline="The cyclic prefix is the feature",
+         story="Each OFDM symbol repeats its tail as a prefix, so x(t) and x(t + T_u) correlate once per "
+               "symbol: features at multiples of 1/(T_u + T_cp). Set the prefix to zero and watch them die.",
+         spec={"seed": 5, "noise_db": -10, "sources": [{"type": "ofdm", "subcarriers": 32, "spacing": 1 / 64, "cp": 0.25}]},
+         view={"alpha_max": 0.08}),
+    dict(id="dsss", title="Spread spectrum", tagline="Hidden under the noise",
+         story="A direct-sequence signal 14 dB below the noise: the PSD barely ripples. Its chip rate and "
+               "code period still stand out in the cycle domain — Gardner's classic argument for CSP.",
+         spec={"seed": 6, "noise_db": 0, "n": 131072, "sources": [
+             {"type": "dsss", "chip_rate": 0.25, "code_length": 31, "power_db": -14}]},
+         view={"alpha_max": 0.3, "n": 131072}),
+    dict(id="cochannel", title="Two signals, one band", tagline="Separated by cycle frequency",
+         story="BPSK and QPSK on top of each other: one lump in the PSD. In the cycle domain each signal "
+               "has its own symbol rate — the features separate cleanly.",
+         spec={"seed": 7, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.0},
+             {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.03, "power_db": -3}]},
+         view={"alpha_max": 0.3}),
+    dict(id="am", title="AM", tagline="First-order cyclostationarity",
+         story="The carrier is an additive sine wave: the *mean* of the signal oscillates — a first-order "
+               "cycle frequency. The real message adds a conjugate feature at 2f₀.",
+         spec={"seed": 8, "noise_db": -10, "sources": [{"type": "am", "carrier": 0.1, "bandwidth": 0.03, "index": 0.7}]},
+         view={"alpha_max": 0.5}),
+    dict(id="bearing", title="Bearing fault", tagline="Antoni's second-order cyclostationarity",
+         story="Impacts at the fault rate ring a resonance; slip jitters their timing. The mean washes out, "
+               "but the *energy* stays periodic: features at the fault rate and its harmonics, in the "
+               "resonance band.",
+         spec={"seed": 9, "noise_db": -6, "n": 131072, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]},
+         view={"alpha_max": 0.05, "n": 131072}),
+    dict(id="doppler", title="Doppler breathing", tagline="Press play",
+         story="An oscillating time warp makes the cycle frequencies themselves move — the signal is no "
+               "longer almost-cyclostationary (Napolitano's generalised territory). Watch it live.",
+         spec={"seed": 10, "noise_db": -10, "sources": [
+             {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}],
+             "channel": [{"type": "wobble", "depth_pct": 3.0, "period": 2 ** 19}]},
+         view={"alpha_max": 0.15}),
+    dict(id="iq", title="I/Q imbalance", tagline="A conjugate feature from nowhere",
+         story="QPSK has no conjugate features — until the receiver's I and Q arms mismatch. The image "
+               "y = K₁x + K₂x* correlates mirrored frequencies: conjugate features at α = k/T₀.",
+         spec={"seed": 11, "noise_db": -15, "sources": [
+             {"type": "linear", "constellation": "qpsk", "rate": 0.125, "carrier": -0.08, "rolloff": 0.5}],
+             "channel": [{"type": "iq", "gain_db": 1.5, "phase_deg": 8}]},
+         view={"alpha_max": 0.5}),
+    dict(id="noise", title="Stationary noise", tagline="The null hypothesis",
+         story="Bandlimited Gaussian noise with a modulated-looking PSD. In the cycle domain: nothing. "
+               "The detector's threshold is calibrated so this stays empty.",
+         spec={"seed": 12, "noise_db": -10, "sources": [{"type": "noise_band", "center": 0.0, "bandwidth": 0.3}]},
+         view={"alpha_max": 0.5}),
+]
+
+DEFAULT = PRESETS[0]

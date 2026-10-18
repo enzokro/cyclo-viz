@@ -1,0 +1,98 @@
+"Primitives: pulses are Fourier pairs, statistics are exact, signals are functions of time."
+import math
+
+import pytest
+import torch
+
+import cyclo
+from cyclo.hos import partitions
+from cyclo.pulses import (Gaussian, HalfSine, RaisedCosine, Rect, Resonance, RootRaisedCosine,
+                          Spread, Subcarrier)
+from cyclo.signals import m_sequence
+
+PULSES = [Rect(10.0), RootRaisedCosine(10.0, 0.35), RootRaisedCosine(7.3, 0.0, 16), RaisedCosine(8.0, 0.5),
+          HalfSine(12.0), Gaussian(10.0, 0.3), Resonance(100.0, 0.2, 0.02),
+          Spread(RootRaisedCosine(4.0, 0.5), m_sequence(7)), Subcarrier(64.0, 16.0, 3 / 64)]
+
+
+@pytest.mark.parametrize("p", PULSES, ids=lambda p: type(p).__name__)
+def test_pulse_energy_is_T(p):
+    t = torch.arange(p.lo, p.hi, 0.01, dtype=torch.float64)
+    E = float((p.time(t).abs() ** 2).sum() * 0.01)
+    assert E == pytest.approx(p.T, rel=0.01)
+
+
+@pytest.mark.parametrize("p", PULSES, ids=lambda p: type(p).__name__)
+def test_pulse_time_and_freq_are_a_fourier_pair(p):
+    dt = 0.02
+    t = torch.arange(p.lo, p.hi, dt, dtype=torch.float64)
+    f = torch.linspace(-0.4, 0.4, 41, dtype=torch.float64)
+    numeric = (p.time(t)[None, :] * torch.exp(-2j * math.pi * f[:, None] * t[None, :])).sum(1) * dt
+    exact = p.freq(f)
+    # 4%: a sinc truncated at ±16 symbols has ~3% Gibbs ripple at its band edge — that is real
+    assert float((numeric - exact).abs().max()) < 0.04 * float(exact.abs().max())
+
+
+def test_bell_numbers():
+    assert [len(partitions(n)) for n in range(1, 7)] == [1, 2, 5, 15, 52, 203]
+
+
+@pytest.mark.parametrize("name,c40,c42,c63", [("bpsk", -2, -2, 16), ("qpsk", -1, -1, 4), ("8psk", 0, -1, 4),
+                                              ("16qam", -0.68, -0.68, 2.08), ("gaussian", 0, 0, 0)])
+def test_symbol_cumulants_match_literature(name, c40, c42, c63):
+    a = cyclo.alphabet(name)
+    assert a.cumulant(4, 0).real == pytest.approx(c40, abs=1e-6)
+    assert a.cumulant(4, 2).real == pytest.approx(c42, abs=1e-6)
+    assert a.cumulant(6, 3).real == pytest.approx(c63, abs=1e-6)
+    assert a.var == pytest.approx(1.0)
+
+
+def test_constellation_statistics_are_exact():
+    "Exact zeros must be exactly zero (a float32 angle once gave BPSK a 1e-8 mean — phantom lines)."
+    assert cyclo.alphabet("bpsk").mean == 0 and cyclo.alphabet("qpsk").pvar == 0 and cyclo.alphabet("8psk").mean == 0
+    assert cyclo.alphabet("bpsk").pvar == 1
+
+
+@pytest.mark.parametrize("L", [7, 15, 31, 63, 127, 255])
+def test_m_sequences_are_maximal(L):
+    c = m_sequence(L)
+    assert len(c) == L and float(c.sum()) == -1.0                     # balance: one more −1 than +1
+    ac = [float((c * torch.roll(c, s)).sum()) for s in range(1, L)]
+    assert all(v == -1.0 for v in ac)                                 # two-valued autocorrelation
+
+
+SPECS = [
+    {"sources": [{"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.11}]},
+    {"sources": [{"type": "offset", "rate": 0.1}]},
+    {"sources": [{"type": "ofdm"}]},
+    {"sources": [{"type": "dsss"}]},
+    {"sources": [{"type": "am"}]},
+    {"sources": [{"type": "impacts"}]},
+    {"sources": [{"type": "linear"}], "channel": [{"type": "wobble"}, {"type": "multipath"}]},
+]
+
+
+@pytest.mark.parametrize("spec", SPECS, ids=lambda s: s["sources"][0]["type"])
+def test_a_signal_is_a_function_of_absolute_time(spec):
+    "Any window of the infinite series renders identically, whatever order windows are drawn in."
+    x = cyclo.build(dict(spec, seed=5, noise_db=-20))
+    whole = x.render(6000, n0=10_000)
+    parts = torch.cat([x.render(2500, n0=10_000 + 3500), x.render(3500, n0=10_000)][::-1])
+    assert torch.allclose(whole, parts, atol=1e-5)
+    far = x.render(64, n0=10_000_000_000)                             # deep into the series …
+    t = torch.arange(10_000_000_000, 10_000_000_064, dtype=torch.float64)
+    assert torch.allclose(far, x(t).to(torch.complex64), atol=1e-5)   # … still exactly the function
+
+
+@pytest.mark.parametrize("spec", SPECS[:-1], ids=lambda s: s["sources"][0]["type"])
+def test_power_is_normalised(spec):
+    x = cyclo.build(dict(spec, seed=1))
+    s = x.render(1 << 17)
+    assert float((s.abs() ** 2).mean()) == pytest.approx(1.0, rel=0.06)
+
+
+@pytest.mark.parametrize("n0", [0, 10 ** 10])
+def test_msk_has_constant_envelope(n0):
+    "Exact constant envelope — also ten billion samples in, which needs float64 pulse timing."
+    s = cyclo.build({"seed": 0, "sources": [{"type": "offset", "rate": 0.0917, "carrier": 0.02}]}).render(5000, n0)
+    assert float((s.abs() - 1).abs().max()) < 1e-6

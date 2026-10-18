@@ -1,0 +1,135 @@
+"""FastAPI app: static frontend, a schema endpoint, and one WebSocket per viewer.
+
+Messages from the browser are JSON ({"op": …}); answers are binary frames (see `wire`).
+Configuration and selection requests are coalesced latest-wins, so dragging a slider never
+builds a backlog; the live stream runs alongside, sharing one compute lock.
+"""
+import asyncio
+import json
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+import cyclo
+
+from .engine import ANALYSIS, Session
+from .presets import PRESETS
+from .wire import pack
+
+STATIC = Path(__file__).parent / "static"
+app = FastAPI(title="cyclo · viz")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+DEVICE = None          # set by __main__
+LIVE_FPS = 24
+# All torch work — computing *and* moving results off the accelerator — happens on one thread:
+# the MPS (and CUDA) backends do not tolerate tensors being touched from several threads.
+TORCH = ThreadPoolExecutor(max_workers=1, thread_name_prefix="torch")
+
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/schema")
+async def api_schema():
+    return JSONResponse({"signals": cyclo.schema(), "analysis": [asdict(p) for p in ANALYSIS],
+                         "presets": PRESETS, "device": str(cyclo.get_device(DEVICE))})
+
+
+@app.websocket("/ws")
+async def ws(sock: WebSocket):
+    await sock.accept()
+    sess = Session(DEVICE)
+    lock = asyncio.Lock()
+    pending: dict[str, dict] = {}
+    wake = asyncio.Event()
+    state = {"playing": False, "alive": True}
+
+    async def run(fn, *args):
+        async with lock:
+            return await asyncio.get_running_loop().run_in_executor(TORCH, lambda: fn(*args))
+
+    async def compute(kind, fn, *args):
+        "Run fn on the torch thread and serialise its (meta, arrays) there too."
+        def job():
+            meta, arrays = fn(*args)
+            return meta, pack(kind, meta, arrays)
+        return await run(job)
+
+    async def fail(e):
+        traceback.print_exc()
+        await sock.send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}))
+
+    async def select(sel):
+        _, frame = await compute("selection", sess.select, sel["f"], sel["alpha"], sel["conj"])
+        await sock.send_bytes(frame)
+
+    async def worker():
+        while state["alive"]:
+            await wake.wait()
+            wake.clear()
+            while pending:
+                op = next(o for o in ("configure", "snapshot", "select", "hos") if o in pending)
+                msg = pending.pop(op)
+                try:
+                    if op in ("configure", "snapshot"):
+                        if op == "configure":
+                            await run(sess.configure, msg.get("spec"), msg.get("analysis"),
+                                      msg.get("keep_selection", True))
+                        draft = bool(msg.get("draft"))
+                        meta, frame = await compute("snapshot", sess.snapshot, state["playing"] or msg.get("from_stream", False), draft)
+                        await sock.send_bytes(frame)
+                        if "select" not in pending:
+                            await select(meta["selection"])
+                        if not draft and "configure" not in pending:
+                            pending["hos"] = {}
+                    elif op == "select":
+                        await select(msg)
+                    else:
+                        _, frame = await compute("hos", sess.hos)
+                        await sock.send_bytes(frame)
+                except Exception as e:  # noqa: BLE001
+                    await fail(e)
+
+    async def live():
+        while state["alive"]:
+            if not state["playing"]:
+                await asyncio.sleep(0.05)
+                continue
+            t0 = time.perf_counter()
+            try:
+                _, frame = await compute("live", sess.live_tick)
+                await sock.send_bytes(frame)
+            except Exception as e:  # noqa: BLE001
+                state["playing"] = False
+                await fail(e)
+            await asyncio.sleep(max(0.0, 1 / LIVE_FPS - (time.perf_counter() - t0)))
+
+    tasks = [asyncio.create_task(worker()), asyncio.create_task(live())]
+    try:
+        while True:
+            msg = json.loads(await sock.receive_text())
+            op = msg.pop("op")
+            if op == "play":
+                state["playing"] = True
+            elif op == "pause":
+                state["playing"] = False
+                pending["snapshot"] = {"from_stream": True}
+                wake.set()
+            elif op in ("configure", "snapshot", "select"):
+                pending[op] = msg
+                wake.set()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        state["alive"] = False
+        wake.set()
+        for t in tasks:
+            t.cancel()
