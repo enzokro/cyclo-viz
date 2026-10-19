@@ -187,6 +187,9 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,
    and cached per scene (a new seed reuses it), but not interactive the first time. A periodic
    warp on OFDM makes 1312 Bessel-sideband atoms; that scene's theory exceeds the visualizer's
-   25 s budget (`theory.budget`), so it shows estimates only and says why.
+   25 s budget (`theory.budget`), so it shows estimates only and says why. In the property
+   fuzzer's random scenes this is common: 7 of 30 need more than 10 s of theory and 5 more than
+   120 s (periodic warps, phase noise on many atoms, several sources), and on those the fuzzer
+   cannot check the theory at all. Speed is the frontier of the exact theory.
 8. The lag search cannot see past a spectral line: a tone keeps R⁰(τ) from decaying, so no lag
    is past the main lobe (DVB-T's continual pilots would hide its prefix).
