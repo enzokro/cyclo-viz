@@ -143,57 +143,69 @@ def _wrap(f):
     return (f + 0.5) % 1 - 0.5
 
 
-def symmetry_centre(lines, tol, near=None, slack=0.05):
-    """The lines (indices) whose centre c — one line, or the circular midpoint of two — makes a set
-    of (frequency, power) lines most symmetric: the power its mirror pairs explain, Σ_i min(P_i,
-    P_mirror(i)), less the power of lines it leaves without a mirror (a lone line is symmetric about
-    itself, but if it is not the centre its partners are missing — OQPSK, MSK). On the
-    circle a set symmetric about c is symmetric about c + ½ too (f ↦ 2c − f is the same map), and
-    lines on a lattice (OQPSK's x² lines) about every lattice point: among centres within `slack`
-    of the best, the one nearest `near` (n times the band centre), or its antipode, wins."""
+def symmetry_centre(lines, tol, top: int = 6):
+    """The lines (indices) whose centre c — one of the first `top` lines, or the circular midpoint
+    of two — makes a set of (frequency, power) lines most symmetric, scored over all of them: the
+    power its mirror pairs explain, Σ_i min(P_i, P_mirror(i)), less the power of the lines it
+    leaves without a mirror (a lone line is symmetric about itself, but if it is not the centre its
+    partners are missing — OQPSK, MSK).
+
+    Positions alone cannot decide on a lattice: lines at c + kΔ (OQPSK's x², a pulse train's comb)
+    are symmetric about every c + mΔ/2. Their powers can, because the envelope is centred on the
+    true c: there the mirrors are equal, while any other lattice point pairs unequal powers and
+    Σ min(P_i, P_mirror) falls short. The score sees this only if it sees every line — a cap on
+    their number cuts a comb asymmetrically (an even count of a flat comb is exactly symmetric
+    about a half-spacing point). On the circle a set symmetric about c is symmetric about c + ½
+    too (f ↦ 2c − f is the same map): that ambiguity is the caller's."""
+    f = np.array([l[0] for l in lines], dtype=np.float64)
+    P = np.array([l[1] for l in lines], dtype=np.float64)
+
     def score(c):
-        tot = 0.0
-        for f, P in lines:
-            m = [Q for g, Q in lines if abs(_wrap(g - (2 * c - f))) < tol]
-            tot += min(P, max(m)) if m else -P
-        return tot
+        match = np.abs(_wrap((2 * c - f)[:, None] - f[None, :])) < tol
+        mirror = np.where(match, P[None, :], -np.inf).max(1)
+        return float(np.where(np.isfinite(mirror), np.minimum(P, mirror), -P).sum())
 
     def centre(ij):
-        f, g = lines[ij[0]][0], lines[ij[-1]][0]
-        return _wrap(f + _wrap(g - f) / 2)
-    cands = [(i,) for i in range(len(lines))] + [(i, j) for i in range(len(lines)) for j in range(i + 1, len(lines))]
-    scored = [(score(centre(ij)), ij) for ij in cands]
-    top = max(s for s, _ in scored)
-    if near is None:
-        return max(scored)[1]
-    dist = lambda c: min(abs(_wrap(c - near)), abs(_wrap(c + 0.5 - near)))
-    return min((ij for s, ij in scored if s >= top - slack * abs(top)), key=lambda ij: dist(centre(ij)))
+        a, b = f[ij[0]], f[ij[-1]]
+        return float(_wrap(a + _wrap(b - a) / 2))
+    k = min(top, len(lines))
+    cands = [(i,) for i in range(k)] + [(i, j) for i in range(k) for j in range(i + 1, k)]
+    return max(cands, key=lambda ij: score(centre(ij)))
 
 
 def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filtered: bool = True,
-                     min_share: float = 1e-6, max_lines: int = 6):
+                     min_share: float = 1e-6, max_lines: int | None = None):
     """Carrier offset f₀ from the power xⁿ whose strongest line is most significant (largest λ),
     n·f₀ being the lines' centre of symmetry. Returns (f₀, n), or None if no power in `orders` has
     a significant line. Not simply the lowest order with lines: the bandpass itself puts weak lines
     in x² of rect OQPSK (Σₖ g²(t − kT) is no longer constant once the pulse is filtered), on a
     lattice symmetric about every multiple of 1/(2T) — while its x⁴ is a pure tone at 4f₀.
-    Besides the Exp(1) test, a line must carry a share of E|xⁿ|² above `min_share`: outside n× the
-    masked band xⁿ is exactly zero, where a running-median floor of ~0 would pass numerical dust."""
+
+    Two thresholds, because there are two questions. Is there a line anywhere? That is a search
+    over all M periodogram bins: λ > ln(M/pfa). Is there a line where a mirror would be? That is
+    one predicted bin: λ > ln(1/pfa). Only significant lines can define a centre; every peak above
+    the single-bin level is evidence for or against it (at low SNR the k = ±1 harmonics can sit
+    between the two, and without them a centre line plus one harmonic looks like a mirror pair).
+    Besides λ, a line must carry a share of E|xⁿ|² above `min_share`: outside n× the masked band
+    xⁿ is exactly zero, where a running-median floor of ~0 would pass numerical dust."""
     xb, centre = _prepared(x, filtered)
-    N = len(xb)
+    N, pad = len(xb), 2
+    strong = math.log(pad * N / pfa)
     best = None
     for n in orders:
         z = xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n
         power = float((z.abs() ** 2).mean())
-        found = [l for l in find_lines(z.to(torch.complex64), pfa=pfa, max_lines=max_lines)
-                 if abs(l.amp) ** 2 > min_share * power]
-        if found and (best is None or found[0].stat > best[2][0].stat):
-            best = n, z, found
+        peaks = [l for l in find_lines(z.to(torch.complex64), pfa=pfa * pad * N, pad=pad, max_lines=max_lines)
+                 if abs(l.amp) ** 2 > min_share * power]                 # pfa·M: the single-bin level
+        sig = [l for l in peaks if l.stat > strong]
+        if sig and (best is None or sig[0].stat > best[2][0].stat):
+            best = n, z, sig + [l for l in peaks if l.stat <= strong]
     if best is None:
         return None
     n, z, found = best
     lines = [(l.freq, abs(l.amp) ** 2) for l in found]
-    ij = symmetry_centre(lines, 4 / N, near=_wrap(n * centre))     # on the coarse frequencies, then
+    k = sum(l.stat > strong for l in found)
+    ij = symmetry_centre(lines, 4 / N, top=min(6, k))               # on the coarse frequencies, then
     fr = [ml_frequency(z, lines[i][0], 1 / N) for i in ij]         # refine just the defining lines
     c = _wrap(fr[0] + _wrap(fr[-1] - fr[0]) / 2)                    # (no mean removal: a line may be DC)
     cands = [_wrap((c + h + j) / n) for h in (0.0, 0.5) for j in range(n)]     # n·f₀ ≡ c or its antipode

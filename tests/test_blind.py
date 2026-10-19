@@ -123,3 +123,28 @@ def test_offset_qpsk_carrier_is_its_fourth_power_tone():
                                                                       "pulse": "rect"}]})
         f0, n = blind.estimate_carrier(x.render(1 << 16))
         assert n == 4 and abs(f0 - 0.05) < 0.1 / (1 << 16), (seed, f0, n)
+
+
+def test_a_pulse_train_carrier_is_the_centre_of_its_comb():
+    """A coded pulse train's xⁿ lines are a comb n·f₀ + k/PRI under a broad envelope, so positions
+    alone are as symmetric about every half-spacing point as about n·f₀ (the CSP Blog's phase-coded
+    radar once came out 1/(4·PRI) off). The envelope decides: its power centroid sits on n·f₀."""
+    g = torch.Generator().manual_seed(3)
+    barker = torch.tensor([1, 1, 1, 1, 1, -1, -1, 1, 1, -1, 1, -1, 1], dtype=torch.float64)
+    pulse = torch.zeros(4096, dtype=torch.float64)
+    pulse[:130] = barker.repeat_interleave(10)                      # 13 chips × 10 samples, duty 3%
+    n = torch.arange(1 << 17, dtype=torch.float64)
+    x = pulse.repeat(32) * torch.exp(2j * math.pi * (0.05 * n + 0.3))
+    x = (x + 0.1 * torch.randn(len(x), dtype=torch.complex128, generator=g)).to(torch.complex64)
+    f0, k = blind.estimate_carrier(x)
+    assert k == 2 and abs(f0 - 0.05) < 0.1 / len(x), f0
+
+
+def test_mirror_evidence_needs_only_a_single_bin_test():
+    """8PSK at 0 dB: only x⁸'s lines at 8f₀ = 0.4 and 0.5 clear the whole-spectrum threshold, and
+    alone they are a perfect mirror pair about 0.45. The k = −1, −2 harmonics at 0.3 and 0.2 sit
+    just under it (λ ≈ 20 and 11), far above ln(1/p_fa) — the test a predicted position needs."""
+    s = cyclo.build({"seed": 2, "noise_db": 0, "sources": [{"type": "linear", "constellation": "8psk", "rate": 0.1,
+                                                             "carrier": 0.05, "pulse": "rect"}]}).render(1 << 16)
+    f0, n = blind.estimate_carrier(s)
+    assert n == 8 and abs(f0 - 0.05) < 0.1 / (1 << 16), f0

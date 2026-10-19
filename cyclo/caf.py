@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 import torch
 
-from ._util import cis_cycles, ramp
+from ._util import cis_cycles
 
 
 def _exp_matrix(alphas, N, n0, device):
@@ -66,11 +66,12 @@ class Line(NamedTuple):
     stat: float
 
 
-def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 257, max_lines: int = 32):
+def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 257, max_lines: int | None = 32):
     """First-order cycle frequencies: additive sine waves standing out of the local noise floor.
     Periodogram (zero-padded, Blackman) vs. a running-median floor; under 'no sine wave' the ratio
     λ is Exp(1)-distributed, so the threshold is ln(n_bins/pfa). Returns [Line], strongest first,
-    each with its λ: e^{−λ} is the chance that one bin of noise alone reaches it."""
+    each with its λ: e^{−λ} is the chance that one bin of noise alone reaches it. `max_lines=None`
+    keeps every line over the threshold (a count cap cuts a comb asymmetrically)."""
     N = len(x)
     w = torch.blackman_window(N, periodic=True, device=x.device)
     X = torch.fft.fftshift(torch.fft.fft(x * w, n=pad * N))
@@ -84,12 +85,15 @@ def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 2
     loc = (Pc > left) & (Pc >= right) & (Pc > thresh)
     idx = torch.nonzero(loc).flatten()
     idx = idx[torch.argsort(Pc[idx], descending=True)][:max_lines]
-    M = len(P)
-    out = []
-    for i in idx.tolist():
-        a, b, c = (left[i].sqrt(), Pc[i].sqrt(), right[i].sqrt())
-        d = 0.5 * float(a - c) / float(a - 2 * b + c) if float(a - 2 * b + c) != 0 else 0.0
-        freq = ((i + d) / M) % 1 - 0.5                                 # bin 0 of the shifted axis is −½
-        amp = complex(((x * ramp(-freq, N, 0, x.device)).mean()))
-        out.append(Line(freq, amp, float(Pc[i] / floor[i])))
-    return out
+    if not len(idx):
+        return []
+    a, b, c = left[idx].sqrt(), Pc[idx].sqrt(), right[idx].sqrt()
+    den = (a - 2 * b + c).double()
+    d = torch.where(den != 0, 0.5 * (a - c).double() / torch.where(den != 0, den, 1.0), 0.0)
+    freq = ((idx.double() + d) / len(P)) % 1 - 0.5                     # bin 0 of the shifted axis is −½
+    xc = x if x.is_complex() else x.to(torch.complex64)
+    t = torch.arange(N, dtype=torch.float64)
+    amp = torch.cat([(cis_cycles(-fr[:, None] * t[None, :]).to(xc.dtype).to(x.device) @ xc).cpu() / N
+                     for fr in freq.split(32)])                         # exact phases, 32 lines at a time
+    stat = Pc[idx] / floor[idx]
+    return [Line(float(f), complex(A), float(l)) for f, A, l in zip(freq, amp, stat)]
