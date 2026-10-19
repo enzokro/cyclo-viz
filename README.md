@@ -236,13 +236,15 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
   alarms. Detections are exactly the strong theoretical features, each explained by one, with no
   copies leaking in from a band at the Nyquist edge, and none from an impulsive signal's fourth
-  cumulant, whose excess over the Gaussian null is measured from the strip's null cells. DSSS is found 14 dB under the
-  noise.
+  cumulant, whose excess over the Gaussian null is measured from the strip's null cells. DSSS is
+  found 14 dB under the noise.
 - **Devices.** MPS/CUDA results equal CPU results (on Apple GPUs this holds from torch 2.10; on
   2.7–2.9 the blind-rate test catches silently wrong statistics).
 - **Engine.** Every scene goes through every session path a browser drives on every available
   device: snapshots, drafts, both selection branches, the fingerprint, live ticks, Fast-SC.
-  The test asserts finite output, catching plumbing bugs such as float64 reaching MPS.
+  The test asserts finite output, catching plumbing bugs such as float64 reaching MPS. A new
+  seed reuses the theory plane (an expectation does not depend on the realisation). The server
+  answers malformed messages and bad uploads in words, over a real socket.
 
 ## External validation (`pytest validation`, a few minutes)
 

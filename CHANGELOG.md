@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). The release workflow publishes the section whose
+heading matches the tag.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-10-18
+
+The first release: a PyTorch toolbox for cyclostationary signal processing (`cyclo`), the exact
+theory of what it samples, and a living visualizer built on it (`cyclo_viz`).
+
+### Toolbox
+
+- **Signals as functions of continuous time.** PAM atoms with any pulse (rect, half-sine, RRC,
+  RC, Gaussian, resonances), any rate and fractional timing; offset QPSK and MSK; CPM (GMSK,
+  CPFSK, RC) exactly as Laurent's sum of PAM trains; OFDM with cyclic prefix; DSSS; AM; tones;
+  band-limited noise; jittered impacts (bearing faults). Channel operators: multipath, Doppler,
+  CFO, I/Q imbalance, Wiener phase noise, periodic time warps. Declarative specs; counter-based
+  randomness, so any window renders identically, ten billion samples deep.
+- **Estimators.** TSM and FSM slices, FAM (each cell equalised for its channel offset, with a
+  measured H₀ guide), SSCA, the cyclic modulation spectrum, Antoni's Fast-SC; cyclic
+  autocorrelations, cyclic means and lines; cyclic cumulants by sine-wave extraction, with
+  batch-means error bars.
+- **Exact theory of the sampled signal.** Gardner's formulas with the complete alias set, and a
+  sampled-correlation path that is exact at rational symbol periods (Gardner's discrete formula
+  at integer T, to 1e-11); phase-noise smoothing; Bessel sidebands of periodic warps; correlated
+  CPM pseudo-symbols; cyclic cumulants of sampled signals where harmonics alias.
+- **Blind detection.** Every SSCA cell standardised by its exact Gaussian null variance, with a
+  non-Gaussian (impulsive) excess measured from the data; Nyquist-edge copies excluded; a
+  lag-domain search for OFDM's cyclic prefix.
+- **Blind estimation.** Symbol rate (read through the occupied band, from conjugate spacing, or
+  in the lag domain) and carrier (the centre of symmetry of the most significant xⁿ lines),
+  both refined far below 1/N; the cyclic-cumulant fingerprint built on them; detections named
+  by the estimates when no theory can name them.
+- **Recordings.** `.tim` (the CSP Blog's format), `.npy` and raw complex float32, read and
+  written.
+
+### Visualizer
+
+- FastAPI with one WebSocket per viewer and one torch thread; latest-wins request coalescing;
+  binary frames read zero-copy by the browser.
+- WebGL2 bifrequency surface and map with an estimate/theory wipe, cycle-domain profile,
+  channelizer, sub-band probe, time-varying moments, and the higher-order fingerprint, all
+  linked to one selected (f, α).
+- Scenes composed from the recipes' declared parameters; a live mode that plays the infinite
+  series forward; recordings opened from a file or dropped on the page.
+
+### Validated
+
+- 240 tests: theory against independent constructions and against every estimator; null
+  calibration; blind estimation bounds; devices (CPU, MPS, CUDA); the engine and the server end
+  to end. A mutation pass planted 21 plausible bugs; every one is caught.
+- External validation (`pytest validation`) against Spooner's published data: his FSM estimates
+  follow the sampled theory 3–7× more closely than his continuous-time formula; blind rate and
+  carrier for all 36 gallery signals; captured CDMA, GSM, WCDMA and ATSC signals against their
+  standards' rates to 2 ppm. See `docs/landscape.md` for the registry of what exists and where
+  this stands.
+
+### Requirements
+
+- Python ≥ 3.11 and torch ≥ 2.10 (on Apple GPUs, 2.7–2.9 give silently wrong statistics).
