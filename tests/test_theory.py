@@ -51,9 +51,11 @@ def kernel(nfft, window="hann", over=8, reach=6):
     return nu, k / k.sum()
 
 
-def expected(x, alpha, conj, f, nfft):
-    "E[Ŝ^α(f)] for a Welch-type estimate: theory convolved with the analysis window's |W|²."
-    nu, k = kernel(nfft)
+def expected(x, alpha, conj, f, nfft, over=8):
+    """E[Ŝ^α(f)] for a Welch-type estimate: theory convolved with the analysis window's |W|².
+    The quadrature samples ν at 1/(over·nfft): raise `over` for spectra narrower than a few
+    1/nfft (a DSSS band 0.0024 wide needs 64, or the smoothed theory is 21% off at its edge)."""
+    nu, k = kernel(nfft, over=over)
     F = (f[:, None] - nu[None, :]).flatten()
     if not conj and abs(alpha) < 1e-12:
         S = theory.psd(x, F).to(torch.complex128)

@@ -29,8 +29,9 @@ theory of what it samples, and a living visualizer built on it (`cyclo_viz`).
   at integer T, to 1e-11); phase-noise smoothing; Bessel sidebands of periodic warps; correlated
   CPM pseudo-symbols; cyclic cumulants of sampled signals where harmonics alias.
 - **Blind detection.** Every SSCA cell standardised by its exact Gaussian null variance, with a
-  non-Gaussian (impulsive) excess measured from the data; Nyquist-edge copies excluded; a
-  lag-domain search for OFDM's cyclic prefix.
+  non-Gaussian (impulsive) excess measured from the data; Nyquist-edge copies excluded; each
+  peak confirmed as time-coherent across segments of the record; a lag-domain search for OFDM's
+  cyclic prefix.
 - **Blind estimation.** Symbol rate (read through the occupied band, from conjugate spacing, or
   in the lag domain) and carrier (the centre of symmetry of the most significant xⁿ lines),
   both refined far below 1/N; the cyclic-cumulant fingerprint built on them; detections named
@@ -53,7 +54,7 @@ theory of what it samples, and a living visualizer built on it (`cyclo_viz`).
 
 ### Validated
 
-- 242 tests: theory against independent constructions and against every estimator; null
+- 243 tests: theory against independent constructions and against every estimator; null
   calibration; blind estimation bounds; devices (CPU, MPS, CUDA); the engine and the server end
   to end. A mutation pass planted 21 plausible bugs; every one is caught.
 - External validation (`pytest validation`) against Spooner's published data: his FSM estimates

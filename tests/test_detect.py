@@ -41,16 +41,20 @@ def test_no_false_alarms_on_stationary_signals(seed):
     [{"type": "linear", "constellation": "bpsk", "rate": 0.1}, {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.03}],
     [{"type": "linear", "constellation": "bpsk", "rate": 0.125, "carrier": 0.4, "rolloff": 0.5}],
     [{"type": "impacts", "rate": 0.0167, "damping": 0.003, "jitter": 0.08, "spread": 0.47}],
-], ids=["bpsk", "msk", "cochannel", "band-at-nyquist", "impulsive"])
+    [{"type": "impacts", "rate": 0.001, "resonance": 0.02, "damping": 0.022, "jitter": 0.054}],
+], ids=["bpsk", "msk", "cochannel", "band-at-nyquist", "impulsive", "few-events"])
 def test_detections_are_exactly_the_strong_theoretical_features(spec):
     """Everything found is real and explained, and every strong feature is found. 'impulsive':
     jittered impacts ringing a narrow resonance, at high SNR, have a fourth cumulant that a
-    Gaussian null ignores — 20 false alarms at |C| ≈ 0.19, until the excess is measured."""
+    Gaussian null ignores — 20 false alarms at |C| ≈ 0.19, until the excess is measured.
+    'few-events': 65 impacts in the record, so every cell sums a few dozen bursts and the
+    record-wide statistic is heavy-tailed everywhere — 20 false alarms at |C| ≈ 0.4 between the
+    harmonics, fading as N grows, until each peak must be the same in every part of the record."""
     x = cyclo.build({"seed": 4, "noise_db": -19 if spec[0]["type"] == "impacts" else -6, "sources": spec})
     s = x.render(1 << 16)
     for conj in (False, True):
         dets, *_ = cyclo.search(s, 64, conj=conj)
-        truth = [ft for ft in theory.features(x, GRID, conj, (-0.98, 0.98) if conj else (0.002, 0.98))]
+        truth = [ft for ft in theory.features(x, GRID, conj, (-0.98, 0.98) if conj else (5e-4, 0.98))]
         tol = 3 / (1 << 15)
         for d in dets:                                  # everything found is real, and explained:
             t = min(truth, key=lambda t: abs(d.alpha - t.alpha))   # a theory near-zero is not a match

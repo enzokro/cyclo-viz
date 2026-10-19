@@ -19,8 +19,8 @@ from dataclasses import dataclass
 import torch
 
 from ._util import window as make_window
-from .scf import Plane, ssca
-from .spectral import psd
+from .scf import Plane, _shifted, ssca
+from .spectral import psd, stft
 
 
 @dataclass
@@ -133,10 +133,47 @@ def excess(T: torch.Tensor, gamma: float, block: int = 256, z: float = 3.0, guar
     return torch.cat([fac, fac[-1:].expand(N - len(fac), K)]) if len(fac) < N else fac
 
 
+def time_coherence(x: torch.Tensor, alpha: float, f: float, conj: bool, nfft: int = 64, segments: int = 8,
+                   reach: float = 2.0) -> float:
+    """p-value that the cyclic cross-spectrum at (f, α) has one complex mean in every part of the
+    record: what a cycle frequency is, and what a fluke of the whole record is not.
+
+    One STFT of the frequency-shifted pair (phases referenced to absolute time, so a feature's
+    product U·V* is the same complex number in every frame on average); the frames are grouped
+    into `segments` contiguous parts, z_b their means. For complex Gaussian z_b with no common
+    mean, x = B·|z̄|²/s² ~ F(2, 2(B−1)), p = (1 + x/(B−1))^−(B−1). The variance s² is measured per
+    cell, across time, so the test needs no model of the signal's statistics: it holds for an
+    impulsive signal whose few dozen bursts make every cell of the record-wide statistic
+    heavy-tailed.
+
+    A search peak knows α to about a cell, and an error δ turns the frame products by e^{i2πδn}:
+    over the record, 2πδN. So the frame products are de-rotated over δ ∈ ±reach/N in quarter
+    steps and the best is kept, its p-value multiplied by the 2·reach independent offsets searched."""
+    N, B = len(x), segments
+    u, v = _shifted(x, alpha, conj, 0)
+    U, fr, starts = stft(u, nfft, absolute=False)
+    V, _, _ = stft(v, nfft, absolute=False)
+    i = int(((fr.cpu().double() - f + 0.5) % 1 - 0.5).abs().argmin())
+    z = (U[:, i] * V[:, i].conj()).cpu().to(torch.complex128)
+    M = len(z) // B
+    if M < 2:
+        return 0.0                                      # too short to split: no evidence against it
+    n = starts.cpu().double()[: M * B]
+    d = torch.arange(-4 * reach, 4 * reach + 1, dtype=torch.float64) * 0.25 / N
+    zr = z[None, : M * B] * torch.exp(-2j * math.pi * d[:, None] * n[None, :])  # (offsets, frames)
+    zb = zr.reshape(len(d), B, M).mean(2)
+    m = zb.mean(1)
+    s2 = (zb - m[:, None]).abs().pow(2).sum(1) / (B - 1)
+    stat = float((B * m.abs() ** 2 / s2.clamp(min=1e-300)).max())
+    return min(1.0, 2 * reach * (1 + stat / (B - 1)) ** -(B - 1))
+
+
 def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e-3, max_peaks: int = 24,
-           plane: Plane | None = None):
+           plane: Plane | None = None, confirm: bool = True):
     """Blind cycle-frequency search with the SSCA and the standardised null statistic (the exact
-    Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`).
+    Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`). Each
+    peak is then confirmed by `time_coherence` at level p_fa: a cycle frequency is the same in
+    every part of the record (`confirm=False` skips it).
     Returns (detections, α axis, coherence profile, coherence guide threshold). The plane's tips
     (|α| → 1, which alias α ≈ 0), the α ≈ 0 PSD itself and the cells at the Nyquist edge are excluded."""
     pl = plane or ssca(x, nchan, conj)
@@ -169,6 +206,8 @@ def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e
         i = min(max(int(round((a - lo) / (1.0 - lo) * len(alpha) - 0.5)), 0), len(alpha) - 1)
         near_a = (Af - a).abs() <= 1.5 * pl.dalpha
         f_peak = float(Ff[near_a][Tf[near_a].argmax()]) if bool(near_a.any()) else 0.0
+        if confirm and time_coherence(x, a, f_peak, conj, nchan) > pfa:
+            continue                                   # not the same in every part of the record
         dets.append(Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc, f=f_peak))
     return dets, alpha, prof, threshold(1.9 * pl.K, n_tests, pfa)
 
