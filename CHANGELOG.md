@@ -37,6 +37,9 @@ theory of what it samples, and a living visualizer built on it (`cyclo_viz`).
   by the estimates when no theory can name them.
 - **Recordings.** `.tim` (the CSP Blog's format), `.npy` and raw complex float32, read and
   written.
+- `find_lines` returns `Line(freq, amp, stat)` named tuples, carrying each line's
+  periodogram-to-floor ratio λ. Unpack three values (`for f, a, _ in find_lines(x)`) or use the
+  fields.
 
 ### Visualizer
 
@@ -50,7 +53,7 @@ theory of what it samples, and a living visualizer built on it (`cyclo_viz`).
 
 ### Validated
 
-- 240 tests: theory against independent constructions and against every estimator; null
+- 241 tests: theory against independent constructions and against every estimator; null
   calibration; blind estimation bounds; devices (CPU, MPS, CUDA); the engine and the server end
   to end. A mutation pass planted 21 plausible bugs; every one is caught.
 - External validation (`pytest validation`) against Spooner's published data: his FSM estimates

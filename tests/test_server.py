@@ -83,3 +83,25 @@ def test_a_recording_over_http_and_the_socket(url, tmp_path):
             return first, json.loads(second)
     frame, err = asyncio.run(talk())
     assert isinstance(frame, bytes) and err["type"] == "error" and "open it again" in err["message"]
+
+
+def test_a_scene_change_survives_a_later_message_without_one(url):
+    """Requests are coalesced latest-wins, but key by key: while the worker is busy, a scene change
+    followed by a message without a spec (the browser once sent an empty configure to cancel a
+    draft) must still reach the session. It was lost, and the view kept the old scene."""
+    QPSK = {**BPSK, "sources": [{"type": "linear", "constellation": "qpsk", "rate": 0.1}]}
+
+    async def talk():
+        async with websockets.connect(url, max_size=None) as ws:
+            await ws.send(json.dumps({"op": "configure", "spec": BPSK, "analysis": {"n": 262144, "nchan": 128}}))
+            await ws.send(json.dumps({"op": "configure", "spec": QPSK, "analysis": SMALL}))
+            await ws.send(json.dumps({"op": "configure"}))
+            for _ in range(12):
+                frame = await asyncio.wait_for(ws.recv(), 120)
+                if isinstance(frame, bytes):
+                    head = frame[4:4 + int.from_bytes(frame[:4], "little")]
+                    meta = json.loads(head)["meta"]
+                    if {c["tag"] for c in meta.get("components", [])} == {"QPSK"}:
+                        return True
+            return False
+    assert asyncio.run(talk())

@@ -5,7 +5,7 @@ import { Composer } from "./composer.js";
 import { initPopovers, initPrimer, renderHeaders, setHeroEquation, setSideEquation } from "./explain.js";
 import { Hero } from "./hero.js";
 import { Moments } from "./moments.js";
-import { CycleProfile, Probe, SidePanel } from "./panels.js";
+import { CycleProfile, Probe, SidePanel, hz } from "./panels.js";
 import { $, $$, cmags, debounce, el, fmtA } from "./util.js";
 import { decode } from "./wire.js";
 
@@ -73,7 +73,7 @@ function connect() {
 
 const send = (op, payload = {}) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ op, ...payload }));
 
-const sendDraft = debounce((msg) => send("configure", msg), 70);
+const sendDraft = debounce((msg) => msg && send("configure", msg), 70);   // sendDraft(null) cancels
 function configure({ spec, analysis, draft = false, keep_selection = true }) {
   if (spec) S.spec = spec;
   if (analysis) S.analysis = { ...S.analysis, ...analysis };
@@ -197,11 +197,19 @@ async function openRecording(file) {
   S.preset = null;
   $$("#presets .chip").forEach((c) => c.classList.remove("on"));
   S.sel = null;
-  composer.loadRecording(info, S.analysis);
+  side.hos = null;                                  // the last scene's fingerprint is not this one's
+  side.fs = sampleRate(info.name);
+  composer.loadRecording({ ...info, fs: side.fs ? hz(side.fs) : null }, S.analysis);
   $("#story").innerHTML = `<b>${esc(info.name)} — a recording</b>No theory here: what you see is estimated, and each detection is named by the carrier and symbol rate the data reveal on their own (Higher order tab).`;
   $("#story").style.display = "";
   configure({ spec: { recording: info.id }, keep_selection: false });
   toast(`${info.name}: ${info.n} samples`);
+}
+
+// the sample rate a capture's name states, as in Spooner's 'wcdma_fs_6.25MHz.tim': Hz, or null
+function sampleRate(name) {
+  const m = /fs[_-]?(\d+(?:\.\d+)?)\s*([kMG]?)Hz/i.exec(name);
+  return m ? +m[1] * ({ "": 1, k: 1e3, K: 1e3, m: 1e6, M: 1e6, g: 1e9, G: 1e9 }[m[2]] ?? 1) : null;
 }
 
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -299,6 +307,7 @@ function buildPresets() {
 
 function loadPreset(p, send_ = false) {
   S.preset = p;
+  side.fs = null;
   $$("#presets .chip").forEach((c) => c.classList.toggle("on", c.dataset.id === p.id));
   const analysis = Object.fromEntries(schema.analysis.map((a) => [a.name, a.default]));
   Object.assign(analysis, Object.fromEntries(Object.entries(p.view || {}).filter(([k]) => k in analysis)));

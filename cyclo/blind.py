@@ -6,9 +6,12 @@ attenuated by |sinc(N·Δα)|, so an error of 1/N in the rate erases the k = ±1
 Each estimate therefore goes in two steps — find the feature, then maximise its periodogram,
 which is the maximum-likelihood frequency estimate of a sine wave in noise:
 
-  rate     second order. The SSCA search finds the non-conjugate cycle frequencies; the strongest
-           is m/T for a small m, and the smallest detection it is a multiple of is 1/T. It is
-           refined on the lag products x(t+τ)·x*(t) at the lags where |R^α(τ)| is largest.
+  rate     second order. The SSCA search finds the non-conjugate cycle frequencies, each read
+           through the occupied band (a sampled signal knows α only mod 1); the strongest is m/T
+           for a small m, and the smallest detection it is a multiple of is 1/T. It is refined on
+           the lag products x(t+τ)·x*(t) at the lags where |R^α(τ)| is largest. With no
+           non-conjugate feature, the rate is the spacing of the conjugate ones (SRRC SQPSK,
+           8-VSB); with neither, the lines of the lag products where R⁰(τ) stands out (OFDM).
   carrier  n-th order. xⁿ carries additive sine waves at n·f₀ + k/T as soon as E[aⁿ] ≠ 0: n = 2
            for BPSK/ASK, 4 for QPSK/QAM/OQPSK, 8 for 8PSK. Take the n whose strongest line is the
            most significant (λ against the running-median floor of its periodogram), refine them,
@@ -241,7 +244,7 @@ def symmetry_centre(lines, tol, top: int = 6):
 
 
 def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filtered: bool = True,
-                     min_share: float = 1e-6, max_lines: int | None = None):
+                     min_share: float = 1e-6, max_lines: int | None = None, evidence: bool = False):
     """Carrier offset f₀ from the power xⁿ whose strongest line is most significant (largest λ),
     n·f₀ being the lines' centre of symmetry. Returns (f₀, n), or None if no power in `orders` has
     a significant line. Not simply the lowest order with lines: the bandpass itself puts weak lines
@@ -254,7 +257,12 @@ def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filte
     the single-bin level is evidence for or against it (at low SNR the k = ±1 harmonics can sit
     between the two, and without them a centre line plus one harmonic looks like a mirror pair).
     Besides λ, a line must carry a share of E|xⁿ|² above `min_share`: outside n× the masked band
-    xⁿ is exactly zero, where a running-median floor of ~0 would pass numerical dust."""
+    xⁿ is exactly zero, where a running-median floor of ~0 would pass numerical dust.
+
+    With `evidence`, returns (f₀, n, λ): λ of the strongest line, against ln(M/pfa) ≈ 21 for
+    the defaults. A carrier resting on one line barely over that (WCDMA's many code channels sum
+    to nearly Gaussian: one x⁴ line at λ 25, 0.1% of the power) is significant, not necessarily
+    physical; the evidence lets a reader tell."""
     xb, centre, _ = _prepared(x, filtered)
     N, pad = len(xb), 2
     strong = math.log(pad * N / pfa)
@@ -276,7 +284,8 @@ def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filte
     fr = [ml_frequency(z, lines[i][0], 1 / N) for i in ij]         # refine just the defining lines
     c = _wrap(fr[0] + _wrap(fr[-1] - fr[0]) / 2)                    # (no mean removal: a line may be DC)
     cands = [_wrap((c + h + j) / n) for h in (0.0, 0.5) for j in range(n)]     # n·f₀ ≡ c or its antipode
-    return min(cands, key=lambda g: abs(_wrap(g - centre))), n
+    f0 = min(cands, key=lambda g: abs(_wrap(g - centre)))
+    return (f0, n, found[0].stat) if evidence else (f0, n)
 
 
 def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: float) -> str:
@@ -304,13 +313,13 @@ def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: f
 
 
 def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3) -> dict:
-    """What the data say on their own: dict(rate, f0, order, rates). `rates` are every family
+    """What the data say on their own: dict(rate, f0, order, rates, carrier_stat). `rates` are every family
     found; `rate` is the one that belongs with the carrier — with several signals, the family whose
     harmonics are sine waves of the same xⁿ that gave f₀ — or the strongest if there is no carrier.
     Entries are None where the data are silent (no rate, or no carrier line): nothing is invented."""
     rates = rate_candidates(x, nchan, pfa)
-    car = estimate_carrier(x) if rates else None
-    f0, n = car if car else (None, None)
+    car = estimate_carrier(x, evidence=True) if rates else None
+    f0, n, lam = car if car else (None, None, None)
     rate = rates[0] if rates else None
     if car and len(rates) > 1:
         xb, *_ = _prepared(x, True)
@@ -319,7 +328,7 @@ def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3) -> dict:
         def side(r):
             return sum(float((z * ramp(-(n * f0 + s * r), len(z), 0, z.device)).mean().abs()) for s in (-1, 1))
         rate = max(rates, key=side)
-    return dict(rate=rate, f0=f0, order=n, rates=rates)
+    return dict(rate=rate, f0=f0, order=n, rates=rates, carrier_stat=lam)
 
 
 def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,

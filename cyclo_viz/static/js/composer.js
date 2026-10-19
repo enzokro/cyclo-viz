@@ -132,7 +132,7 @@ export class Composer {
       const card = el("div", { class: "card" },
         el("div", { class: "head" }, el("span", { class: "dot", style: { color: "#f4f1bb", background: "#f4f1bb" } }),
           el("span", { class: "name", title: r.name }, r.name)),
-        el("div", { class: "doc" }, `${n} samples · ${r.power_db.toFixed(1)} dB · played in a loop`),
+        el("div", { class: "doc" }, `${n} samples · ${r.power_db.toFixed(1)} dB · played in a loop` + (r.fs ? ` · fs ${r.fs}, from its name` : "")),
         el("div", { class: "doc", style: { margin: 0 } }, "No exact theory for a capture: detections are explained by what the blind estimates find (k/T, 2f₀ + k/T), and the fingerprint is measured blind."));
       this.root.replaceChildren(el("div", { class: "sec" }, el("h3", {}, "Recording"), card, this._opener()), this._analysis());
       return;

@@ -301,6 +301,7 @@ class Session:
         orders = [(2, 0), (2, 1), (4, 0), (4, 1), (4, 2), (6, 0), (6, 1), (6, 2), (6, 3)]
         H = 2
         b = cyclo.blind_cumulants(x, orders, harmonics=H, n0=n0, est=est)
+        lam = (est or {}).get("carrier_stat")            # (est is reused for the cumulants below)
         if b is None:
             return None
         est, a = b["cumulants"], self._truth(b["f0"], b["rate"])
@@ -325,6 +326,7 @@ class Session:
                 rows.append(dict(n=n, m=m, k=k, alpha=float(A[i]), est=abs(val) / P_ref ** (n / 2), se=se,
                                  theory=None if th is None else abs(th) / P_ref ** (n / 2)))
         return dict(tag=a.tag if a is not None else "blind", f0=b["f0"], rate=b["rate"], order=b["order"],
+                    carrier_stat=lam,
                     true_f0=None if a is None else a.f0, true_rate=None if a is None else 1 / a.T,
                     rows=rows, power_db=10 * math.log10(P_ref))
 

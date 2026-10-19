@@ -87,6 +87,7 @@ def test_a_recording_is_a_scene(session, tmp_path):
     out, _ = s.hos()
     b = out["blind"]
     assert abs(b["rate"] - 0.1) < 1e-5 and abs(b["f0"] - 0.05) < 1e-5 and out["hos"] is not None
+    assert out["hos"]["carrier_stat"] > 1e3                    # BPSK's x² tone: overwhelming evidence
     got = {(l["conj"], l["label"]) for l in b["labels"]}
     assert {(False, "1/T"), (True, "2f₀"), (True, "2f₀+1/T"), (True, "2f₀-1/T")} <= got, got
     s.live_tick()

@@ -147,7 +147,8 @@ async def ws(sock: WebSocket):
                 pending["snapshot"] = {"from_stream": True}
                 wake.set()
             elif op in ("configure", "snapshot", "select"):
-                pending[op] = msg
+                # latest wins, key by key: a later message without a spec must not drop an earlier one's
+                pending[op] = {**pending.get(op, {}), **msg} if op == "configure" else msg
                 wake.set()
     except WebSocketDisconnect:
         pass

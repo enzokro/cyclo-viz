@@ -141,6 +141,7 @@ export class SidePanel {
     this.q = "C";
     this.slice = null;
     this.hos = null;
+    this.fs = null;           // a recording's sample rate, when its name states it: Hz readouts
   }
 
   frame() {
@@ -210,9 +211,11 @@ export class SidePanel {
     ctx.font = `600 10.5px ${MONO}`; ctx.textAlign = "left"; ctx.textBaseline = "top";
     haloText(ctx, `${h.tag} · |C(n,m)|²ᐟⁿ/P`, R.x + 6, 3, "#e8eaf0");
     ctx.font = `10px ${MONO}`;                                       // what the blind estimator found
-    const est = `blind  f₀ ${h.f0.toFixed(5)} · 1/T ${h.rate.toFixed(5)} · from x${"⁰¹²³⁴⁵⁶⁷⁸"[h.order] || h.order}`;
+    const lam = h.carrier_stat ? `, λ ${h.carrier_stat < 1e4 ? h.carrier_stat.toFixed(0) : h.carrier_stat.toExponential(0)}` : "";
+    const est = `blind  f₀ ${h.f0.toFixed(5)} · 1/T ${h.rate.toFixed(5)} · from x${"⁰¹²³⁴⁵⁶⁷⁸"[h.order] || h.order}${lam}`;
     haloText(ctx, est, R.x + 6, 17, "#c9cfdb");
     if (h.true_f0 != null) haloText(ctx, `true   f₀ ${h.true_f0.toFixed(5)} · 1/T ${h.true_rate.toFixed(5)}`, R.x + 6, 30, TH);
+    if (this.fs) haloText(ctx, `at fs ${hz(this.fs)}: f₀ ${hz(h.f0 * this.fs)} · 1/T ${hz(h.rate * this.fs)}`, R.x + 6, h.true_f0 != null ? 43 : 30, "#f4f1bb");
     ctx.textAlign = "right"; ctx.font = `10px ${MONO}`;
     haloText(ctx, "▮ est ± s.e.  ━ theory", R.x + R.w, 3, "#7c8293");
   }
@@ -324,4 +327,10 @@ export class Probe {
 function fmtTickA(v) {
   const a = Math.abs(v);
   return (a < 1e-12 ? "0" : a < 0.01 ? a.toFixed(4) : a < 0.1 ? a.toFixed(3) : a.toFixed(2)).replace(/^/, v < 0 ? "−" : "");
+}
+
+// a frequency in hertz, to five significant digits: '3.8400 MHz', '270.83 kHz', '−1.2 Hz'
+export function hz(v) {
+  const a = Math.abs(v), [d, u] = a >= 1e9 ? [1e9, "GHz"] : a >= 1e6 ? [1e6, "MHz"] : a >= 1e3 ? [1e3, "kHz"] : [1, "Hz"];
+  return `${(v / d).toPrecision(5).replace("-", "−")} ${u}`;
 }

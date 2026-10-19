@@ -163,6 +163,14 @@ signal synthesis with the exact theory *of the sampled signal*, overlaid on ever
 calibrated detection. The comparison with Spooner's own data is the evidence that the sampled
 theory matters.
 
+**From the data to the instrument:** any of the gallery's files (or a capture in `.npy` or raw
+complex float32) opens in the visualizer, where each detection is named by what the blind
+estimates find, and, when the file name states fs, read out in hertz: the WCDMA capture shows
+its chip rate as 3.8400 MHz without being told it is WCDMA. Its "carrier", by contrast, rests on
+a single x⁴ line at λ = 25 (the threshold is 21; 0.1% of the x⁴ power) far from 4× the band
+centre: WCDMA's many code channels sum to nearly Gaussian, so the line is significant but not a
+carrier. The panel shows each carrier's λ, so a reader can see when one rests on a whisker.
+
 **Gaps closed in this sweep:** OFDM's cyclic prefix (lag-domain search), the rate from
 conjugate features alone (SRRC SQPSK, 8-VSB), and rates read through the band rather than
 mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
