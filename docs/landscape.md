@@ -70,10 +70,12 @@ as f_c = 0.05 and 1/T₀ = 0.1. Blind analysis (`cyclo.blind`) of all of them:
   lines cut it to an even count, which is exactly symmetric about a half-spacing point. Every line
   over threshold now counts, and a predicted mirror needs only the single-bin test ln(1/p_fa),
   not the whole-spectrum ln(M/p_fa).
-- **Gaps it exposed:**
-  - OFDM (T_u = 1024, CP 128, α = 1/1152): the cyclic-prefix feature is weak per cell and spread
-    over the band; the SSCA search misses it. Needs a lag-domain (CAF line) search.
-  - SRRC SQPSK has no non-conjugate features, so no rate. The rate is in the conjugate features.
+- **Gaps it exposed, now closed:**
+  - OFDM (T_u = 1024, CP 128): the cyclic-prefix feature is weak per cell and spread over the
+    band, and the SSCA search misses it. `detect.lag_search` finds the lag where R⁰(τ) stands out
+    of its null (τ = 1024) and the lines of its lag product: 1/1152, to 0.02/N.
+  - SRRC SQPSK has no non-conjugate features, so no rate. The rate is the spacing of its
+    conjugate pair 2f₀ ± R/2: 0.2, to 0.3 ppm.
 
 ### Spooner's gallery of cyclic cumulants
 
@@ -90,15 +92,20 @@ parameters, but their standards publish the rates, a ground truth independent of
 |---|---|---|---|
 | IS-95 CDMA, fs 3.125 MHz | chip rate 1228.800 kHz | 1228.801 kHz | 1 ppm |
 | GSM, fs 1.5625 MHz | 13 MHz/48 = 270.833 kHz | 270.834 kHz | 1 ppm |
+| WCDMA, fs 6.25 MHz | chip rate 3840 kHz | 3840.004 kHz, read through the band (α = 0.614 > ½) | 1 ppm |
+| ATSC 8-VSB, fs 6.25 MHz | 10762.238 kHz | 10762.218 kHz, from the conjugate spacing (R/fs = 1.72) | 2 ppm |
+| LTE 5 / 10 MHz | 0.5 ms slots | lag-domain lines at k·2 kHz | < 0.1 bin |
 | EV-DO, fs 12.5 MHz | chip rate 1228.800 kHz | 1230.001 kHz | **977 ppm** |
-| ATSC 8-VSB, fs 6.25 MHz | 10762.238 kHz | conjugate pair spans 10762.2 kHz | |
-| WCDMA, fs 6.25 MHz | chip rate 3840 kHz | 15 kHz family only (gap) | |
-| LTE 5 / 10 MHz | 0.5 ms slots | 4 kHz family; CP features missed (gap) | |
 
 **A finding in the data.** The EV-DO capture's chip rate is 1230.000 kHz = 1228.8 × 1025/1024
 to 1 ppm, which Spooner's post also reports ("several harmonics of 1.230 MHz"). Two independent
 estimators agree, so the recording is the likely cause: its true sample rate is probably
 12.5 MHz × 1024/1025, or a resampling ratio is off by one.
+
+**An observation.** In the LTE captures, the lines of the lag product at the 10 ms frame lag sit
+a few hertz off the k·2 kHz grid, by different amounts in different stretches of the record
+(−8 Hz in the first 42 ms of the 5 MHz capture, −2.5 Hz in its second half): the carrier
+wanders by that much between frames. Short-lag lines are unaffected.
 
 ## Registry
 
@@ -156,15 +163,17 @@ signal synthesis with the exact theory *of the sampled signal*, overlaid on ever
 calibrated detection. The comparison with Spooner's own data is the evidence that the sampled
 theory matters.
 
+**Gaps closed in this sweep:** OFDM's cyclic prefix (lag-domain search), the rate from
+conjugate features alone (SRRC SQPSK, 8-VSB), and rates read through the band rather than
+mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
+
 **Gaps, ranked by value:**
 
-1. A lag-domain (CAF-line) cycle-frequency search for OFDM-type features (gallery OFDM, LTE).
-2. The symbol rate from conjugate features when there are no non-conjugate ones (SRRC SQPSK).
-3. Rates beyond ½: a feature at α > ½ appears at α − 1. Report both readings, and let the
-   occupied bandwidth decide (WCDMA at 3.84 Mchip/s sampled at 6.25 MHz).
-4. Non-zero-lag cyclic cumulants (the cumulant gallery's τ vectors).
-5. FRESH / cyclic Wiener filtering; cyclic beamforming.
-6. Angular-domain resampling for machines with varying speed.
-7. Side-by-side comparison with Antoni's and Markowski's estimators on shared signals.
-8. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
-9. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory.
+1. Non-zero-lag cyclic cumulants (the cumulant gallery's τ vectors).
+2. FRESH / cyclic Wiener filtering; cyclic beamforming.
+3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory.
+4. Angular-domain resampling for machines with varying speed.
+5. Side-by-side comparison with Antoni's and Markowski's estimators on shared signals.
+6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
+7. The lag search cannot see past a spectral line: a tone keeps R⁰(τ) from decaying, so no lag
+   is past the main lobe (DVB-T's continual pilots would hide its prefix).

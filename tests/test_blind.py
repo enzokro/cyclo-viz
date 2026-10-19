@@ -148,3 +148,44 @@ def test_mirror_evidence_needs_only_a_single_bin_test():
                                                              "carrier": 0.05, "pulse": "rect"}]}).render(1 << 16)
     f0, n = blind.estimate_carrier(s)
     assert n == 8 and abs(f0 - 0.05) < 0.1 / (1 << 16), f0
+
+
+@pytest.mark.parametrize("rate,carrier,rolloff", [(0.6, -0.1, 0.22), (0.3, 0.5, 0.35)])
+def test_a_rate_is_read_through_the_band(rate, carrier, rolloff):
+    """A sampled signal knows α only mod 1. Rate 0.6 (WCDMA's 3.84 Mchip/s at 6.25 MHz is 0.614)
+    correlates components 0.6 apart through the band and 0.4 apart through Nyquist, where nothing
+    is; a band centred on ½ is the other way round. Both are read through the band."""
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [{"type": "linear", "constellation": "qpsk", "rate": rate,
+                                                               "rolloff": rolloff, "carrier": carrier}]})
+    r = blind.estimate_rate(x.render(1 << 16))
+    assert r is not None and abs(r - rate) < 0.1 / (1 << 16), r
+
+
+def test_rate_from_conjugate_spacing():
+    """SRRC OQPSK has no non-conjugate features (2/T_rail lies outside its band); the rate is the
+    spacing of its conjugate pair 2f₀ ± R_b/2 — one of which sits at α = 0, a DC line that must
+    survive the refinement."""
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [{"type": "offset", "rate": 0.2, "pulse": "rrc",
+                                                               "rolloff": 0.35, "carrier": 0.05}]}).render(1 << 16)
+    assert not cyclo.search(x[: 1 << 15], 64)[0]
+    assert abs(blind.estimate_rate(x) - 0.2) < 0.1 / (1 << 16)
+
+
+def test_ofdm_rate_from_the_lag_domain():
+    """128 subcarriers: the CP feature is too thin per cell for the plane search, but at τ = T_u the
+    lag product is a pulse train with lines at k/(T_u + T_cp), resolved to 1/N."""
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [{"type": "ofdm", "subcarriers": 128, "spacing": 1 / 512,
+                                                               "cp": 0.125}]}).render(1 << 16)
+    assert not cyclo.search(x[: 1 << 15], 64)[0]
+    tau, line = cyclo.detect.lag_search(x)[0]
+    assert tau == 512 and abs(abs(line.freq) * 576 - round(abs(line.freq) * 576)) < 0.01
+    assert abs(blind.estimate_rate(x) - 1 / 576) < 0.1 / (1 << 16)
+
+
+def test_lag_search_is_quiet_on_stationary_signals():
+    "Noise with a band, and a stationary echo (a lag that stands out, but carries no other line)."
+    for spec in ({"type": "noise_band", "center": 0.1, "bandwidth": 0.2},
+                 {"type": "noise_band", "center": -0.2, "bandwidth": 0.4}):
+        s = cyclo.build({"seed": 3, "noise_db": -10, "sources": [spec],
+                         "channel": [{"type": "multipath", "delay": 300, "level_db": -3}]}).render(1 << 16)
+        assert cyclo.detect.lag_search(s) == []

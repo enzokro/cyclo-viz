@@ -30,6 +30,8 @@ class Detection:
     strength: float      # peak |C| at this cycle frequency (spectral coherence)
     score: float = 0.0   # peak standardised statistic |Z|²/V
     label: str = ""      # matched theoretical label, if any
+    f: float = 0.0       # spectral frequency of the strongest cell: with α, it places the two
+                         # correlated components f ± α/2 (or α/2 − f), which `alpha` alone does not
 
 
 def threshold(K: float, n_tests: float, pfa: float = 1e-3) -> float:
@@ -131,10 +133,13 @@ def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e
         keep &= alpha.abs() > 4 * pl.dalpha
     score = torch.where(keep.to(score.device), score, torch.zeros_like(score))
     found = peaks(alpha, score, gamma, min_sep=3 * pl.dalpha)[:max_peaks]
+    Tf, Af, Ff = T.reshape(-1), A.reshape(-1).to(T.device), F.reshape(-1).to(T.device)
     dets = []
     for a, sc in found:
         i = min(max(int(round((a - lo) / (1.0 - lo) * len(alpha) - 0.5)), 0), len(alpha) - 1)
-        dets.append(Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc))
+        near_a = (Af - a).abs() <= 1.5 * pl.dalpha
+        f_peak = float(Ff[near_a][Tf[near_a].argmax()]) if bool(near_a.any()) else 0.0
+        dets.append(Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc, f=f_peak))
     return dets, alpha, prof, threshold(1.9 * pl.K, n_tests, pfa)
 
 
@@ -145,3 +150,44 @@ def match(dets, truth, tol):
         if best is not None and abs(best.alpha - d.alpha) < tol:
             d.label = best.label
     return dets
+
+
+def lag_search(x: torch.Tensor, max_lag: int | None = None, n_lags: int = 4, pfa: float = 1e-3, nfft: int = 256):
+    """Cycle frequencies found in the lag domain, for features the (f, α) plane spreads too thin.
+
+    OFDM's cyclic prefix repeats the last T_cp samples of every symbol at its start, so
+    x(t + T_u)·x*(t) has a mean wherever t is in a prefix: a periodic pulse train in t, with
+    lines at k/(T_u + T_cp), and a peak in the time-averaged autocorrelation R⁰(τ) at τ = T_u.
+    In the plane that feature is weak per cell and spread over the whole band; at its one lag it
+    is a set of sine waves, resolved to 1/N.
+
+    So: standardise each lag of R̂⁰(τ) = (1/n)Σ_t x(t + τ)x*(t) by its variance under 'stationary
+    Gaussian with the measured PSD', ∫S⁰(f)² df / n (not P²/n: a band-limited process's samples are
+    correlated); take the lags past R⁰'s main lobe where the standardised |R̂⁰|² is a local
+    maximum over ln(L/p_fa); and look for lines in their lag products (find_lines, calibrated on
+    its own). The α = 0 line is R⁰(τ) itself and is not reported. A stationary echo also makes a
+    lag stand out, but its lag product has no other line, so it reports nothing.
+
+    Returns [(τ, Line)], strongest λ first."""
+    from .caf import find_lines
+    N = len(x)
+    L = min(max_lag or N // 4, N - 1)
+    X = torch.fft.fft(x.to(torch.complex64), n=2 * N)
+    r = torch.fft.ifft(X.abs() ** 2)[: L + 1].cpu().to(torch.complex128)    # Σ_t x(t + τ)·x*(t)
+    n = torch.arange(N, N - L - 1, -1, dtype=torch.float64)                    # overlap at each lag
+    _, S = psd(x, nfft)
+    Z = r.abs() ** 2 / (n * float((S.double() ** 2).mean()))                   # ~ Exp(1) per lag under the null
+    gamma = math.log(L / pfa)
+    below = torch.nonzero(Z[1:] < gamma).flatten()
+    if not len(below):
+        return []
+    first = int(below[0]) + 1                                                   # the end of the main lobe
+    mid = Z[first + 1:L]
+    peak = (mid > Z[first:L - 1]) & (mid >= Z[first + 2:L + 1]) & (mid > gamma)
+    cand = torch.nonzero(peak).flatten() + first + 1
+    cand = cand[torch.argsort(Z[cand], descending=True)][:n_lags].tolist()
+    out = []
+    for tau in cand:
+        z = x[tau:] * x[: N - tau].conj()
+        out += [(tau, line) for line in find_lines(z, pfa=pfa) if abs(line.freq) > 2 / N]
+    return sorted(out, key=lambda tl: -tl[1].stat)

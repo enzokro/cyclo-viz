@@ -30,7 +30,7 @@ import torch
 
 from ._util import ramp
 from .caf import caf, find_lines
-from .detect import search
+from .detect import lag_search, search
 from .hos import cyclic_cumulants
 from .spectral import psd
 
@@ -96,45 +96,112 @@ def ml_frequency(z: torch.Tensor, f0: float, half_width: float, tol: float = 1e-
 
 def _prepared(x, filtered):
     f, mask, centre = band(x)
-    return (bandpass(x, f, mask, centre) if filtered else x), centre
+    return (bandpass(x, f, mask, centre) if filtered else x), centre, gap_cut(f, mask)
+
+
+def gap_cut(f: torch.Tensor, mask: torch.Tensor) -> float:
+    """The centre of the widest unoccupied arc of the circle (PSD grid `f`, occupancy `mask`): where
+    the circle is cut to picture the band as one contiguous interval. ½ if nothing is unoccupied."""
+    free = (~mask.cpu().bool()).tolist()
+    n = len(free)
+    if all(free) or not any(free):
+        return 0.5
+    start = free.index(False)                       # an occupied bin, so no run wraps past it
+    best, mid, i = 0, 0.0, 0
+    while i < n:
+        if free[(start + i) % n]:
+            j = i
+            while j < n and free[(start + j) % n]:
+                j += 1
+            if j - i > best:
+                best, mid = j - i, start + (i + j - 1) / 2
+            i = j
+        else:
+            i += 1
+    return float(_wrap(float(f[0]) + mid / n))
+
+
+def unaliased(alpha: float, f: float, conj: bool, cut: float) -> float:
+    """A cycle frequency read through the occupied band. A sampled signal knows α only mod 1: the
+    cell (f, α) correlates the components f + α/2 and f − α/2 (conjugate: α/2 − f), and they are α
+    apart one way round the circle and 1 − α the other. The physical reading is the way through the
+    band: place both components on the arc (cut − 1, cut] (`gap_cut`) and difference them (sum
+    them, for the conjugate). A chip rate above fs/2 (WCDMA: 3.84 Mchip/s at 6.25 MHz) then reads as
+    itself, a band centred on ±½ reads the other way, and a conjugate pair 2f₀ ± R/2 may span > 1."""
+    place = lambda g: cut - (cut - g) % 1.0
+    f1 = place(f + alpha / 2)
+    f2 = place((alpha / 2 - f) if conj else (f - alpha / 2))
+    return f1 + f2 if conj else abs(f1 - f2)
+
+
+def _refine(xb, a, conj, coarse_len, lags, period):
+    "ML frequency near a of the lag products x(t+τ)·x^(*)(t) at the lags where |R^a(τ)| is largest."
+    seg = xb[:coarse_len]
+    taus = torch.arange(0, int(math.ceil(1.5 * period)) + 1)
+    R = caf(seg, [a], taus, conj=conj)[0].abs().cpu()
+    best = taus[torch.argsort(R, descending=True)[:lags]].tolist()
+    L = len(xb) - max(best)
+    y = xb[:L] if conj else xb[:L].conj()
+    z = torch.stack([xb[tau:tau + L] * y for tau in best])
+    if not conj:                                     # the non-conjugate α = 0 line is R⁰(τ), not a
+        z = z - z.mean(-1, keepdim=True)             # feature; a conjugate one at 0 may be (SQPSK)
+    return ml_frequency(z, a, 2 / coarse_len)
 
 
 def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
                     lags: int = 4, filtered: bool = True, families: int = 3):
-    """Every distinct symbol-rate family among the non-conjugate cycle frequencies, strongest first,
-    each refined: [] if there are none. A family's fundamental is the smallest detection its
-    strongest member is a multiple of (≤ 6); the refinement is the ML frequency of that member's
-    lag products over all of x, divided by its harmonic number."""
-    xb, _ = _prepared(x, filtered)
+    """Every distinct symbol-rate family, strongest first, each refined: [] if there is none. Three
+    readings, each consulted only when the one before finds nothing:
+
+      non-conjugate  the cycle frequencies themselves, read through the band (`unaliased`). A
+                     family's fundamental is the smallest detection its strongest member is a
+                     multiple of (≤ 12: read up to α = 1, a rect pulse at 1/T = 0.1 shows nine
+                     harmonics of nearly equal coherence); the refinement is the ML frequency of
+                     that member's lag products over all of x, divided by its harmonic number.
+      conjugate      the spacing of the conjugate cycle frequencies 2f₀ + kR, or 2f₀ ± R/2 (SQPSK
+                     with SRRC pulses, and 8-VSB, have no non-conjugate features at all): the
+                     strongest one and its nearest neighbour, each refined.
+      lag domain     lines in the lag products where R⁰(τ) stands out (`detect.lag_search`):
+                     OFDM's cyclic prefix, spread too thin over the (f, α) plane."""
+    xb, _, cut = _prepared(x, filtered)
     seg = xb[: min(coarse, len(xb))]
+    tol = 3 / len(seg)
     dets, *_ = search(seg, nchan, conj=False, pfa=pfa)
-    dets = sorted([d for d in dets if 0 < d.alpha < 0.5], key=lambda d: -d.strength)
-    tol, out, fund = 3 / len(seg), [], []
-    for top in dets:
-        if any(abs(top.alpha / F - round(top.alpha / F)) * F < round(top.alpha / F) * tol for F in fund):
+    nc = [a for a, _ in sorted(((unaliased(d.alpha, d.f, False, cut), d.strength) for d in dets),
+                               key=lambda ad: -ad[1]) if a > tol]
+    out, fund = [], []
+    for top in nc:
+        if any(abs(top / F - round(top / F)) * F < round(top / F) * tol for F in fund):
             continue                                 # a harmonic of a family already found
-        m = 1
-        for d in dets:
-            k = round(top.alpha / d.alpha)
-            if 1 < k <= 6 and abs(top.alpha - k * d.alpha) < k * tol and k > m:
-                m = k
-        fund.append(top.alpha / m)
-        T = m / top.alpha
-        taus = torch.arange(0, int(math.ceil(1.5 * T)) + 1)
-        R = caf(seg, [top.alpha], taus)[0].abs().cpu()
-        best = taus[torch.argsort(R, descending=True)[:lags]].tolist()
-        L = len(xb) - max(best)
-        z = torch.stack([xb[tau:tau + L] * xb[:L].conj() for tau in best])
-        z = z - z.mean(-1, keepdim=True)
-        out.append(ml_frequency(z, top.alpha, 2 / len(seg)) / m)
+        m = max([k for a in nc for k in [round(top / a)] if 1 < k <= 12 and abs(top - k * a) < k * tol], default=1)
+        fund.append(top / m)
+        out.append(_refine(xb, top, False, len(seg), lags, m / top) / m)
         if len(out) == families:
             break
-    return out
+    if out:
+        return out
+    cdets, *_ = search(seg, nchan, conj=True, pfa=pfa)
+    cf = [unaliased(d.alpha, d.f, True, cut) for d in sorted(cdets, key=lambda d: -d.strength)]
+    if len(cf) >= 2:
+        a1 = cf[0]
+        a2 = min(cf[1:], key=lambda a: abs(a - a1))
+        if abs(a2 - a1) > tol:
+            r1, r2 = (_refine(xb, a, True, len(seg), lags, 1 / abs(a2 - a1)) for a in (a1, a2))
+            return [abs(r2 - r1)]
+    found = lag_search(seg, pfa=pfa)
+    if not found:
+        return []
+    tau, top = found[0]
+    a = abs(top.freq)
+    same = [abs(l.freq) for t, l in found if t == tau]
+    m = max([k for b in same for k in [round(a / b)] if 1 < k <= 6 and abs(a - k * b) < k * tol], default=1)
+    z = xb[tau:] * xb[: len(xb) - tau].conj()
+    return [ml_frequency(z - z.mean(), a, 2 / len(seg)) / m]
 
 
 def estimate_rate(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
                   lags: int = 4, filtered: bool = True):
-    """Symbol rate 1/T of the strongest non-conjugate feature family, or None if there are none."""
+    """Symbol rate 1/T of the strongest feature family (see `rate_candidates`), or None."""
     c = rate_candidates(x, nchan, pfa, coarse, lags, filtered, families=1)
     return c[0] if c else None
 
@@ -188,7 +255,7 @@ def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filte
     between the two, and without them a centre line plus one harmonic looks like a mirror pair).
     Besides λ, a line must carry a share of E|xⁿ|² above `min_share`: outside n× the masked band
     xⁿ is exactly zero, where a running-median floor of ~0 would pass numerical dust."""
-    xb, centre = _prepared(x, filtered)
+    xb, centre, _ = _prepared(x, filtered)
     N, pad = len(xb), 2
     strong = math.log(pad * N / pfa)
     best = None
@@ -212,6 +279,30 @@ def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filte
     return min(cands, key=lambda g: abs(_wrap(g - centre))), n
 
 
+def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: float) -> str:
+    """A second-order cycle frequency explained by blind estimates, in theory's notation: k/T
+    (non-conjugate), 2f₀ + k/T, or 2f₀ + (2k+1)/(2T) — the offset and minimum-shift family
+    (OQPSK, MSK, 8-VSB). "" if nothing explains α to within `tol`, compared mod 1 (a sampled
+    signal knows α no further). The explanation is a hypothesis the estimates support, not a fact
+    about the signal: theory, when there is one, labels instead."""
+    if not rate:
+        return ""
+    near = lambda pred: abs(_wrap(alpha - pred)) < tol
+    sign = lambda k: f"{k:+d}"                      # as theory writes it: '2f₀-1/T', '2f₀+1/(2T)'
+    if not conj:
+        k = round(abs(alpha) / rate)
+        return f"{k}/T" if k and near(k * rate * (1 if alpha >= 0 else -1)) else ""
+    if f0 is None:
+        return ""
+    k = round((alpha - 2 * f0) / rate)
+    if near(2 * f0 + k * rate):
+        return "2f₀" + (f"{sign(k)}/T" if k else "")
+    h = round(2 * (alpha - 2 * f0) / rate)
+    if h % 2 and near(2 * f0 + h * rate / 2):
+        return f"2f₀{sign(h)}/(2T)"
+    return ""
+
+
 def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,
                     n0: int = 0, nchan: int = 64, pfa: float = 1e-3):
     """The cyclic-cumulant fingerprint with f₀ and 1/T estimated from x itself (see the module
@@ -227,7 +318,7 @@ def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4,
     f0, n = car
     rate = rates[0]
     if len(rates) > 1:                               # several signals: the rate whose harmonics are
-        xb, _ = _prepared(x, True)                   # sine waves of the same xⁿ that gave the carrier
+        xb, *_ = _prepared(x, True)                  # sine waves of the same xⁿ that gave the carrier
         z = (xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n).to(torch.complex64)
 
         def side(r):

@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 228 checks against theory, the literature and the null
+pytest                                        # 233 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -223,7 +223,10 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   signals in one band, the rate and carrier belong to the same one. Rect OQPSK takes its carrier
   from x⁴'s tone, not from the weak x² lines the bandpass puts on a lattice; a line exactly at
   Nyquist is found (8PSK's x⁸ has one); a pulse train's comb is centred by its envelope; and at
-  low SNR a predicted mirror is tested as the single bin it is.
+  low SNR a predicted mirror is tested as the single bin it is. Rates are read through the band,
+  so a rate above fs/2 and a band centred on Nyquist come out right. Without non-conjugate
+  features the rate is the conjugate spacing, and OFDM's prefix, which the plane spreads too thin,
+  is found in the lag domain. The lag search stays quiet on band-limited noise and on an echo.
 - **Recorded signals.** `.tim` files round-trip bit for bit in the published byte layout, and
   malformed ones are refused in words.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
@@ -247,8 +250,10 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   published (continuous-time) theory. His FSM's level drifts with |α| (+0.62 dB at α = 0.3);
   ours, with his settings, does not. That stays an open question.
 - **Spooner's gallery.** Blind rate and carrier for all 36 textbook signals against what is
-  stated; the captured CDMA and GSM signals against their standards' rates, to 1 ppm. The EV-DO
-  capture runs 1025/1024 fast. Known gaps are strict xfails.
+  stated. The captured CDMA, GSM, WCDMA (3.84 Mchip/s, above fs/2) and ATSC (from its conjugate
+  spacing) signals match their standards' rates to 2 ppm, and LTE's 0.5 ms slots show in the lag
+  domain. The EV-DO capture runs 1025/1024 fast. A known gap is marked as a strict xfail, so its
+  fix announces itself.
 
 [`docs/landscape.md`](docs/landscape.md) tracks every public implementation, dataset and theory
 source found, what we take from each, and where we stand against it.

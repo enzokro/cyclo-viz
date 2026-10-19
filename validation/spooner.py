@@ -158,7 +158,7 @@ STANDARD = {
 
 @functools.cache
 def captures(n: int = 1 << 18):
-    "{name: dict(fs, rates [Hz], conj [Hz], standard)} from the first n samples of each capture."
+    "{name: dict(fs, rates, conj, lags=[(τ, Hz)], standard)} from the first n samples of each capture."
     root = archive("gallery")
     out = {}
     for p in sorted(root.glob("*_fs_*MHz.tim")):
@@ -166,8 +166,9 @@ def captures(n: int = 1 << 18):
         fs = float(fs) * 1e6
         x = cyclo.read_tim(p)[:n]
         dets, *_ = cyclo.search(x[: 1 << 16], 64, conj=True)
+        lags = [(tau, line.freq * fs) for tau, line in cyclo.detect.lag_search(x)]
         out[name] = dict(fs=fs, rates=[r * fs for r in blind.rate_candidates(x)],
-                         conj=sorted(d.alpha * fs for d in dets), standard=STANDARD[name])
+                         conj=sorted(d.alpha * fs for d in dets), lags=lags, standard=STANDARD[name])
     return out
 
 

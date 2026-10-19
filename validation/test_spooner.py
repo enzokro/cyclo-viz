@@ -53,15 +53,10 @@ def test_his_fsm_level_depends_on_alpha():
         assert abs(mean) < 0.05 and shape < 0.2, (name, mean, shape)
 
 
-GAPS = {"ofdm": "the CP feature is spread over f: needs a lag-domain search",
-        "sqpsk": "no non-conjugate features: the rate is in the conjugate ones"}
-
-
 @pytest.mark.parametrize("stem", sorted(spooner.RATE))
-def test_gallery_rates(stem, request):
-    "The stated 1/T₀ = 0.1, or what the signal's construction implies, to 0.1/N; no rate where none is."
-    if stem in GAPS:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=GAPS[stem]))
+def test_gallery_rates(stem):
+    """The stated 1/T₀ = 0.1, or what the signal's construction implies, to 0.1/N; no rate where
+    none is. SQPSK (SRRC) needs the conjugate spacing, OFDM the lag domain."""
     rate = spooner.gallery()[stem][0]
     exp = spooner.RATE[stem][0]
     assert (rate is None) if exp is None else (rate is not None and abs(rate - exp) < 0.1 / N), (rate, exp)
@@ -94,14 +89,27 @@ def test_evdo_capture_runs_fast_by_1025_over_1024():
     assert _ppm("cdma_evdo", 1.2288e6 * 1025 / 1024) < 5 and _ppm("cdma_evdo") > 900
 
 
-@pytest.mark.xfail(strict=True, reason="a chip rate above fs/2 puts the feature at α > ½, outside the rate search")
-def test_wcdma_chip_rate():
+def test_wcdma_chip_rate_above_half_the_sample_rate():
+    "3.84 Mchip/s at 6.25 MHz is α = 0.614 > ½: read through the band, not as 1 − α = 0.386."
     assert _ppm("wcdma") < 5
 
 
-@pytest.mark.xfail(strict=True, reason="8-VSB has only conjugate features: the rate is their spacing")
-def test_atsc_symbol_rate():
-    assert _ppm("atsc_dtv") < 50
+def test_atsc_symbol_rate_from_conjugate_spacing():
+    "8-VSB has no non-conjugate features; R/fs = 1.72 is the spacing of its conjugate pair."
+    assert _ppm("atsc_dtv") < 5
+
+
+@pytest.mark.parametrize("name", ["lte_5MHz", "lte_10MHz"])
+def test_lte_slot_structure_in_the_lag_domain(name):
+    """LTE's 0.5 ms slots (7 OFDM symbols, the first with a longer prefix) put lines at k·2 kHz in
+    the lag products. Short lags only: at the 10 ms frame lag the lines sit a few hertz off, by
+    as much as the capture's carrier wanders between frames. Within a tenth of a bin, fs/n."""
+    c = spooner.captures()[name]
+    short = [f for tau, f in c["lags"] if tau < 1e-3 * c["fs"]][:8]
+    assert len(short) >= 4
+    for f in short:
+        k = round(f / 2e3)
+        assert k != 0 and abs(f - 2e3 * k) < 0.1 * c["fs"] / (1 << 18), (f, k)
 
 
 def test_atsc_conjugate_pair_spans_the_symbol_rate():
