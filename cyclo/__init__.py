@@ -17,6 +17,8 @@ Layers (each builds only on the ones above it):
 
 Units: time in samples, frequency in cycles/sample.
 """
+from importlib.metadata import PackageNotFoundError, version as _version
+
 from . import alphabets, blind, caf, channel, cpm, detect, hos, io, pulses, signals, spectral, theory
 from ._util import get_device
 from .alphabets import ALPHABETS, alphabet
@@ -38,3 +40,8 @@ __all__ = [
     "fast_sc", "find_lines", "get_device", "io", "make_pulse", "pam", "pam_train", "psd", "read_tim",
     "schema", "scf_fsm", "scf_slice", "search", "ssca", "stft", "threshold", "theory", "tv_autocorr", "write_tim",
 ]
+
+try:
+    __version__ = _version("cyclo-viz")
+except PackageNotFoundError:                     # a source tree that was never installed
+    __version__ = "0+unknown"

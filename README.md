@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 226 checks against theory, the literature and the null
+pytest                                        # 228 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -222,7 +222,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   frequencies. A 1/N rate error measurably collapses them. Noise and OFDM are refused. With two
   signals in one band, the rate and carrier belong to the same one. Rect OQPSK takes its carrier
   from x⁴'s tone, not from the weak x² lines the bandpass puts on a lattice; a line exactly at
-  Nyquist is found (8PSK's x⁸ has one).
+  Nyquist is found (8PSK's x⁸ has one); a pulse train's comb is centred by its envelope; and at
+  low SNR a predicted mirror is tested as the single bin it is.
 - **Recorded signals.** `.tim` files round-trip bit for bit in the published byte layout, and
   malformed ones are refused in words.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
@@ -235,6 +236,30 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Engine.** Every scene goes through every session path a browser drives on every available
   device: snapshots, drafts, both selection branches, the fingerprint, live ticks, Fast-SC.
   The test asserts finite output, catching plumbing bugs such as float64 reaching MPS.
+
+## External validation (`pytest validation`, a few minutes)
+
+Against data nobody here produced, fetched on demand and pinned by SHA-256, never redistributed
+(`pip install -e .[validation]` for scipy; `python -m validation.spooner` prints the tables):
+
+- **Spooner's estimator verification guide.** His own FSM estimates of rect BPSK follow our
+  theory of the *sampled* signal to 0.06–0.10 dB median shape error, 3–7× closer than his
+  published (continuous-time) theory. His FSM's level drifts with |α| (+0.62 dB at α = 0.3);
+  ours, with his settings, does not. That stays an open question.
+- **Spooner's gallery.** Blind rate and carrier for all 36 textbook signals against what is
+  stated; the captured CDMA and GSM signals against their standards' rates, to 1 ppm. The EV-DO
+  capture runs 1025/1024 fast. Known gaps are strict xfails.
+
+[`docs/landscape.md`](docs/landscape.md) tracks every public implementation, dataset and theory
+source found, what we take from each, and where we stand against it.
+
+## Continuous integration and releases
+
+`.github/workflows/`: **CI** runs the suite on Linux (Python 3.11–3.13, CPU torch) and macOS,
+then builds the wheel, checks its contents, and runs the suite against the installed wheel alone.
+**External validation** runs weekly. **Release** runs on a `vX.Y.Z` tag that matches
+`pyproject.toml` and `CHANGELOG.md`, attaching the sdist and wheel to a GitHub release (PyPI
+publishing is opt-in, through a trusted publisher).
 
 ## The visualizer: `cyclo_viz`
 
