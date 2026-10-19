@@ -25,6 +25,57 @@ def test_standardised_statistic_is_exp1_under_h0(kind, conj):
     assert float((T > 9.21).float().mean()) == pytest.approx(1e-4, rel=0.35)
 
 
+@pytest.mark.parametrize("conj", [False, True])
+def test_padded_null_is_the_same_function_of_alpha(conj):
+    """With the SSCA's α sampled twice as finely, the null variance is the same smooth function:
+    equal on the shared grid lines, and the statistic between them still Exp(1)."""
+    s = torch.randn(1 << 15, dtype=torch.complex64, generator=torch.Generator().manual_seed(2))
+    N = 1 << 14
+    V1, V2 = null_variance(s, 64, N, conj), null_variance(s, 64, N, conj, pad=2)
+    assert torch.allclose(V2[::2], V1, rtol=1e-4)
+    pl = cyclo.ssca(s, 64, conj=conj, N=N, pad=2)
+    T = (pl.S.abs() ** 2 / V2)[1::2]                  # the cells between the unpadded grid lines
+    m = (pl.alpha[1::2].abs() > 0.002) & (pl.alpha[1::2].abs() < 0.97)
+    assert float(T[m].mean()) == pytest.approx(1.0, abs=0.03)
+
+
+def test_padding_recovers_a_cycle_frequency_between_grid_lines():
+    """A rate half a cell off the SSCA's grid is seen through the time window's scalloping: its
+    statistic |S|²/V is ~1.5 dB low at pad 1, and back at pad 2 (as the search uses)."""
+    N, ratios = 1 << 15, []
+    rate = (round(0.1 * N) - 0.5) / N
+    for seed in range(3):
+        x = cyclo.build({"seed": seed, "noise_db": 10, "sources": [{"type": "linear", "constellation": "bpsk",
+                                                                     "rate": rate, "pulse": "rrc"}]})
+        s = x.render(N + 64)
+        best = []
+        for pad in (1, 2):
+            pl = cyclo.ssca(s, 64, pad=pad)
+            T = pl.S.abs() ** 2 / null_variance(s, 64, N, False, pad=pad)
+            best.append(float(T[(pl.alpha - rate).abs() < 1 / N].max()))
+        ratios.append(best[1] / best[0])
+    assert sum(ratios) / len(ratios) > 1.25, ratios
+
+
+@pytest.mark.parametrize("pad", [1, 2])
+def test_the_null_holds_beside_a_stopband(pad):
+    """A band-limited record (an FFT mask, as `blind` cuts the band out: 100 dB down outside) puts
+    most cells' second component in the stopband. Their null variance stays right, or errs safe by
+    ~10% near the edge, down to 10⁻⁶ of the largest (below it, the floor), and nothing is found."""
+    N = 1 << 15
+    keep = ((torch.fft.fftfreq(N) > -0.034) & (torch.fft.fftfreq(N) < 0.132)).to(torch.complex64)
+    s = torch.fft.ifft(torch.fft.fft(torch.randn(N, dtype=torch.complex64, generator=torch.Generator().manual_seed(7))) * keep)
+    pl = cyclo.ssca(s, 64, pad=pad)
+    V = null_variance(s, 64, int(pl.dt), False, pad=pad)
+    r = V / V.max()
+    T = pl.S.abs() ** 2 / V.clamp(min=1e-30)
+    for lo, hi in ((1e-6, 1e-4), (1e-4, 1e-2)):
+        m = (r >= lo) & (r < hi) & (pl.alpha.abs() > 0.002)
+        assert 0.8 <= float(T[m].mean()) <= 1.1, (lo, hi, float(T[m].mean()))
+    for conj in (False, True):
+        assert cyclo.search(s, 64, conj=conj, pad=pad)[0] == []
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_no_false_alarms_on_stationary_signals(seed):
     for src in ({"type": "noise_band", "center": -0.1, "bandwidth": 0.4}, {"type": "linear", "constellation": "qpsk", "rate": 0.125}):

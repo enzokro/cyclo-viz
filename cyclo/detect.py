@@ -73,25 +73,34 @@ def peaks(alpha: torch.Tensor, prof: torch.Tensor, thresh: float, min_sep: float
     return found
 
 
-def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann", twin="hamming") -> torch.Tensor:
-    "Exact H0 variance of every SSCA cell (shape (N, nchan), same layout as `ssca`)."
-    dev, c = x.device, nchan // 2
+def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann", twin="hamming",
+                  pad: int = 1) -> torch.Tensor:
+    """Exact H0 variance of every SSCA cell (shape (pad·N, nchan), same layout as `ssca` with that
+    `pad`): a smooth function of α, here sampled every 1/(pad·N).
+
+    A strip cell is the time-windowed transform of Y(n) = X_k(n)·x*(n): its variance is Y's
+    spectral density over α, R(α) = ∫ W_k(ν)²·S⁰(ν)·S⁰(ν − α) dν, times Σg²/(Σg)². (Exactly, it is
+    R seen through the window's power response |G|²; but Y's correlation lasts only N′ samples plus
+    the band's correlation time, over which g's lag response is 1, so it is R itself. On a brick-wall
+    band-limited record the cells keep mean |Z|²/V at 0.9 – 1.0 down to 10⁻⁶ of the largest V, near
+    a band edge erring safe through the Welch PSD's own smoothing.)"""
+    dev, c, M = x.device, nchan // 2, pad * N
     f_w, S_w = psd(x, 1024, 256)
-    nu = (torch.arange(N, dtype=torch.float64) - N // 2) / N                  # fine grid ν_j
+    nu = (torch.arange(M, dtype=torch.float64) - M // 2) / M                  # fine grid ν_j
     S0 = torch.from_numpy(__import__("numpy").interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
                                                      period=1.0)).to(dev, torch.float32)
     w = make_window(window, nchan, dev)
-    wc = torch.zeros(N, device=dev)
+    wc = torch.zeros(M, device=dev)
     wc[:nchan] = w
     Wc = torch.fft.fftshift(torch.fft.fft(torch.roll(wc, -c)).real)          # W(ν) on the ν_j grid
     g = make_window(twin, N, dev)
-    scale = float((g ** 2).sum() / g.sum() ** 2) / float(w[c]) ** 2 / N
+    scale = float((g ** 2).sum() / g.sum() ** 2) / float(w[c]) ** 2 / M
     F = torch.fft.fft
     fS0 = F(S0)
-    V = torch.empty(N, nchan, device=dev)
-    q = torch.arange(N, device=dev) - N // 2
+    V = torch.empty(M, nchan, device=dev)
+    q = torch.arange(M, device=dev) - M // 2
     for k in range(nchan):
-        sh = (k - c) * N // nchan                                             # f_k on the fine grid
+        sh = (k - c) * M // nchan                                             # f_k on the fine grid
         Wk = torch.roll(Wc, sh)
         A = Wk ** 2 * S0
         if conj:
@@ -100,7 +109,7 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
             R = R + torch.fft.ifft(F(B) ** 2).real                             # X·X self-term
         else:
             R = torch.fft.ifft(F(A) * fS0.conj()).real                         # Σ_j A(j)·S0(j − a)
-        a = (sh + q) % N                                                       # α-index of each strip cell
+        a = (sh + q) % M                                                       # α-index of each strip cell
         V[:, k] = R[a].clamp(min=0)
     return V * scale
 
@@ -169,21 +178,27 @@ def time_coherence(x: torch.Tensor, alpha: float, f: float, conj: bool, nfft: in
 
 
 def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e-3, max_peaks: int = 24,
-           plane: Plane | None = None, confirm: bool = True):
+           plane: Plane | None = None, confirm: bool = True, pad: int = 2):
     """Blind cycle-frequency search with the SSCA and the standardised null statistic (the exact
     Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`). Each
     peak is then confirmed by `time_coherence` at level p_fa: a cycle frequency is the same in
-    every part of the record (`confirm=False` skips it).
+    every part of the record (`confirm=False` skips it). The SSCA samples α every 1/(pad·N), so a
+    cycle frequency between its grid lines is not lost to scalloping (`ssca`); a given `plane`
+    brings its own.
     Returns (detections, α axis, coherence profile, coherence guide threshold). The plane's tips
     (|α| → 1, which alias α ≈ 0), the α ≈ 0 PSD itself and the cells at the Nyquist edge are excluded."""
-    pl = plane or ssca(x, nchan, conj)
-    N = pl.S.shape[0]
-    V = null_variance(x, nchan, N, conj)
+    pl = plane or ssca(x, nchan, conj, pad=pad)
+    N = int(round(pl.dt))
+    pad = pl.S.shape[0] // N
+    V = null_variance(x, nchan, N, conj, pad=pad)
     floor = 1e-6 * float(V.max())
     T = pl.S.abs() ** 2 / V.clamp(min=floor)
+    # Bonferroni over every cell looked at, padded ones included: a bound for any correlation. (With
+    # N·N′ tests instead, pad = 2 meets p_fa = 0.2 almost exactly — 0.19, 0.20 in 150 noise records —
+    # as its cells approach the continuous maximum over α.)
     n_tests = pl.S.numel() / (1 if conj else 2)
     gamma = math.log(n_tests / pfa)
-    T = T / excess(T, gamma).to(T.device)             # a non-Gaussian (impulsive) null, measured
+    T = T / excess(T, gamma, 256 * pad, guard=3 * pad).to(T.device)   # a non-Gaussian null, measured
     # A cell whose component f + α/2 or f ∓ α/2 lies within a channel width of ±½ also correlates
     # the component one period over, and books it one unit off in α: a copy of a feature that its
     # inner cells show in place. (The strip at f_k = −½ is the strip at +½.)
@@ -245,7 +260,7 @@ def lag_search(x: torch.Tensor, max_lag: int | None = None, n_lags: int = 4, pfa
     r = torch.fft.ifft(X.abs() ** 2)[: L + 1].cpu().to(torch.complex128)    # Σ_t x(t + τ)·x*(t)
     n = torch.arange(N, N - L - 1, -1, dtype=torch.float64)                    # overlap at each lag
     _, S = psd(x, nfft)
-    Z = r.abs() ** 2 / (n * float((S.double() ** 2).mean()))                   # ~ Exp(1) per lag under the null
+    Z = r.abs() ** 2 / (n * float((S.cpu().double() ** 2).mean()))             # ~ Exp(1) per lag under the null
     gamma = math.log(L / pfa)
     below = torch.nonzero(Z[1:] < gamma).flatten()
     if not len(below):

@@ -107,6 +107,117 @@ a few hertz off the k·2 kHz grid, by different amounts in different stretches o
 (−8 Hz in the first 42 ms of the 5 MHz capture, −2.5 Hz in its second half): the carrier
 wanders by that much between frames. Short-lag lines are unaffected.
 
+## The field, side by side
+
+`python -m validation.field` runs four open implementations **as published** next to ours, on
+the same signals, and judges all of them by the exact theory; `pytest validation` holds every
+fact below as a bound. The sources are fetched at a pinned commit and verified by SHA-256:
+Markowski's libcsp (`7bc924c`, Aug 2026), Leong's FAM (`3c8c17a`, Sep 2026), PySDR's chapter 22
+(`63dbadb`, Oct 2026) and Casagrande Hirono's cyclic periodogram (`0775d79`, Feb 2023).
+Signals: rect BPSK at noise −10 dB, N = 2^16, on the FFT grid (1/T = 1/8, f_c = 1/16) and off
+it (Spooner's 1/T = 0.1, f_c = 0.05, which falls 0.4 cell from a grid line). A level is the
+median, over the cells where the theory is within 3 dB of its peak, of estimate over theory,
+relative to the same for the estimator's own PSD and averaged over 4 seeds: each tool's scale
+convention cancels, and what is left is its bias.
+
+| | libcsp | phwl FAM | PySDR | fchirono | cyclo |
+|---|---|---|---|---|---|
+| PSD on unit white noise | FSM, TSM, SSCA 0.0 dB; **FAM +16.8 dB** | 0.0 dB | unnormalised | 0.0 dB | 0.0 dB, all five estimators |
+| α line of a feature (full plane) | SSCA right; **FAM one line high** (two, off grid) | right | right | — | right |
+| level off the grid, single α | FSM −1.2 dB, TSM −0.25 | — | **FSM −7.2 dB** (conj −1.3) | −0.1 dB | within 0.12 dB |
+| level off the grid, full plane | SSCA −1.5, FAM −2.7 dB | −0.65 dB | FAM −0.14 dB (at its N = 8192) | — | SSCA −0.10 dB (pad 2), FAM −0.25, Fast-SC +0.01 |
+| coherence in band, on / off grid (theory 0.87 / 0.90; on SSCA cells 0.85 / 0.90) | FSM 0.87 / 0.68; SSCA 0.77 / 0.59 | — | **10³ – 10⁴** | 0.80 / 0.86 | FSM, TSM 0.87 / 0.90; SSCA 0.85 / 0.86 (pad 2) |
+| white noise: cycle frequencies reported | **20 per record** at 2^14; **crash** at 2^16 | — | — | — | none |
+| Spooner's gallery, 12 PSK/QAM/ASK | **crashes on 6**; fixed: 1/T₀ in all, false ones in 3 | — | — | — | only true ones, 1/T₀ in all |
+| whole plane, N = 2^16 | SSCA 0.13 s, FAM 0.11 s | FAM 0.12 s | FAM 2.6 s | — | SSCA 0.06 s, FAM 0.06 s |
+| blind pipeline, both planes, rect BPSK at 2^16 | report 0.85 s | — | — | — | `search` 0.68 s (padded, null-standardised, confirmed) |
+
+**What each finding comes from** (read in the source, and confirmed by fixing it):
+
+- **libcsp's FAM.** α labels one cell high: `q += 1  # Compensate for asymmetry`, but the kept
+  FFT bins already run −P/4 … P/4 − 1 (on white noise the PSD sits in the line labelled +1/N).
+  Level 1.5·N′: `Sx *= 3/2*Np/np.sum(A**2)`, where 1/Σa² alone normalises. It keeps the centre
+  half of each strip's FFT, ±1/N′, twice the standard ±1/(2N′), so every α also gets an
+  estimate from a channel pair that does not cover it; and its α axis divides by the padded
+  length N + N′ − L. Off the grid the largest value lands two lines high.
+- **libcsp's report pipeline** (`csp`). `binArrays` returns `([], [])` for empty input, which
+  `binAlpha` cannot index with: whenever no conjugate candidate passes, it crashes, which happens
+  on noise at N ≥ 2^16 and on any signal without conjugate features. Its coherence threshold,
+  0.1, does not scale with N: noise maxima reach 0.28 at 2^14, and all 20 reports there are
+  false. With the crash fixed, the false reports on the gallery are PSD leakage at α ≈ 0.002 –
+  0.007 (past its 5-cell guard) and OOK's carrier line leaking into conjugate α near 2f_c.
+- **Whole-bin shifts.** libcsp's `shifts()` and PySDR's `int(alpha*N/2)` evaluate the cyclic
+  periodogram at the nearest grid α, seen through the data window's response at the miss (0.4
+  bin: −1.2 dB; PySDR truncates, 1.6 bins: −7.2 dB). Shifting in time, by e^{∓iπαn}, is exact at
+  any α (ours, and fchirono's).
+- **PySDR's coherence** divides the cyclic periodogram by √(X(f+α/2)·X(f−α/2)), the raw
+  transform's values, where its text says the PSDs: a coherence is the smoothed SCF over the
+  square root of the two smoothed PSDs (`np.abs(X)**2`, smoothed and decimated alike).
+- **Power-of-two frame counts.** phwl's and PySDR's FAMs round the number of frames down to a
+  power of two: 2^15 of our 2^16 samples, 2^13 of PySDR's own 2^14, so half the record is
+  discarded whenever the count falls just short.
+- **fchirono.** `np.linspace(n_start, n_start + Ndft, Ndft)` includes its end, so every block's
+  time axis is stretched by Ndft/(Ndft − 1): −0.1 dB, and −0.03 in coherence (fixed, 0.0 dB and
+  0.83 / 0.88; what remains is its rectangular window's leakage into the PSDs). The file is also
+  a demo that runs on import and needs matplotlib < 3.9; we load its two functions only.
+- **Credit where due.** libcsp's FSM, TSM and SSCA and phwl's FAM are calibrated. libcsp's
+  SSCA, with a rectangular time window, resolves α more sharply than ours (neighbouring lines at
+  −17 dB against our Hamming's −3.5 dB), at the price of −13 dB sidelobes and more scalloping.
+
+**What it showed us about ourselves.** Off the grid, our SSCA read −0.6 dB, its coherence 0.76
+against the theory's 0.90: the Hamming time window's scalloping, a cell's worth of α-resolution
+between grid lines. `ssca(pad=2)` samples α every 1/(2N) at the same resolution, and `search`
+now uses it: half a cell off, the detection statistic gains 1.5 dB (66.6 → 94.9, averaged over
+6 seeds). The null variance is the same smooth function between grid lines (equal to 1e-4 on
+them, Exp(1) between). The Bonferroni count includes every padded cell, which costs ln 2 in
+threshold (0.14 dB). Counting only N·N′ independent cells would meet p_fa = 0.2 almost exactly
+(0.19 and 0.20 in 150 noise records), no longer a bound once the cells approach the continuous
+maximum over α. A first measurement here was wrong too: Fast-SC seemed 0.3 dB low on noise
+because its α grid is 4× finer than its resolution, and a bucket of ±½ cell mixed in
+neighbouring samples. Its α = 0 line reads 1.001.
+
+**What padding then showed about the rate.** With the finer grid, Spooner's chirp train read
+its rate as 0.1555, the 637th harmonic of its PRF. It had passed before by luck. An LFM radar's
+pulses are identical, so every harmonic k/PRI up to the bandwidth is present, all of coherence
+≈ 1, and which one is strongest is chance; its lines, four cells apart, also read as one mountain
+to the peak search. Three readings were tried; two are rejected and recorded here:
+
+- Teeth and gaps in the coherence profile: the max over f fills the gaps.
+- The profile's own periodicity: rect pulses give peak/median ratios of 14–23 from their 0.1
+  spacing's harmonics, and the SSCA's 1/N′ strips leave their own trace.
+- The lag domain, adopted. Identical pulses correlate a whole period later, and that lag
+  product's lines are all multiples of the repetition rate. `lag_period` fits it by least
+  squares, assigning each line upward against the lines below it; it needs at least four lines
+  and a lag that is a whole number of periods, which rules out CPM, whose lag products carry
+  tones at h/(2T).
+
+`rate_candidates` then takes a strongest feature that is an integer multiple of that rate as a
+harmonic of it, but only if the comb is there all the way up (`complete_comb`). GSM's capture
+showed why: its symbol rate is its TDMA frame rate's 1250th harmonic, with the frame's lines
+clustered at 0 and about the clock. The chirp's rate is now right to 10⁻⁸; random waveforms
+repeated whole are read at their period for every one tried; GSM keeps its 0.7 ppm.
+
+Two more hypotheses were tested and rejected along the way:
+
+- That the null variance underestimates cells beside a stopband by ignoring the time window's
+  power response |G|². Exactly it does include it, but the strip product's correlation is far
+  shorter than the window, and the brick-wall-band test keeps mean |Z|²/V at 0.9–1.0 either way.
+- That excluding cells below the variance floor would keep detections' f in band. It changes
+  nothing measurable: for a deterministic periodic waveform the SSCA's f placement can still put
+  a component outside the band, in about a dozen detections across three records (a known
+  limitation of `Detection.f`).
+
+Along the way, `lag_search` turned out never to have run on an accelerator; its PSD was in float64
+on MPS. It now runs there too.
+
+**Antoni's MATLAB (read, not yet run).** `Fast_SC.m` (BSD licence) keeps positive frequencies
+only, so it is for real signals. Its calibration divides each cell by the summed scanning window
+W only where W ≥ ½W(0), and by a constant beyond that. Ours divides every strip by its own R_w(δ)
+over |δ| ≤ Δf/2. Its phase reference is the window's first maximum, half a sample off centre for
+an even-length Hann. `CPS_W.m` is an unbiased Welch cyclic spectrum (normalised by K·‖w‖²) that
+also returns a variance-reduction factor and confidence intervals, which our slices do not.
+Running both as published needs GNU Octave.
+
 ## Registry
 
 Legend for *how we know*: **compared** = run against our results on data; **source** = read the
@@ -118,13 +229,13 @@ code; **docs** = read only the documentation or paper.
 |---|---|---|---|---|
 | [CSP Blog](https://cyclostationary.blog) (C. M. Spooner) | MATLAB snippets, data | theory, FSM/TSM/SSCA, cyclic cumulants, blind CSP, datasets | **compared** | The verification data and galleries above. His posts on estimator pitfalls are a checklist we test against. His code is mostly unpublished. |
 | [MATLAB `commP25ssca.m`](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/) | MATLAB (Comms Toolbox) | SSCA | docs (Spooner's analysis) | He reports false cycle frequencies at 0.25, 0.5, 0.75 on white noise. Our `search` is Exp(1)-calibrated on noise, including at those α (tests/test_detect.py). |
-| [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | docs | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ). Not yet compared on shared data. |
+| [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | source | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset; his code clips that equalisation where the scanning window falls below half its peak, and keeps positive frequencies only (real signals). Not yet run: needs Octave. |
 | [Antoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | MATLAB, File Exchange | CMS, coherence | docs | Our `cms`. Not yet compared on shared data. |
-| [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | docs | Equivalent to our TSM slice; a candidate cross-check for vibration signals. |
-| [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals | source | "Best effort … not an answer key", in its own words. No theory, no calibration. A useful second opinion on FAM/SSCA conventions. |
-| [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | source | Teaching code; no SSCA, no theory comparison, cumulants "coming soon". Its examples are good onboarding presets. |
-| [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus analysis (acoustics) | docs | In development. Overlaps our vibration and impacts scenarios. |
-| [phwl/cyclostationary](https://github.com/phwl/cyclostationary) | Python | FAM | docs | A small FAM; nothing to adopt. |
+| [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | source | Equivalent to our TSM slice, with a variance-reduction factor and confidence intervals that our slices lack. Not yet run: needs Octave. |
+| [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals | **compared** | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD; the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list (side by side, above). |
+| [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's whole-bin shift loses 7 dB at an off-grid α; the coherence is not one (it divides by the raw transform). Its examples are good onboarding presets. |
+| [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus a TSM cyclic periodogram and coherence (acoustics) | **compared** | A correct TSM up to a time axis stretched by Ndft/(Ndft − 1) (0.1 dB) and a rectangular window's leakage. Overlaps our vibration and impacts scenarios. |
+| [phwl/cyclostationary](https://github.com/phwl/cyclostationary) | Python | FAM; S3CA, a sparse-FFT SSCA (Li, …, Spooner, Leong) | **compared** (FAM) | The FAM (avian2's lineage, as PySDR's) is calibrated and places features right, but drops half the record when its frame count is just under a power of two. S3CA (Sep 2026) not compared: a speed method for top-κ peaks. |
 | [gr-CycloDSP](https://github.com/krono-i2/gr-CycloDSP) ([paper](https://arxiv.org/abs/2405.16911)) | C++/Python, GNU Radio | streaming cyclic cross-correlation (direct method) | docs | No FAM/SSCA; compares to GMSK theory visually. Streaming is a direction we do not cover. |
 | [SSTGroup/Cyclostationary-Signal-Processing](https://github.com/SSTGroup/Cyclostationary-Signal-Processing) | MATLAB | detection papers' code | docs | Multi-antenna CS detectors; a source for detection baselines. |
 | [Screeen/cMWF](https://github.com/Screeen/cMWF), [Screeen/cmpdr](https://github.com/Screeen/cmpdr) | Python | cyclic multichannel Wiener filter, MPDR beamforming for almost-cyclostationary processes | docs | FRESH-type filtering and beamforming. We have none yet. |
@@ -161,7 +272,12 @@ code; **docs** = read only the documentation or paper.
 **What is unusual here, as far as this sweep found:** no other open tool pairs compositional
 signal synthesis with the exact theory *of the sampled signal*, overlaid on every estimator, with
 calibrated detection. The comparison with Spooner's own data is the evidence that the sampled
-theory matters.
+theory matters. Side by side with the four open Python implementations, on the same signals and
+by the same theory, ours is the only one that is calibrated in every estimator, places every
+feature on its α line on and off the grid, reports nothing on noise and only true features on
+the gallery, and it is the fastest; the one weakness the comparison exposed in ours (SSCA
+scalloping off the grid) is fixed. That is four implementations, not the field: Antoni's and
+MATLAB's are not yet run.
 
 **From the data to the instrument:** any of the gallery's files (or a capture in `.npy` or raw
 complex float32) opens in the visualizer, where each detection is named by what the blind
@@ -179,9 +295,9 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
 
 1. Non-zero-lag cyclic cumulants (the cumulant gallery's τ vectors).
 2. FRESH / cyclic Wiener filtering; cyclic beamforming.
-3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory.
+3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory. (Their rate is now read blind from the lag domain; the recipes and theory are still missing.)
 4. Angular-domain resampling for machines with varying speed.
-5. Side-by-side comparison with Antoni's and Markowski's estimators on shared signals.
+5. Antoni's Fast_SC and CPS_W run as published (needs Octave), and MATLAB's `commP25ssca`. (Markowski, Leong, PySDR and fchirono: done, above.) Confidence intervals for slice estimates, as CPS_W gives.
 6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
 7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,

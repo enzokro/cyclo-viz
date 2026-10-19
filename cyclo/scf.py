@@ -305,14 +305,19 @@ def fam_guide(img, pfa):
     return math.sqrt(g2)
 
 
-def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None):
+def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None, pad=1):
     """Strip Spectral Correlation Analyzer: each channel's complex demodulate X_k(n), at full rate,
     times x*(n) (or x(n)), then one long FFT over n. Strip k covers α = f_k + q/N at
-    f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan averages."""
+    f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan averages.
+
+    `pad` zero-pads that FFT to pad·N, sampling α every 1/(pad·N) at the same resolution 1/N: a
+    cycle frequency between grid lines is otherwise seen through the time window's scalloping
+    (Hamming: |S|² is 1.5 dB low half a cell off; 0.1 dB at pad = 2). The plane has pad·N rows."""
     Np, c = nchan, nchan // 2
     if len(x) < 2 * Np:
         raise ValueError(f"SSCA with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
     N = N or 2 ** int(math.floor(math.log2(len(x) - Np)))
+    M = pad * N
     seg = x[: N + Np - 1]
     X, fk, _ = stft(seg, Np, 1, window, n0=n0, absolute=True)
     w = make_window(window, Np, x.device)
@@ -320,14 +325,14 @@ def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None):
     g = make_window(twin, N, x.device)
     g = g / g.sum()
     Y = X[:N] * ((y if conj else y.conj()) * g)[:, None]
-    q = torch.arange(N) - N // 2
+    q = torch.arange(M) - M // 2
     # FFT time index n is absolute time n0 + c + n: reference to absolute zero
-    ph = ((q * (n0 + c)) % N).to(torch.float64) * (-2 * math.pi / N)
+    ph = ((q * (n0 + c)) % M).to(torch.float64) * (-2 * math.pi / M)
     ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
     # E[strip] = Σ_τ w[τ+c]·e^{−i2πf_kτ}·R^α(τ) = (W ⊛ S)(f_k), and ∫W = w[c]: normalise by w[c]
-    Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0) * ref / w[c]
+    Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0) * ref / w[c]
     fk32 = fk.to(torch.float32).to(x.device)
-    alpha = fk32[None, :] + (q.to(torch.float32) / N).to(x.device)[:, None]
+    alpha = fk32[None, :] + (q.to(torch.float32) / M).to(x.device)[:, None]
     f = fk32[None, :] - alpha / 2
     S0 = (X.abs() ** 2).mean(0) / (w ** 2).sum()
     f2 = alpha - fk32[None, :] if conj else fk32[None, :] - alpha

@@ -1,9 +1,10 @@
-"""External reference data, fetched on demand into a cache and verified — never redistributed.
+"""External reference data and code, fetched on demand into a cache and verified — never
+redistributed.
 
-The cache is `$CYCLO_CACHE`, else `~/.cache/cyclo`. Every archive is pinned by its SHA-256: if a
-publisher changes a file, validation stops and says so rather than comparing against something
-else. Archives are unpacked member by member, by base name only, so no path inside one can
-write outside the cache.
+The cache is `$CYCLO_CACHE`, else `~/.cache/cyclo`. Every archive and source file is pinned by its
+SHA-256 (code also by its commit): if a publisher changes a file, validation stops and says so
+rather than comparing against something else. Archives are unpacked member by member, by base
+name only, so no path inside one can write outside the cache.
 """
 import hashlib
 import os
@@ -16,6 +17,23 @@ ARCHIVES = {
                      "c8686df7da38673d5d8776606d17d33a16bb69bc15e0dcf8e7667fe6d27f386a"),
     "gallery": ("https://cyclostationary.blog/wp-content/uploads/2019/04/gallery_signal_files_2.zip",
                 "4cea806a543d260cbfe43f045b5cf63a5ca388a822c15f9e9e6dbc0f3f7ac382"),
+}
+
+_GH = "https://raw.githubusercontent.com/"
+SOURCES = {  # other implementations, as published at a pinned commit (validation/field.py)
+    "libcsp.py": (_GH + "ab3ap/libcsp/7bc924c30bb5cd12272ed34fb45cc05babb15857/libcsp.py",
+                  "b7de15e92ea2a40833e1c601a00bd0b4dcbe66e54ae8f8d6a6855db7ef53482e"),
+    "libcsp_util.py": (_GH + "ab3ap/libcsp/7bc924c30bb5cd12272ed34fb45cc05babb15857/util.py",
+                       "3a2f7ed7a98fcf156bab5bb6d85f64d70bb0bd0c5aab391906fe80363fc56502"),
+    "libcsp_cli.py": (_GH + "ab3ap/libcsp/7bc924c30bb5cd12272ed34fb45cc05babb15857/csp",
+                      "a8ae767b8a1fc86dc8e5981cfc939d36ffef31e87538581c7290331969dbece9"),
+    "phwl_fam.py": (_GH + "phwl/cyclostationary/3c8c17abda0aa66b45a458cdc312fb8ca97b4475/analysis/src/cyclostationary.py",
+                    "1de639f2304fb91d28c2b84677f854617eb9cbafad545a3dcac91573a77931d2"),
+    "pysdr.rst": (_GH + "777arc/PySDR/63dbadba6aec685b4a847ffb47755ad153d9a235/content/cyclostationary.rst",
+                  "b0e4d1eb36d9fe2170d788845f98a1c99963206597c2f5cd9b66590d4dc84dbc"),
+    "fchirono.py": (_GH + "fchirono/cyclostationarity_analysis/0775d79513f4ade45f1d3be737a6869c7ced5083/"
+                    "cyclostationary_analysis.py",
+                    "5f9817b498a2ab19120a9cb4192ced3f22565c9b93b541d04192bf770cff6c66"),
 }
 
 
@@ -31,6 +49,28 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _download(url: str, dest: Path, digest: str) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "cyclo-validation"})
+    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as fh:
+        while block := r.read(1 << 20):
+            fh.write(block)
+    got = _sha256(dest)
+    if got != digest:
+        dest.unlink()
+        raise RuntimeError(f"{url}: SHA-256 {got}, pinned {digest}. The published file has changed; "
+                           "check it before re-pinning.")
+
+
+def source(name: str) -> Path:
+    "The verified file `name` of SOURCES, downloading it first if need be."
+    url, digest = SOURCES[name]
+    p = cache() / "field" / name
+    if not p.exists() or _sha256(p) != digest:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _download(url, p, digest)
+    return p
+
+
 def archive(name: str) -> Path:
     "The directory holding the unpacked archive `name`, downloading and verifying it first if need be."
     url, digest = ARCHIVES[name]
@@ -41,15 +81,7 @@ def archive(name: str) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     z = root.with_suffix(".zip")
     if not z.exists() or _sha256(z) != digest:
-        req = urllib.request.Request(url, headers={"User-Agent": "cyclo-validation"})
-        with urllib.request.urlopen(req, timeout=120) as r, open(z, "wb") as fh:
-            while block := r.read(1 << 20):
-                fh.write(block)
-        got = _sha256(z)
-        if got != digest:
-            z.unlink()
-            raise RuntimeError(f"{url}: SHA-256 {got}, pinned {digest}. The published file has changed; "
-                               "check it before re-pinning.")
+        _download(url, z, digest)
     with zipfile.ZipFile(z) as zf:
         for m in zf.infolist():
             base = Path(m.filename).name

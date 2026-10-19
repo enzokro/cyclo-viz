@@ -182,6 +182,46 @@ def test_ofdm_rate_from_the_lag_domain():
     assert abs(blind.estimate_rate(x) - 1 / 576) < 0.1 / (1 << 16)
 
 
+@pytest.mark.parametrize("P", [300, 777])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_a_waveform_repeating_whole_is_read_at_its_period(P, seed):
+    """A random waveform repeated whole (identical pulses: radar) has every harmonic k/P, all of
+    coherence ≈ 1, so its strongest is any of them (the 170th, the 87th …) and the ≤ 12 rule has
+    nothing below it. In the lag domain it correlates with itself one period later, and that lag
+    product's lines are all multiples of 1/P: its repetition rate."""
+    g = torch.Generator().manual_seed(seed)
+    n = 1 << 17
+    x = torch.randn(P, dtype=torch.complex64, generator=g).repeat(n // P + 1)[:n]
+    x = x + torch.randn(n, dtype=torch.complex64, generator=g)
+    assert abs(blind.estimate_rate(x) * P - 1) < 1e-4
+
+
+def test_lag_period_needs_a_lag_that_is_a_period():
+    """Lines at multiples of R are a repetition rate only at a lag that is a whole number of
+    periods: CPM's lag products have tones at multiples of h/(2T), at lags that are no period."""
+    lines = [cyclo.caf.Line(k / 300, 1.0, 50.0) for k in (1, 7, 12, 40, 161)]
+    assert abs(blind.lag_period([(600, ln) for ln in lines], 1e-4) * 300 - 1) < 1e-9
+    assert blind.lag_period([(10, ln) for ln in lines], 1e-4) is None
+    sparse = [cyclo.caf.Line(k / 124, 1.0, 50.0) for k in (9, 14, 25, 31)]      # DSSS's code harmonics
+    assert abs(blind.lag_period([(248, ln) for ln in sparse], 1e-4) * 124 - 1) < 1e-9
+
+
+def test_a_tdma_frame_is_not_a_complete_comb():
+    """GSM's symbol rate is its frame rate's 1250th harmonic, and its lag domain shows the frame.
+    But its lines cluster at 0 (the burst envelope) and about the clock: only a comb all the way up
+    is a waveform repeating whole, whose rate is R."""
+    n, R, K = 1 << 15, 1 / 1250, 1250
+    alpha = (torch.arange(n, dtype=torch.float64) + 0.5) / n
+    full, tdma = torch.full((n,), 0.05), torch.full((n,), 0.05)
+    for j in range(1, K + 9):
+        i = int(j * R * n) % n
+        full[i] = 0.9
+        if j < 9 or abs(j - K) < 9:
+            tdma[i] = 0.9
+    assert blind.complete_comb(alpha, full, 0.3, R, K)
+    assert not blind.complete_comb(alpha, tdma, 0.3, R, K)
+
+
 def test_lag_search_is_quiet_on_stationary_signals():
     "Noise with a band, and a stationary echo (a lag that stands out, but carries no other line)."
     for spec in ({"type": "noise_band", "center": 0.1, "bandwidth": 0.2},

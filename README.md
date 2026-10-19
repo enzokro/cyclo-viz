@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 243 checks against theory, the literature and the null
+pytest                                        # 254 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -228,6 +228,9 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   so a rate above fs/2 and a band centred on Nyquist come out right. Without non-conjugate
   features the rate is the conjugate spacing, and OFDM's prefix, which the plane spreads too thin,
   is found in the lag domain. The lag search stays quiet on band-limited noise and on an echo.
+  A waveform repeating whole (radar: identical pulses) is read at its period from the lag
+  domain, whichever of its harmonics is strongest, while a TDMA frame's comb, which clusters at
+  0 and about the symbol clock, keeps its symbol rate.
 - **Recorded signals.** `.tim` files round-trip bit for bit in the published byte layout; `.npy`
   arrays are read without unpickling and raw complex float32 as GNU Radio writes it. Malformed
   files are refused in words. A recording goes through every path a scene does: the block never
@@ -238,7 +241,9 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   copies leaking in from a band at the Nyquist edge, and none from an impulsive signal's fourth
   cumulant, whose excess over the Gaussian null is measured from the strip's null cells, nor
   from a record with only a few dozen impacts, because each peak must have the same complex
-  value in every eighth of the record. DSSS is found 14 dB under the noise.
+  value in every eighth of the record. DSSS is found 14 dB under the noise. The search samples α
+  twice as finely as its resolution, so a cycle frequency half a cell off the grid keeps its
+  statistic (1.5 dB lost without), and the null is the same function between the grid lines.
 - **Devices.** MPS/CUDA results equal CPU results (on Apple GPUs this holds from torch 2.10; on
   2.7–2.9 the blind-rate test catches silently wrong statistics).
 - **Engine.** Every scene goes through every session path a browser drives on every available
@@ -251,7 +256,7 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 ## External validation (`pytest validation`, a few minutes)
 
 Against data nobody here produced, fetched on demand and pinned by SHA-256, never redistributed
-(`pip install -e .[validation]` for scipy; `python -m validation.spooner` prints the tables):
+(`pip install -e .[validation]` for scipy and matplotlib; `python -m validation.spooner` prints the tables):
 
 - **Spooner's estimator verification guide.** His own FSM estimates of rect BPSK follow our
   theory of the *sampled* signal to 0.06–0.10 dB median shape error, 3–7× closer than his
@@ -262,6 +267,15 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   spacing) signals match their standards' rates to 2 ppm, and LTE's 0.5 ms slots show in the lag
   domain. The EV-DO capture runs 1025/1024 fast. A known gap is marked as a strict xfail, so its
   fix announces itself.
+- **The field, side by side** (`python -m validation.field`). Markowski's libcsp, Leong's FAM,
+  PySDR's chapter code and fchirono's cyclic periodogram, each run as published (pinned by
+  commit and SHA-256) on the same signals, judged by the exact theory. Ours: calibrated within
+  0.1 dB, every feature on its own α line within 0.3 dB on and off the FFT grid, coherence within
+  0.02 of theory, nothing reported on noise, only true features on Spooner's gallery, and the
+  fastest SSCA and FAM. Theirs: a FAM that books every cycle frequency a line high, at
+  1.5·N′ the PSD; whole-bin shifts that cost an off-grid feature 1–7 dB; a "coherence" in the
+  thousands; a report pipeline that lists 20 false cycle frequencies on noise at N = 2^14 and
+  crashes at 2^16. Each finding comes with its one-line cause ([`docs/landscape.md`](docs/landscape.md)).
 
 [`docs/landscape.md`](docs/landscape.md) tracks every public implementation, dataset and theory
 source found, what we take from each, and where we stand against it.

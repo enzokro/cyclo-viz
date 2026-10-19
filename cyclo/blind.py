@@ -151,6 +151,57 @@ def _refine(xb, a, conj, coarse_len, lags, period):
     return ml_frequency(z, a, 2 / coarse_len)
 
 
+def lag_period(found, tol: float, lines: int = 4):
+    """The repetition rate R of a waveform that repeats whole, from the lag domain
+    (`detect.lag_search`): a lag τ at which x correlates with itself a whole number of periods
+    later (τ·R within 0.05 of an integer ≥ 1), whose lag product's lines (at least `lines`) are all
+    multiples of R. R is the smallest line or line spacing divided by the smallest j ≤ 12 that
+    leaves no line more than R/10 off its multiple (sparse lines: DSSS's at 9, 14, 25 and 31 code
+    harmonics), then least squares; the lag with the most lines wins. None if no lag qualifies —
+    CPM's lag products carry tones at multiples of h/(2T), but at lags that are no period."""
+    by = {}
+    for tau, line in found:
+        by.setdefault(tau, []).append(abs(line.freq))
+    best = None
+    for tau, fs in by.items():
+        f = []
+        for v in sorted(v for v in fs if v > tol):       # ±f give each line twice
+            if not f or v - f[-1] > tol:
+                f.append(v)
+        f = np.array(f)
+        if len(f) < lines:
+            continue
+        d = np.diff(f)
+        R0 = min(f[0], d.min()) if len(d) else f[0]
+        for j in range(1, 13):
+            R, n = R0 / j, []
+            for i, v in enumerate(f):                     # upward, each line assigned its multiple by
+                n.append(round(v / R))                    # R fitted on the lines below it: a 0.2% error
+                if n[-1] < 1 or abs(v - n[-1] * R) > 0.1 * R:   # in the first is half a spacing by the 250th
+                    break
+                nn = np.array(n, dtype=float)
+                R = float((nn * f[: i + 1]).sum() / (nn * nn).sum())
+            else:
+                k = round(tau * R)
+                if k >= 1 and abs(tau * R - k) < 0.05 and (best is None or len(f) > best[0]):
+                    best = (len(f), R)
+                break
+    return best[1] if best else None
+
+
+def complete_comb(alpha: torch.Tensor, prof: torch.Tensor, thresh: float, R: float, K: int, frac: float = 0.5) -> bool:
+    """Whether the cycle profile (`search`'s α axis and coherence profile) has a line over `thresh`
+    within a bin of at least `frac` of the multiples j·R, 0 < j < K: a comb all the way up, as a
+    waveform that repeats whole makes. A TDMA frame's lines cluster at 0 (the burst envelope) and
+    about the symbol clock (its sidebands), with nothing between: GSM's symbol rate is its frame
+    rate's 1250th harmonic, but the symbol clock is the rate."""
+    p = prof.detach().cpu().double().numpy()
+    a0, da, n = float(alpha[0]), float(alpha[1] - alpha[0]), len(p)
+    i = np.rint(((np.arange(1, K) * R) % 1.0 - a0) / da).astype(int)
+    line = np.maximum.reduce([p[(i + s).clip(0, n - 1)] for s in (-1, 0, 1)])
+    return bool((line > thresh).mean() >= frac)
+
+
 def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15,
                     lags: int = 4, filtered: bool = True, families: int = 3):
     """Every distinct symbol-rate family, strongest first, each refined: [] if there is none. Three
@@ -159,8 +210,13 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
       non-conjugate  the cycle frequencies themselves, read through the band (`unaliased`). A
                      family's fundamental is the smallest detection its strongest member is a
                      multiple of (≤ 12: read up to α = 1, a rect pulse at 1/T = 0.1 shows nine
-                     harmonics of nearly equal coherence); the refinement is the ML frequency of
-                     that member's lag products over all of x, divided by its harmonic number.
+                     harmonics of nearly equal coherence) — or, for a waveform that repeats whole
+                     (identical pulses: every harmonic is there, all of coherence ≈ 1, so the
+                     strongest may be any, Spooner's chirp train's 573rd), its repetition rate in
+                     the lag domain (`lag_period`), when the strongest is a multiple of it and the
+                     comb is there all the way up (`complete_comb`; not a TDMA frame's). The
+                     refinement is the ML frequency of that member's lag products over all of x,
+                     divided by its harmonic number.
       conjugate      the spacing of the conjugate cycle frequencies 2f₀ + kR, or 2f₀ ± R/2 (SQPSK
                      with SRRC pulses, and 8-VSB, have no non-conjugate features at all): the
                      strongest one and its nearest neighbour, each refined.
@@ -169,14 +225,20 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
     xb, _, cut = _prepared(x, filtered)
     seg = xb[: min(coarse, len(xb))]
     tol = 3 / len(seg)
-    dets, *_ = search(seg, nchan, conj=False, pfa=pfa)
+    dets, alpha, prof, th = search(seg, nchan, conj=False, pfa=pfa)
     nc = [a for a, _ in sorted(((unaliased(d.alpha, d.f, False, cut), d.strength) for d in dets),
                                key=lambda ad: -ad[1]) if a > tol]
     out, fund = [], []
+    R = lag_period(lag_search(seg, pfa=pfa), tol) if nc else None
     for top in nc:
         if any(abs(top / F - round(top / F)) * F < round(top / F) * tol for F in fund):
             continue                                 # a harmonic of a family already found
         m = max([k for a in nc for k in [round(top / a)] if 1 < k <= 12 and abs(top - k * a) < k * tol], default=1)
+        if R:                                        # a repetition rate it is a multiple of, and m is too
+            a = _refine(xb, top, False, len(seg), lags, 1 / top)
+            K = round(a / R)
+            if K > m and K % m == 0 and abs(a / R - K) < 0.1 and complete_comb(alpha, prof, th, R, K):
+                m = K
         fund.append(top / m)
         out.append(_refine(xb, top, False, len(seg), lags, m / top) / m)
         if len(out) == families:

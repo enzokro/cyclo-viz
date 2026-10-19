@@ -7,6 +7,33 @@ heading matches the tag.
 
 ## [Unreleased]
 
+### Added
+
+- `ssca(pad=…)` and `detect.null_variance(pad=…)`: α sampled every 1/(pad·N) at the same
+  resolution 1/N, with the null variance as the same smooth function between the grid lines.
+- `validation/field.py`: Markowski's libcsp, Leong's FAM, PySDR's chapter code and fchirono's
+  cyclic periodogram, fetched at pinned commits and run as published beside ours, on the same
+  signals, judged by the exact theory: calibration, α placement, level on and off the FFT grid,
+  coherence, reports on noise and on Spooner's gallery, speed. `pytest validation` holds each
+  cited fact; the weekly workflow prints the tables.
+
+### Changed
+
+- `search` samples α every 1/(2N) (`pad=2`): a cycle frequency half a cell off the grid keeps
+  its detection statistic (1.5 dB lost before). Its Bonferroni count includes the padded cells,
+  raising the threshold by ln 2 (0.14 dB), so p_fa stays a bound.
+- The `validation` extra adds matplotlib (two of the field's implementations import it).
+- `rate_candidates` reads a waveform that repeats whole (identical pulses, as LFM radar) at its
+  repetition rate in the lag domain (`blind.lag_period`): every harmonic of it is present with
+  coherence ≈ 1, so its strongest feature can be any (Spooner's chirp train: the 573rd). It does
+  so only when the comb is complete (`blind.complete_comb`), so a TDMA frame (GSM's symbol rate
+  is its frame rate's 1250th harmonic) keeps its symbol clock.
+
+### Fixed
+
+- `detect.lag_search` on MPS (its PSD was taken in float64 on the device). It had only ever run
+  on the CPU before.
+
 ## [0.1.0] - 2026-10-18
 
 The first release: a PyTorch toolbox for cyclostationary signal processing (`cyclo`), the exact

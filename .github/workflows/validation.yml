@@ -1,7 +1,8 @@
 name: External validation
 
-# The toolbox against the CSP Blog's published data and the standards' rates (validation/).
-# Weekly, and on demand: it downloads ~85 MB from a third party once, pinned by SHA-256 and cached.
+# The toolbox against the CSP Blog's published data and the standards' rates, and beside the
+# field's other open implementations run as published (validation/). Weekly, and on demand: it
+# downloads ~85 MB of data and ~150 kB of code from third parties, pinned by SHA-256 and cached.
 
 on:
   schedule:
@@ -26,13 +27,17 @@ jobs:
           cache-dependency-path: pyproject.toml
       - uses: actions/cache@v4
         with:
-          path: .cyclo-cache/*.zip
+          path: |
+            .cyclo-cache/*.zip
+            .cyclo-cache/field
           key: cyclo-external-${{ hashFiles('validation/fetch.py') }}
       - name: Install
         run: |
           python -m pip install "torch>=2.10" --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e ".[dev,validation]"
       - name: Tables
-        run: python -m validation.spooner | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          python -m validation.spooner | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m validation.field | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bounds
         run: python -m pytest -q validation
