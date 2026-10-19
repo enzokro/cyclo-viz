@@ -189,3 +189,20 @@ def test_lag_search_is_quiet_on_stationary_signals():
         s = cyclo.build({"seed": 3, "noise_db": -10, "sources": [spec],
                          "channel": [{"type": "multipath", "delay": 300, "level_db": -3}]}).render(1 << 16)
         assert cyclo.detect.lag_search(s) == []
+
+
+def test_blind_labels_read_like_theory():
+    "The notation theory uses, compared mod 1; nothing where the estimates explain nothing."
+    lab = lambda a, conj, f0=0.05: blind.label(a, conj, f0, 0.1, 1e-4)
+    assert [lab(0.3, False), lab(0.9, False, None), lab(0.0, True), lab(0.1, True), lab(0.15, True)] == \
+           ["3/T", "9/T", "2f₀-1/T", "2f₀", "2f₀+1/(2T)"]
+    assert lab(0.123, False) == "" and lab(0.1, True, None) == "" and blind.label(0.1, False, 0.05, None, 1e-4) == ""
+    f = torch.linspace(-0.5, 0.5, 512, dtype=torch.float64)
+    for src, same in (({"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rect"}, True),
+                      ({"type": "offset", "rate": 0.1, "carrier": 0.05}, False)):
+        x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [src]})
+        for ft in theory.features(x, f, True, (-0.5, 0.5)):
+            # BPSK: the same T both ways, the same name. MSK: theory's T is its rail's, 2/R_b, and
+            # the blind T is 1/R_b — '2f₀+1/T' there is '2f₀+1/(2T)' here; both must explain α
+            name = lab(ft.alpha, True)
+            assert name == ft.label.split("·")[-1] if same else name.endswith("/(2T)"), (ft.alpha, ft.label, name)

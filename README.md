@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 233 checks against theory, the literature and the null
+pytest                                        # 238 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -74,7 +74,7 @@ Layered so that each module only builds on the ones before it:
 
 ```
 pulses, alphabets, rng     pulse shapes with their spectra · symbol statistics · counter-based streams, walks, Wiener paths
-io                         recorded signals in the CSP Blog's .tim format (read_tim, write_tim)
+io                         recordings: the CSP Blog's .tim, .npy, raw complex float32 (read_tim, parse_signal)
 process                    signals as functions of continuous time + the PAM "atoms" they are made of
 cpm                        continuous-phase modulation and Laurent's decomposition
 signals, channel, spec     recipes · channel operators · declarative specs → Process
@@ -227,8 +227,10 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   so a rate above fs/2 and a band centred on Nyquist come out right. Without non-conjugate
   features the rate is the conjugate spacing, and OFDM's prefix, which the plane spreads too thin,
   is found in the lag domain. The lag search stays quiet on band-limited noise and on an echo.
-- **Recorded signals.** `.tim` files round-trip bit for bit in the published byte layout, and
-  malformed ones are refused in words.
+- **Recorded signals.** `.tim` files round-trip bit for bit in the published byte layout; `.npy`
+  arrays are read without unpickling and raw complex float32 as GNU Radio writes it. Malformed
+  files are refused in words. A recording goes through every path a scene does: the block never
+  exceeds the record, and its detections are named by the blind estimates in theory's notation.
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
   alarms. Detections are exactly the strong theoretical features, each explained by one, with no
@@ -282,6 +284,10 @@ publishing is opt-in, through a trusted publisher).
   - **Colour:** perceptual colormaps (magma, aurora in OKLab, berlin).
   - **Typesetting:** KaTeX for the equations. KaTeX and the fonts load from public CDNs, and fall
     back to plain text offline.
+- **Recordings:** *Open a recording…* (or drop a file anywhere on the page) analyses a capture
+  instead of a recipe: `.tim` (Spooner's gallery and datasets), `.npy`, or raw complex float32
+  (`.cf32`, `.cfile`). No theory is drawn. Each detection is named from what the blind estimates
+  find (k/T, 2f₀ + k/T, 2f₀ + (2k+1)/(2T)), and the record plays in a loop when live.
 - **Extending:** to add a signal, write a recipe in `cyclo/signals.py` and decorate it with
   `@source(...)`, declaring its `Param`s. The UI picks it up, and its theory comes free if it is
   built from atoms.

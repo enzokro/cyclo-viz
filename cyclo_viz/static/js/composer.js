@@ -71,9 +71,12 @@ function control(p, value, { input, commit }) {
 
 const labelOf = (c) => (typeof c === "number" && c >= 1024 && Number.isInteger(Math.log2(c)) ? `2^${Math.log2(c)}` : typeof c === "number" && c < 0.01 ? c.toExponential(0) : `${c}`);
 
+export const FORMATS = ".tim,.npy,.cf32,.cfile,.fc32";
+
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen }) {
     this.root = root;
+    this.onOpen = onOpen;
     this.recipes = Object.fromEntries(schema.sources.map((r) => [r.name, r]));
     this.ops = Object.fromEntries(schema.channel.map((r) => [r.name, r]));
     this.analysisParams = analysis;
@@ -83,6 +86,7 @@ export class Composer {
   }
 
   load(spec, analysis, preset) {
+    this.recording = null;
     this.spec = structuredClone(spec);
     this.spec.noise = this.spec.noise ?? true;
     this.analysis = { ...analysis };
@@ -90,13 +94,53 @@ export class Composer {
     this.render();
   }
 
+  // a capture instead of a recipe: no sources, channel or receiver to compose, only the analysis
+  loadRecording(info, analysis) {
+    this.recording = info;
+    this.preset = null;
+    this.spec = { recording: info.id };
+    this.analysis = { ...analysis };
+    this.render();
+  }
+
   emit(draft) { this.onSpec(structuredClone(this.spec), draft); }
 
+  _opener() {
+    const input = el("input", { type: "file", accept: FORMATS, style: { display: "none" } });
+    input.onchange = () => { if (input.files[0]) this.onOpen(input.files[0]); input.value = ""; };
+    return el("div", {}, input, el("button", { class: "add", title: `A capture to analyse: ${FORMATS.replaceAll(",", " ")}, or drop one anywhere on the page`,
+      onclick: () => input.click() }, "Open a recording…"));
+  }
+
+  _analysis() {
+    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis"));
+    const anCard = el("div", { class: "card" });
+    const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
+    for (const p of this.analysisParams) {
+      const c = control(p, this.analysis[p.name], { input: () => {}, commit: (v) => { this.analysis[p.name] = v; this.onAnalysis({ [p.name]: v }); } });
+      (p.advanced ? fine : anCard).append(c);
+    }
+    anCard.append(fine);
+    an.append(anCard);
+    return an;
+  }
+
   render() {
-    const s = this.spec;
+    const s = this.spec, r = this.recording;
+    if (r) {
+      const n = r.n >= 1 << 20 ? `${(r.n / (1 << 20)).toFixed(1)} M` : r.n >= 1024 ? `${Math.round(r.n / 1024)} k` : `${r.n}`;
+      const card = el("div", { class: "card" },
+        el("div", { class: "head" }, el("span", { class: "dot", style: { color: "#f4f1bb", background: "#f4f1bb" } }),
+          el("span", { class: "name", title: r.name }, r.name)),
+        el("div", { class: "doc" }, `${n} samples · ${r.power_db.toFixed(1)} dB · played in a loop`),
+        el("div", { class: "doc", style: { margin: 0 } }, "No exact theory for a capture: detections are explained by what the blind estimates find (k/T, 2f₀ + k/T), and the fingerprint is measured blind."));
+      this.root.replaceChildren(el("div", { class: "sec" }, el("h3", {}, "Recording"), card, this._opener()), this._analysis());
+      return;
+    }
     const scene = el("div", { class: "sec" }, el("h3", {}, "Scene"),
       el("div", { class: "card" }, el("div", { class: "head" }, el("span", { class: "name" }, this.preset ? this.preset.title : "Custom scene")),
-        el("div", { class: "doc", style: { margin: 0 } }, this.preset ? this.preset.tagline : "Your own composition.")));
+        el("div", { class: "doc", style: { margin: 0 } }, this.preset ? this.preset.tagline : "Your own composition.")),
+      this._opener());
     const srcSec = el("div", { class: "sec" }, el("h3", {}, "Sources", el("span", {}, `${s.sources.length}`)));
     s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], DOTS[i % DOTS.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); })));
     srcSec.append(this._adder("+ Add source", this.recipes, (name) => { s.sources.push(defaults(this.recipes[name])); this.render(); this.emit(false); }));
@@ -115,16 +159,7 @@ export class Composer {
     noiseCard.append(el("div", { class: "row" }, el("label", { title: "Every symbol, jitter and noise sample is a deterministic function of (seed, time)." }, "Realisation seed"),
       el("div", { class: "seedrow" }, seed, el("button", { title: "New realisation", onclick: () => { s.seed = Math.floor(Math.random() * 1e6); seed.value = s.seed; this.emit(false); } }, "⚄"))));
     rx.append(noiseCard);
-    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis"));
-    const anCard = el("div", { class: "card" });
-    const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
-    for (const p of this.analysisParams) {
-      const c = control(p, this.analysis[p.name], { input: () => {}, commit: (v) => { this.analysis[p.name] = v; this.onAnalysis({ [p.name]: v }); } });
-      (p.advanced ? fine : anCard).append(c);
-    }
-    anCard.append(fine);
-    an.append(anCard);
-    this.root.replaceChildren(scene, srcSec, chSec, rx, an);
+    this.root.replaceChildren(scene, srcSec, chSec, rx, this._analysis());
   }
 
   _card(obj, entry, dot, remove) {

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -20,6 +20,7 @@ import cyclo
 
 from .engine import ANALYSIS, Session
 from .presets import PRESETS
+from .recording import MAX_BYTES, STORE
 from .wire import pack
 
 STATIC = Path(__file__).parent / "static"
@@ -41,6 +42,22 @@ async def index():
 async def api_schema():
     return JSONResponse({"signals": cyclo.schema(), "analysis": [asdict(p) for p in ANALYSIS],
                          "presets": PRESETS, "device": str(cyclo.get_device(DEVICE))})
+
+
+@app.post("/api/recording")
+async def api_recording(request: Request, name: str = "recording.tim"):
+    """Upload a recording (the raw file as the body; `name` gives its format by extension). Answers
+    its id, to configure a session with {"recording": id}, and what it holds."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BYTES:
+            return JSONResponse({"error": f"{name}: larger than the {MAX_BYTES >> 20} MB a recording may be"}, 413)
+    try:
+        key, rec = await asyncio.to_thread(STORE.add, bytes(raw), name)
+    except (ValueError, OverflowError) as e:
+        return JSONResponse({"error": str(e)}, 400)
+    return JSONResponse({"id": key, **rec.info()})
 
 
 @app.websocket("/ws")

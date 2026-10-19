@@ -303,26 +303,34 @@ def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: f
     return ""
 
 
-def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,
-                    n0: int = 0, nchan: int = 64, pfa: float = 1e-3):
-    """The cyclic-cumulant fingerprint with f₀ and 1/T estimated from x itself (see the module
-    docstring). Returns dict(f0, rate, order, cumulants={(n, m): (alphas, values)}), where `order`
-    is the power n whose line gave the carrier — or None when x shows no symbol rate or no
-    carrier line (stationary noise, OFDM): nothing is invented."""
+def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3) -> dict:
+    """What the data say on their own: dict(rate, f0, order, rates). `rates` are every family
+    found; `rate` is the one that belongs with the carrier — with several signals, the family whose
+    harmonics are sine waves of the same xⁿ that gave f₀ — or the strongest if there is no carrier.
+    Entries are None where the data are silent (no rate, or no carrier line): nothing is invented."""
     rates = rate_candidates(x, nchan, pfa)
-    if not rates:
-        return None
-    car = estimate_carrier(x)
-    if car is None:
-        return None
-    f0, n = car
-    rate = rates[0]
-    if len(rates) > 1:                               # several signals: the rate whose harmonics are
-        xb, *_ = _prepared(x, True)                  # sine waves of the same xⁿ that gave the carrier
+    car = estimate_carrier(x) if rates else None
+    f0, n = car if car else (None, None)
+    rate = rates[0] if rates else None
+    if car and len(rates) > 1:
+        xb, *_ = _prepared(x, True)
         z = (xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n).to(torch.complex64)
 
         def side(r):
             return sum(float((z * ramp(-(n * f0 + s * r), len(z), 0, z.device)).mean().abs()) for s in (-1, 1))
         rate = max(rates, key=side)
-    return dict(f0=f0, rate=rate, order=n,
+    return dict(rate=rate, f0=f0, order=n, rates=rates)
+
+
+def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,
+                    n0: int = 0, nchan: int = 64, pfa: float = 1e-3, est: dict | None = None):
+    """The cyclic-cumulant fingerprint with f₀ and 1/T estimated from x itself (see the module
+    docstring, and `estimates`, whose result may be passed in as `est`). Returns dict(f0, rate,
+    order, cumulants={(n, m): (alphas, values)}), where `order` is the power n whose line gave the
+    carrier — or None when x shows no symbol rate or no carrier line (stationary noise, OFDM)."""
+    est = est or estimates(x, nchan, pfa)
+    if est["rate"] is None or est["f0"] is None:
+        return None
+    f0, rate = est["f0"], est["rate"]
+    return dict(f0=f0, rate=rate, order=est["order"],
                 cumulants=cyclic_cumulants(x, f0, rate, orders, harmonics=harmonics, n0=n0))

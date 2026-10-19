@@ -30,3 +30,21 @@ def test_malformed_is_refused(tmp_path, raw, words):
     (tmp_path / "bad.tim").write_bytes(raw)
     with pytest.raises(ValueError, match=words):
         cyclo.read_tim(tmp_path / "bad.tim")
+
+
+def test_other_formats(tmp_path):
+    "NumPy arrays (never unpickled) and raw complex float32, the format of GNU Radio's file sink."
+    import io
+
+    import numpy as np
+    x = torch.randn(300, dtype=torch.complex64)
+    buf = io.BytesIO()
+    np.save(buf, x.numpy())
+    assert torch.equal(cyclo.io.parse_signal(buf.getvalue(), "a.npy"), x)
+    assert torch.equal(cyclo.io.parse_signal(torch.view_as_real(x).numpy().astype("<f4").tobytes(), "a.cf32"), x)
+    obj = io.BytesIO()
+    np.save(obj, np.array([{"a": 1}], dtype=object), allow_pickle=True)
+    for raw, name, words in [(obj.getvalue(), "o.npy", "not a plain"), (b"\0" * 12, "a.cf32", "whole number"),
+                             (b"", "a.wav", "unknown format")]:
+        with pytest.raises(ValueError, match=words):
+            cyclo.io.parse_signal(raw, name)

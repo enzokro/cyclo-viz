@@ -30,7 +30,11 @@ async function boot() {
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
     onSpec: (spec, draft) => configure({ spec, draft }),
     onAnalysis: (a) => configure({ analysis: a }),
+    onOpen: openRecording,
   });
+  for (const ev of ["dragenter", "dragover"]) document.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add("dropping"); });
+  for (const ev of ["dragleave", "drop"]) document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) document.body.classList.remove("dropping"); });
+  document.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) openRecording(f); });
   wireTools();
   buildPresets();
   loadPreset(schema.presets[0]);
@@ -62,7 +66,7 @@ function connect() {
     if (m.type === "snapshot") onSnapshot(m.meta, m.arrays);
     else if (m.type === "selection") onSelection(m.meta, m.arrays);
     else if (m.type === "live") onLive(m.meta, m.arrays);
-    else if (m.type === "hos") { side.hos = m.meta.hos; }
+    else if (m.type === "hos") { side.hos = m.meta.hos; explainBlind(m.meta); }
   };
   ws.onclose = () => { toast("connection lost — reconnecting…"); setTimeout(connect, 1200); };
 }
@@ -166,6 +170,41 @@ function onLive(meta, A) {
   if (A.nc_caf) moments.liveR(A.nc_caf.data);
   stats(S.snap?.meta, meta);
 }
+
+// A detection theory cannot explain (a capture, or an inexact scene) is explained by the blind
+// estimates instead, once the fingerprint step has made them: k/T, 2f₀ + k/T, 2f₀ + (2k+1)/(2T).
+function explainBlind(m) {
+  if (!S.snap || S.snap.meta.exact || !m.blind || m.version !== S.snap.meta.version) return;
+  let changed = false;
+  for (const [key, conj] of [["nc", false], ["c", true]]) {
+    for (const d of S.snap.meta[`${key}_detections`] || []) {
+      const l = m.blind.labels.find((b) => b.conj === conj && Math.abs(b.alpha - d.alpha) < 1e-9);
+      if (l && !d.label) { d.label = l.label; changed = true; }
+    }
+  }
+  if (changed) onSnapshot(S.snap.meta, S.snap.arrays);
+}
+
+async function openRecording(file) {
+  toast(`reading ${file.name}…`);
+  let info;
+  try {
+    const r = await fetch(`/api/recording?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file,
+      headers: { "Content-Type": "application/octet-stream" } });
+    info = await r.json();
+    if (!r.ok) throw new Error(info.error || `HTTP ${r.status}`);
+  } catch (e) { toast(String(e.message || e)); return; }
+  S.preset = null;
+  $$("#presets .chip").forEach((c) => c.classList.remove("on"));
+  S.sel = null;
+  composer.loadRecording(info, S.analysis);
+  $("#story").innerHTML = `<b>${esc(info.name)} — a recording</b>No theory here: what you see is estimated, and each detection is named by the carrier and symbol rate the data reveal on their own (Higher order tab).`;
+  $("#story").style.display = "";
+  configure({ spec: { recording: info.id }, keep_selection: false });
+  toast(`${info.name}: ${info.n} samples`);
+}
+
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // ------------------------------------------------------------------------------ hero data
 function updateHero(animate) {

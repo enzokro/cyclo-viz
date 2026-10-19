@@ -25,6 +25,7 @@ from cyclo.spec import Param, build
 from cyclo.spectral import frames, psd, spectrogram
 
 from .presets import DEFAULT
+from .recording import STORE, Recording
 
 ANALYSIS = [
     Param("n", 65536, "Block length N", choices=[16384, 32768, 65536, 131072, 262144], unit="samples",
@@ -80,8 +81,8 @@ class Session:
     # ------------------------------------------------------------------ configuration
     def configure(self, spec=None, analysis=None, keep_selection=True):
         if spec is not None:
-            self.spec = spec
-            self.proc = build(spec)
+            proc = STORE.get(spec["recording"]) if isinstance(spec, dict) and "recording" in spec else build(spec)
+            self.spec, self.proc = spec, proc
         if not keep_selection:
             self.sel = None
         if analysis:
@@ -101,7 +102,10 @@ class Session:
     def snapshot(self, from_stream=False, draft=False):
         "Everything for one block. A `draft` (while a slider is dragged) uses a quarter of the block."
         A, P = self.analysis, self.proc
-        N, nchan, amax = A["n"] // (4 if draft else 1), A["nchan"], A["alpha_max"]
+        N, nchan, amax = A["n"], A["nchan"], A["alpha_max"]
+        if isinstance(P, Recording):          # a block longer than the record would repeat it, and
+            N = min(N, 1 << (len(P.x).bit_length() - 1))       # invent cycle frequencies at k/len
+        N //= 4 if draft else 1
         t_all, tm = time.perf_counter(), {}
         n0 = max(self.cursor - N, 0) if from_stream else 0
         t0 = time.perf_counter()
@@ -161,7 +165,7 @@ class Session:
                 tm[f"theory_{key}"] = _ms(t0)
 
         # --- blind search (SSCA, standardised null) and cycle-domain profiles
-        dets_all = {}
+        dets_all = self.dets = {}
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
@@ -202,6 +206,7 @@ class Session:
             device=str(self.device), resolution=res, timings=tm, power_db=10 * math.log10(power + 1e-30),
             noise_db=10 * math.log10(P.noise) if P.noise > 0 else None, wf_row_len=row_len,
             components=[dict(tag=a.tag, T=a.T, f0=a.f0) for a in _first_atoms(P)],
+            recording=P.info() if isinstance(P, Recording) else None,
             selection=self._default_selection(meta)))
         return meta, arrays
 
@@ -260,8 +265,13 @@ class Session:
             self.snapshot()
         x, n0 = self.block
         t0 = time.perf_counter()
-        out = self._hos(x.cpu(), n0)                     # many small steps: ~7× faster on the CPU than MPS
-        return dict(version=self.version, hos=out, ms=_ms(t0)), {}
+        est = cyclo.blind.estimates(x.cpu())             # many small steps: ~7× faster on the CPU than MPS
+        out = self._hos(x.cpu(), n0, est)
+        tol = 4 / len(x)
+        labels = [dict(alpha=d.alpha, conj=conj, label=cyclo.blind.label(d.alpha, conj, est["f0"], est["rate"], tol))
+                  for conj, dets in getattr(self, "dets", {}).items() for d in dets]
+        blind = dict(rate=est["rate"], f0=est["f0"], order=est["order"], labels=[l for l in labels if l["label"]])
+        return dict(version=self.version, hos=out, blind=blind, ms=_ms(t0)), {}
 
     def _truth(self, f0, rate):
         "The scene's finite-alphabet component that the blind estimates found, if it is exactly known."
@@ -273,10 +283,10 @@ class Session:
         hits = [a for a in cand if abs(1 / a.T - rate) < tol and abs((a.f0 - f0 + 0.5) % 1 - 0.5) < tol]
         return min(hits, key=lambda a: abs(1 / a.T - rate), default=None)
 
-    def _hos(self, x, n0):
+    def _hos(self, x, n0, est=None):
         orders = [(2, 0), (2, 1), (4, 0), (4, 1), (4, 2), (6, 0), (6, 1), (6, 2), (6, 3)]
         H = 2
-        b = cyclo.blind_cumulants(x, orders, harmonics=H, n0=n0)
+        b = cyclo.blind_cumulants(x, orders, harmonics=H, n0=n0, est=est)
         if b is None:
             return None
         est, a = b["cumulants"], self._truth(b["f0"], b["rate"])

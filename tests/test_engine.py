@@ -66,3 +66,29 @@ def test_fingerprint_error_bars_are_honest(rate):
     rows = s.hos()[0]["hos"]["rows"]
     z = [abs(r["est"] - r["theory"]) / r["se"] for r in rows if r["theory"] is not None]
     assert len(z) == 45 and max(z) < 4.5
+
+
+def test_a_recording_is_a_scene(session, tmp_path):
+    """A capture goes through every path a recipe does. No theory is drawn; the detections are
+    explained by the blind estimates instead (rect BPSK, 1/T = 0.1, f₀ = 0.05, as Spooner's gallery
+    signal); the block never exceeds the record, which looping would make periodic in its length."""
+    import cyclo
+    from cyclo_viz.recording import STORE
+    x = cyclo.build({"seed": 4, "noise_db": -10, "sources": [{"type": "linear", "constellation": "bpsk", "rate": 0.1,
+                                                               "carrier": 0.05, "pulse": "rect"}]}).render(40000)
+    cyclo.write_tim(tmp_path / "bpsk.tim", x)
+    key, rec = STORE.add((tmp_path / "bpsk.tim").read_bytes(), "bpsk.tim")
+    s = session
+    s.configure({"recording": key}, {"n": 65536, "nchan": 64}, keep_selection=False)
+    meta, arrays = s.snapshot()
+    _finite(arrays)
+    assert meta["n"] == 32768 and not meta["exact"] and "nc_C_theory" not in arrays
+    assert meta["recording"]["name"] == "bpsk.tim" and meta["recording"]["n"] == 40000
+    out, _ = s.hos()
+    b = out["blind"]
+    assert abs(b["rate"] - 0.1) < 1e-5 and abs(b["f0"] - 0.05) < 1e-5 and out["hos"] is not None
+    got = {(l["conj"], l["label"]) for l in b["labels"]}
+    assert {(False, "1/T"), (True, "2f₀"), (True, "2f₀+1/T"), (True, "2f₀-1/T")} <= got, got
+    s.live_tick()
+    with pytest.raises(KeyError, match="open it again"):
+        s.configure({"recording": "0123456789abcdef"})
