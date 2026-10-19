@@ -138,6 +138,8 @@ function onSnapshot(meta, A) {
   }
   moments.lines = meta.lines;
   $(".wipe").classList.toggle("off", !meta.exact);
+  if (meta.theory_note && meta.theory_note !== S.theoryNote) toast(`No theory drawn: ${meta.theory_note}`);
+  S.theoryNote = meta.theory_note;
   stats(meta);
   if (meta.selection && !S.sel) select(meta.selection);
 }

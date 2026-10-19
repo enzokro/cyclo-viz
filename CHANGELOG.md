@@ -53,7 +53,7 @@ theory of what it samples, and a living visualizer built on it (`cyclo_viz`).
 
 ### Validated
 
-- 241 tests: theory against independent constructions and against every estimator; null
+- 242 tests: theory against independent constructions and against every estimator; null
   calibration; blind estimation bounds; devices (CPU, MPS, CUDA); the engine and the server end
   to end. A mutation pass planted 21 plausible bugs; every one is caught.
 - External validation (`pytest validation`) against Spooner's published data: his FSM estimates

@@ -47,6 +47,7 @@ ANALYSIS = [
 ]
 ROWS = 256
 LIVE_NCHAN = 64
+THEORY_BUDGET = 25.0       # seconds of exact theory one snapshot may spend before the scene goes without
 WF_NFFT = 256
 
 
@@ -79,6 +80,8 @@ class Session:
         self.taus = torch.arange(-16, 17)
         self.sel = None
         self.theory_cache = OrderedDict()   # theory depends on the scene, not its realisation
+        self.theory_off = {}                 # scenes whose exact theory exceeds the budget: why
+        self._deadline = None
         self._reset_live()
 
     # ------------------------------------------------------------------ configuration
@@ -122,10 +125,11 @@ class Session:
         t0 = time.perf_counter()
         f, S = psd(x, 512)
         arrays["psd_f"], arrays["psd"] = f, _db(S)
-        exact = P.exact
-        if exact:
-            arrays["psd_theory"] = _db(theory.psd(P, f))
-        lines_th = theory.lines(P) if exact else []
+        self._deadline = time.perf_counter() + THEORY_BUDGET
+        S_th = self._theory(theory.psd, P, f)
+        if S_th is not None:
+            arrays["psd_theory"] = _db(S_th)
+        lines_th = self._theory(theory.lines, P) or []
         wf_f, wf, row_len = spectrogram(x, WF_NFFT, ROWS)
         arrays["wf"] = _db(wf)
         tm["spectra"] = _ms(t0)
@@ -154,18 +158,28 @@ class Session:
             arrays[f"{key}_cdp"] = img["profile"]
             res = dict(df=img["df"], dalpha=img["dalpha"], dt=img["dt"], K=img["K"])
             tm[f"plane_{key}"] = _ms(t0)
-            if exact:
-                t0 = time.perf_counter()
-                lo, hi = ranges[conj]
-                edges = torch.linspace(lo, hi, ROWS + 1, dtype=torch.float64)
-                sub = (torch.arange(2 * nchan, dtype=torch.float64) + 0.5) / (2 * nchan) - 0.5
-                S_t, C_t, feats = self._theory_plane(P, edges, sub, conj, (nchan, amax))
+            t0 = time.perf_counter()
+            lo, hi = ranges[conj]
+            edges = torch.linspace(lo, hi, ROWS + 1, dtype=torch.float64)
+            sub = (torch.arange(2 * nchan, dtype=torch.float64) + 0.5) / (2 * nchan) - 0.5
+            th = self._theory(self._theory_plane, P, edges, sub, conj, (nchan, amax))
+            if th is not None:
+                S_t, C_t, feats = th
                 arrays[f"{key}_C_theory"] = C_t.reshape(ROWS, nchan, 2).amax(-1)
                 arrays[f"{key}_S_theory"] = _db(S_t.reshape(ROWS, nchan, 2).amax(-1))
                 meta[f"{key}_theory"] = [dict(alpha=ft.alpha, strength=ft.strength, label=ft.label,
                                               f=float(sub[int(ft.C.abs().argmax())]) if ft.C is not None else 0.0)
                                          for ft in feats if ft.strength > 0.02 and (conj or ft.alpha > 1e-9)][:256]
                 tm[f"theory_{key}"] = _ms(t0)
+
+        exact = self._exact()
+        if not exact:                        # a budget that ran out part-way: no theory at all, not half
+            for k in [k for k in arrays if k.endswith("_theory")]:
+                del arrays[k]
+            for k in ("nc_theory", "c_theory"):
+                meta.pop(k, None)
+            lines_th = []
+        meta["theory_note"] = self.theory_off.get(self._scene())
 
         # --- blind search (SSCA, standardised null) and cycle-domain profiles
         dets_all = self.dets = {}
@@ -213,10 +227,32 @@ class Session:
             selection=self._default_selection(meta)))
         return meta, arrays
 
+    def _scene(self):
+        "The scene, without its realisation: what the theory depends on."
+        spec = {k: v for k, v in self.spec.items() if k != "seed"} if isinstance(self.spec, dict) else self.spec
+        return json.dumps(spec, sort_keys=True, default=str)
+
+    def _exact(self):
+        return self.proc.exact and self._scene() not in self.theory_off
+
+    def _theory(self, fn, *args, **kw):
+        """A theory evaluation within this snapshot's budget. Past it, None — and the scene goes
+        without theory from then on (estimates, detections and blind labels carry on), rather than
+        freeze the session: a periodic warp on OFDM pairs a thousand Bessel-sideband atoms."""
+        if not self._exact():
+            return None
+        left = (self._deadline or time.perf_counter() + THEORY_BUDGET) - time.perf_counter()
+        try:
+            with theory.budget(max(left, 0.0)):
+                return fn(*args, **kw)
+        except theory.TheoryTimeout:
+            self.theory_off[self._scene()] = (f"its exact theory needs more than {THEORY_BUDGET:.0f} s "
+                                              f"({len(self.proc.atoms)} atoms); estimates only")
+            return None
+
     def _theory_plane(self, P, edges, sub, conj, grid):
         "theory.plane, remembered for the last few scenes: a new seed, a pause or a new p_fa reuse it."
-        spec = {k: v for k, v in self.spec.items() if k != "seed"} if isinstance(self.spec, dict) else self.spec
-        key = (json.dumps(spec, sort_keys=True, default=str), grid, conj)
+        key = (self._scene(), grid, conj)
         if key not in self.theory_cache:
             self.theory_cache[key] = theory.plane(P, edges, sub, conj)
             while len(self.theory_cache) > 8:
@@ -289,7 +325,7 @@ class Session:
 
     def _truth(self, f0, rate):
         "The scene's finite-alphabet component that the blind estimates found, if it is exactly known."
-        if not self.proc.exact:
+        if not self._exact():
             return None
         cand = [a for a in self.proc.atoms
                 if a.tf is not None and getattr(self.proc.sources[a.src], "points", None) is not None]
@@ -335,10 +371,11 @@ class Session:
         if self.block is None:
             self.snapshot()
         x, n0 = self.block
-        if self.proc.exact:                  # snap onto an exact cycle frequency within resolution
+        if self._exact():                    # snap onto an exact cycle frequency within resolution
             tol = 3 / len(x) + 1e-4 * abs(alpha)
-            near = theory.features(self.proc, torch.zeros(1, dtype=torch.float64), conj,
-                                   (alpha - tol, alpha + tol), coherence=False, min_strength=0)
+            self._deadline = time.perf_counter() + THEORY_BUDGET
+            near = self._theory(theory.features, self.proc, torch.zeros(1, dtype=torch.float64), conj,
+                                (alpha - tol, alpha + tol), coherence=False, min_strength=0) or []
             if near:
                 alpha = min(near, key=lambda ft: abs(ft.alpha - alpha)).alpha
         self.sel = dict(f=float(f), alpha=float(alpha), conj=bool(conj))
@@ -349,7 +386,7 @@ class Session:
         fs, S, C = scf_slice(x, alpha, nfft_slice, conj=conj, n0=n0)
         arrays = {"slice_f": fs, "slice_S": S, "slice_C": C}
         meta = dict(self.sel)
-        feats = theory.features(self.proc, fs, conj, (alpha - 1e-7, alpha + 1e-7)) if self.proc.exact else []
+        feats = self._theory(theory.features, self.proc, fs, conj, (alpha - 1e-7, alpha + 1e-7)) or []
         if feats:
             arrays["slice_S_theory"], arrays["slice_C_theory"] = feats[0].S, feats[0].C
             meta["theory_label"] = feats[0].label

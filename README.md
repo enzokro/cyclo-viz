@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 241 checks against theory, the literature and the null
+pytest                                        # 242 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -243,7 +243,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Engine.** Every scene goes through every session path a browser drives on every available
   device: snapshots, drafts, both selection branches, the fingerprint, live ticks, Fast-SC.
   The test asserts finite output, catching plumbing bugs such as float64 reaching MPS. A new
-  seed reuses the theory plane (an expectation does not depend on the realisation). The server
+  seed reuses the theory plane (an expectation does not depend on the realisation). A scene
+  whose exact theory exceeds a 25 s budget shows estimates only, says why, and never retries. The server
   answers malformed messages and bad uploads in words, over a real socket.
 
 ## External validation (`pytest validation`, a few minutes)

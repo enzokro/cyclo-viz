@@ -35,16 +35,44 @@ smoothed by a Lorentzian of that width (stage by stage, with any filter applied 
 and otherwise the phase wanders without bound and the pair contributes nothing. Lines become
 Lorentzian lumps.
 """
+import contextlib
+import contextvars
 import math
+import time
 from dataclasses import dataclass
+from fractions import Fraction
 
 import torch
-
-from fractions import Fraction
 
 from ._util import TAU
 from .alphabets import Alphabet
 from .process import Process, Tone
+
+
+class TheoryTimeout(RuntimeError):
+    "The theory of this process would take longer than the time allowed (see `budget`)."
+
+
+_DEADLINE = contextvars.ContextVar("theory_deadline", default=None)
+
+
+@contextlib.contextmanager
+def budget(seconds: float | None):
+    """Within the block, theory evaluations give up with TheoryTimeout once `seconds` have passed
+    (checked between atom pairs). Exact theory can be costly — a periodic time warp turns each of
+    OFDM's subcarriers into dozens of Bessel-sideband atoms, a thousand atoms paired — and an
+    interactive caller must not wait minutes for it. None: no limit (the default everywhere)."""
+    tok = _DEADLINE.set(None if seconds is None else time.perf_counter() + seconds)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(tok)
+
+
+def _on_time():
+    d = _DEADLINE.get()
+    if d is not None and time.perf_counter() > d:
+        raise TheoryTimeout("the exact theory of this scene exceeds its time budget")
 
 
 @dataclass
@@ -424,6 +452,7 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
     "Σ over atom pairs and aliases of S^α(f), for every cycle frequency α ∈ [lo, hi]."
     keys, alphas, rows, names = [], [], [], []
     for ai, aj in _pairs(proc):
+        _on_time()
         T, src = ai.T, proc.sources[ai.src]
         if abs(ai.T - aj.T) > 1e-9 * T:
             continue
@@ -617,6 +646,7 @@ def lines(proc: Process, tol: float = 1e-9) -> list[tuple[float, complex, str]]:
         if not z.pn:                                                      # phase noise dissolves sine waves
             add(z.f, z.A, z.tag or "tone")
     for a in proc.atoms:
+        _on_time()
         if a.pn:
             continue
         mu = proc.sources[a.src].mean_of(a.stream, a.conj)              # E[b_k] over one period

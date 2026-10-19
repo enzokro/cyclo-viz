@@ -185,6 +185,8 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
 6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
 7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,
-   and cached per scene (a new seed reuses it), but not interactive the first time.
+   and cached per scene (a new seed reuses it), but not interactive the first time. A periodic
+   warp on OFDM makes 1312 Bessel-sideband atoms; that scene's theory exceeds the visualizer's
+   25 s budget (`theory.budget`), so it shows estimates only and says why.
 8. The lag search cannot see past a spectral line: a tone keeps R⁰(τ) from decaying, so no lag
    is past the main lobe (DVB-T's continual pilots would hide its prefix).

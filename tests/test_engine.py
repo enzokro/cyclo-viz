@@ -107,3 +107,20 @@ def test_theory_is_reused_across_realisations():
     s.configure({**spec, "noise_db": -3})                       # the noise level is part of the scene
     s.snapshot()
     assert len(s.theory_cache) == 4
+
+
+def test_a_scene_whose_theory_is_too_costly_goes_without(monkeypatch):
+    """Exact theory can take minutes (a periodic warp on OFDM pairs a thousand Bessel-sideband
+    atoms). Past the budget the scene shows estimates only, says why, and does not try again."""
+    import cyclo_viz.engine as engine
+    monkeypatch.setattr(engine, "THEORY_BUDGET", 0.0)
+    s = Session("cpu")
+    s.configure({"seed": 1, "noise_db": -10, "sources": [{"type": "linear", "rate": 0.1}]}, {"n": 16384, "nchan": 64})
+    meta, arrays = s.snapshot()
+    assert not meta["exact"] and "estimates only" in meta["theory_note"]
+    assert not any(k.endswith("_theory") for k in arrays) and "nc_C" in arrays and meta["nc_detections"]
+    monkeypatch.setattr(engine, "THEORY_BUDGET", 60.0)            # remembered: not retried per snapshot
+    meta, _ = s.snapshot()
+    assert not meta["exact"] and len(s.theory_cache) == 0
+    m, a = s.select(0.0, 0.1, False)
+    assert "slice_C_theory" not in a
