@@ -40,9 +40,13 @@ def test_no_false_alarms_on_stationary_signals(seed):
     [{"type": "offset", "rate": 0.08, "carrier": -0.04}],
     [{"type": "linear", "constellation": "bpsk", "rate": 0.1}, {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.03}],
     [{"type": "linear", "constellation": "bpsk", "rate": 0.125, "carrier": 0.4, "rolloff": 0.5}],
-], ids=["bpsk", "msk", "cochannel", "band-at-nyquist"])
+    [{"type": "impacts", "rate": 0.0167, "damping": 0.003, "jitter": 0.08, "spread": 0.47}],
+], ids=["bpsk", "msk", "cochannel", "band-at-nyquist", "impulsive"])
 def test_detections_are_exactly_the_strong_theoretical_features(spec):
-    x = cyclo.build({"seed": 4, "noise_db": -6, "sources": spec})
+    """Everything found is real and explained, and every strong feature is found. 'impulsive':
+    jittered impacts ringing a narrow resonance, at high SNR, have a fourth cumulant that a
+    Gaussian null ignores — 20 false alarms at |C| ≈ 0.19, until the excess is measured."""
+    x = cyclo.build({"seed": 4, "noise_db": -19 if spec[0]["type"] == "impacts" else -6, "sources": spec})
     s = x.render(1 << 16)
     for conj in (False, True):
         dets, *_ = cyclo.search(s, 64, conj=conj)

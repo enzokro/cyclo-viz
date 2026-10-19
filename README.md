@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 238 checks against theory, the literature and the null
+pytest                                        # 240 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -176,7 +176,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 | `cyclic_autocorrelation`, `cyclic_mean`, `tv_autocorr`, `find_lines` | cyclic moments, time-varying moments, additive sine waves | Gardner; Napolitano (2019) |
 | `cyclic_cumulants` | sine-wave extraction of temporal moments → moment-to-cumulant formula → cyclic cumulants | Spooner & Gardner (1994) |
 | `estimate_rate`, `estimate_carrier`, `blind_cumulants` | blind carrier and symbol rate to ≪ 1/N: the second-order rate family whose harmonics are sine waves of the same `xⁿ` that gave the carrier, refined by ML frequency estimation | in the spirit of Spooner |
-| `search` | blind search: each SSCA cell standardised by its *exact* null variance `V = (Σg²/w_c²)∫|W(ν−f_k)|²S⁰(ν)S⁰(ν−α)dν` (+ the conjugate self-term), so `|Z|²/V ~ Exp(1)` under "stationary Gaussian with this PSD"; threshold `ln(n/p_fa)`, then prominence-based peak picking | — |
+| `search` | blind search: each SSCA cell standardised by its *exact* null variance `V = (Σg²/w_c²)∫|W(ν−f_k)|²S⁰(ν)S⁰(ν−α)dν` (+ the conjugate self-term), so `|Z|²/V ~ Exp(1)` under "stationary Gaussian with this PSD"; a non-Gaussian excess (impulsive signals) measured from each strip's null cells; threshold `ln(n/p_fa)`, then prominence-based peak picking | — |
+| `lag_search` | lags where R⁰(τ) stands out of its null `∫S⁰²/n`, and the lines of their lag products: OFDM's prefix, at 1/N resolution | — |
 
 ## What the tests prove (`pytest`, about two minutes)
 
@@ -234,7 +235,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 - **Detection.** The standardised statistic is Exp(1) under the null, in both mean and tail, for
   white and bandlimited noise, non-conjugate and conjugate. Stationary signals raise no false
   alarms. Detections are exactly the strong theoretical features, each explained by one, with no
-  copies leaking in from a band at the Nyquist edge. DSSS is found 14 dB under the
+  copies leaking in from a band at the Nyquist edge, and none from an impulsive signal's fourth
+  cumulant, whose excess over the Gaussian null is measured from the strip's null cells. DSSS is found 14 dB under the
   noise.
 - **Devices.** MPS/CUDA results equal CPU results (on Apple GPUs this holds from torch 2.10; on
   2.7–2.9 the blind-rate test catches silently wrong statistics).

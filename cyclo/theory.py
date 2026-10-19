@@ -488,8 +488,10 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
                 near, c, M = _smooth(X, w, post, [(f + q - r / 2)[None, :] for q in range(q_lo, q_hi + 1)],
                                      _lag_reach(ai, aj, lags, T))
                 S = sum(near) + _far(c, M, w, post, f, r, q_lo, q_hi)
-            else:
-                S = sum(X((f + q - r / 2)[None, :]) for q in qs)
+            else:                      # all q at once (a leading axis, summed), in blocks of ≤ 2²² values
+                qt = torch.as_tensor(list(qs), dtype=torch.float64)
+                step = max(1, (1 << 22) // (len(hs) * len(f)))
+                S = sum(X(f[None, None, :] + qc[:, None, None] - r / 2).sum(0) for qc in qt.split(step))
             a_d = D + hs.double() / (Q * T) - r
             keys.append(torch.round(a_d / tol).long())
             alphas.append(a_d)

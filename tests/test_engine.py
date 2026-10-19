@@ -92,3 +92,17 @@ def test_a_recording_is_a_scene(session, tmp_path):
     s.live_tick()
     with pytest.raises(KeyError, match="open it again"):
         s.configure({"recording": "0123456789abcdef"})
+
+
+def test_theory_is_reused_across_realisations():
+    "A new seed changes the realisation, not the expectation: the theory plane is not recomputed."
+    s = Session("cpu")
+    spec = {"seed": 1, "noise_db": -10, "sources": [{"type": "linear", "rate": 0.1, "carrier": 0.05}]}
+    s.configure(spec, {"n": 16384, "nchan": 64})
+    first, _ = s.snapshot()
+    s.configure({**spec, "seed": 2})
+    again, _ = s.snapshot()
+    assert len(s.theory_cache) == 2 and again["nc_theory"] == first["nc_theory"]
+    s.configure({**spec, "noise_db": -3})                       # the noise level is part of the scene
+    s.snapshot()
+    assert len(s.theory_cache) == 4

@@ -105,9 +105,38 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
     return V * scale
 
 
+def excess(T: torch.Tensor, gamma: float, block: int = 256, z: float = 3.0, guard: int = 3) -> torch.Tensor:
+    """The null's non-Gaussian excess, measured: for each block of `block` cells along a strip's α
+    (dim 0), the median of T = |Z|²/V over its null cells, divided by ln 2 — 1 for an Exp(1)
+    statistic. It is kept where it exceeds 1 by more than z standard errors of that median
+    (1/(√n·ln 2) for n null cells), else 1. Null cells are those farther than `guard` cells from
+    any cell over the threshold `gamma`; a block with fewer than a quarter of its cells null cannot
+    measure its null, and keeps the Gaussian level.
+
+    V is exact for a Gaussian null. An impulsive signal is not Gaussian: sparse impacts ringing a
+    resonance have a large fourth cumulant, which adds a term to the variance of every cyclic
+    periodogram cell, and the statistic then crosses a Gaussian threshold far off any feature.
+    Each cell still sums thousands of samples, so off the features T stays exponential, with a
+    larger mean, which the median of the null cells measures. Features can be dense — a pulse
+    train puts one every 1/PRI, every 8 cells for 8 pulses of Spooner's radar — and then no cell
+    is null and nothing is measured. Only an excess is applied, never a lower level."""
+    N, K = T.shape
+    hot = torch.nn.functional.max_pool1d((T > gamma).T.float()[None], 2 * guard + 1, 1, guard)[0].T > 0
+    nb = max(N // block, 1)
+    n = N // nb
+    cells = torch.where(hot, torch.full_like(T, float("nan")), T)[: nb * n].reshape(nb, n, K)
+    m = cells.nanmedian(dim=1).values / math.log(2)
+    valid = (~cells.isnan()).sum(1)
+    se = 1 / (valid.clamp(min=1).float().sqrt() * math.log(2))
+    ok = (valid >= n // 4) & (m > 1 + z * se)
+    fac = torch.where(ok, m, torch.ones_like(m)).repeat_interleave(n, 0)
+    return torch.cat([fac, fac[-1:].expand(N - len(fac), K)]) if len(fac) < N else fac
+
+
 def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e-3, max_peaks: int = 24,
            plane: Plane | None = None):
-    """Blind cycle-frequency search with the SSCA and the standardised null statistic.
+    """Blind cycle-frequency search with the SSCA and the standardised null statistic (the exact
+    Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`).
     Returns (detections, α axis, coherence profile, coherence guide threshold). The plane's tips
     (|α| → 1, which alias α ≈ 0), the α ≈ 0 PSD itself and the cells at the Nyquist edge are excluded."""
     pl = plane or ssca(x, nchan, conj)
@@ -115,6 +144,9 @@ def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e
     V = null_variance(x, nchan, N, conj)
     floor = 1e-6 * float(V.max())
     T = pl.S.abs() ** 2 / V.clamp(min=floor)
+    n_tests = pl.S.numel() / (1 if conj else 2)
+    gamma = math.log(n_tests / pfa)
+    T = T / excess(T, gamma).to(T.device)             # a non-Gaussian (impulsive) null, measured
     # A cell whose component f + α/2 or f ∓ α/2 lies within a channel width of ±½ also correlates
     # the component one period over, and books it one unit off in α: a copy of a feature that its
     # inner cells show in place. (The strip at f_k = −½ is the strip at +½.)
@@ -126,8 +158,6 @@ def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e
     lo = -1.0 if conj else 0.0
     alpha, score = pl.profile(T, (lo, 1.0))
     _, prof = pl.profile(pl.C.abs().masked_fill(edge, 0.0), (lo, 1.0))
-    n_tests = pl.S.numel() / (1 if conj else 2)
-    gamma = math.log(n_tests / pfa)
     keep = alpha.abs() < 1 - 2 * pl.df
     if not conj:
         keep &= alpha.abs() > 4 * pl.dalpha

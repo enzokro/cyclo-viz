@@ -11,8 +11,10 @@ Three products, all computed with `cyclo`:
              probe and the cyclic autocorrelations accumulating as integration time grows.
 """
 import copy
+import json
 import math
 import time
+from collections import OrderedDict
 
 import torch
 
@@ -76,6 +78,7 @@ class Session:
         self.cycles = {False: [0.0], True: []}
         self.taus = torch.arange(-16, 17)
         self.sel = None
+        self.theory_cache = OrderedDict()   # theory depends on the scene, not its realisation
         self._reset_live()
 
     # ------------------------------------------------------------------ configuration
@@ -156,7 +159,7 @@ class Session:
                 lo, hi = ranges[conj]
                 edges = torch.linspace(lo, hi, ROWS + 1, dtype=torch.float64)
                 sub = (torch.arange(2 * nchan, dtype=torch.float64) + 0.5) / (2 * nchan) - 0.5
-                S_t, C_t, feats = theory.plane(P, edges, sub, conj)
+                S_t, C_t, feats = self._theory_plane(P, edges, sub, conj, (nchan, amax))
                 arrays[f"{key}_C_theory"] = C_t.reshape(ROWS, nchan, 2).amax(-1)
                 arrays[f"{key}_S_theory"] = _db(S_t.reshape(ROWS, nchan, 2).amax(-1))
                 meta[f"{key}_theory"] = [dict(alpha=ft.alpha, strength=ft.strength, label=ft.label,
@@ -209,6 +212,17 @@ class Session:
             recording=P.info() if isinstance(P, Recording) else None,
             selection=self._default_selection(meta)))
         return meta, arrays
+
+    def _theory_plane(self, P, edges, sub, conj, grid):
+        "theory.plane, remembered for the last few scenes: a new seed, a pause or a new p_fa reuse it."
+        spec = {k: v for k, v in self.spec.items() if k != "seed"} if isinstance(self.spec, dict) else self.spec
+        key = (json.dumps(spec, sort_keys=True, default=str), grid, conj)
+        if key not in self.theory_cache:
+            self.theory_cache[key] = theory.plane(P, edges, sub, conj)
+            while len(self.theory_cache) > 8:
+                self.theory_cache.popitem(last=False)
+        self.theory_cache.move_to_end(key)
+        return self.theory_cache[key]
 
     def _default_selection(self, meta):
         if self.sel is not None:
