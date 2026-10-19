@@ -183,5 +183,8 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
 4. Angular-domain resampling for machines with varying speed.
 5. Side-by-side comparison with Antoni's and Markowski's estimators on shared signals.
 6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
-7. The lag search cannot see past a spectral line: a tone keeps R⁰(τ) from decaying, so no lag
+7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
+   71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,
+   and cached per scene (a new seed reuses it), but not interactive the first time.
+8. The lag search cannot see past a spectral line: a tone keeps R⁰(τ) from decaying, so no lag
    is past the main lobe (DVB-T's continual pilots would hide its prefix).

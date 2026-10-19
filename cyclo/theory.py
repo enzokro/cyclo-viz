@@ -236,8 +236,11 @@ def _far(c, M, w, post, f, r, q_lo, q_hi, Qmax=512):
     (w/2π)·Σ_m (m+1)·M_m/(ν − c)^{m+2} + O(w³), so Σ_{|q|≤Qmax} post(ν)·(that) at ν = f + q − r/2."""
     q = torch.cat([torch.arange(-Qmax, q_lo), torch.arange(q_hi + 1, Qmax + 1)]).double()
     nu = (f[None, :] + q[:, None] - r / 2).reshape(1, -1)
-    d = nu - c
-    series = sum((m + 1) * M[:, m:m + 1] / d ** (m + 2) for m in range(5))
+    inv = 1 / (nu - c)
+    dm, series = inv * inv, 0
+    for m in range(5):                                       # (m+1)·M_m/d^{m+2}, by running products
+        series = series + (m + 1) * M[:, m:m + 1] * dm
+        dm = dm * inv
     return (w / (2 * math.pi) * series * post(nu)).reshape(M.shape[0], len(q), -1).sum(1)
 
 
@@ -469,10 +472,20 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
                 p = Pi(u1) * (Pj(u2) if conj else Pj(u2).conj())
                 both = _phi(u1, sigma) * _phi(u2, sigma)                  # independent jitters (k ≠ k′)
                 core = Mh * (_phi(beta, sigma) - both)
-                for i, l in enumerate(lags.tolist()):
-                    w = _phi(beta, sigma) if l == 0 else both
-                    e = 1.0 if l == 0 else torch.exp(sgn * 2j * math.pi * u2 * (l * T))
-                    core = core + Ch[:, i:i + 1] * e * w
+                at = {l: i for i, l in enumerate(lags.tolist())}
+                if 0 in at:
+                    core = core + Ch[:, at[0]:at[0] + 1] * _phi(beta, sigma)
+                reach = max(map(abs, at), default=0)
+                if reach:                      # e^{±i2π·u2·lT} = z^l: one exp, then running powers
+                    z = torch.exp(sgn * 2j * math.pi * u2 * T)           # (|z| = 1, so z* = 1/z)
+                    acc = torch.zeros_like(z * Ch[:, :1])
+                    for side, zz in ((1, z), (-1, z.conj())):
+                        zl = torch.ones_like(z)
+                        for l in range(1, reach + 1):
+                            zl = zl * zz
+                            if side * l in at:
+                                acc += Ch[:, at[side * l]:at[side * l] + 1] * zl
+                    core = core + acc * both                              # the same jitter factor for every l ≠ 0
                 return G * p * core
 
             if stages:                                                    # one phase-noise stage
