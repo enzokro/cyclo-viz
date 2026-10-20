@@ -241,6 +241,24 @@ def test_cms_finds_bearing_fault_harmonics():
     assert all(abs(al / 0.008 - round(al / 0.008)) < 0.02 for al in found)
 
 
+def test_cms_is_equalised_for_its_window():
+    """A band's envelope sees a feature at α through the window's power response R_w(α): at 0.6
+    of a bin the plain CMS's coherence is 13% low (as Buzzoni's CMSfun, validation/antoni.py, and
+    ours were). Equalised, as Fast-SC's centre strip is, it is the theory's, within 0.02."""
+    f0, nfft = 0.6 / 256, 256
+    n = cyclo.build({"seed": 1, "noise": False, "sources": [{"type": "noise_band", "center": 0.2, "bandwidth": 0.05}]})
+    x = n + n.mix(f0) * -0.5j + n.mix(-f0) * 0.5j + cyclo.awgn(0.01, seed=1)    # (1 + sin 2πf₀t)·n, in noise
+    s = x.render(1 << 18)
+    for equalise, lo, hi in ((True, -0.02, 0.02), (False, -0.15, -0.06)):
+        pl = cyclo.cms(s, nfft, equalise=equalise)
+        row = int((pl.alpha[:, 0] - f0).abs().argmin())
+        f = pl.f[0].double()
+        th = theory.features(x, f, False, (f0 - 1e-9, f0 + 1e-9), min_strength=0)[0]
+        strong = th.S.abs() >= 0.5 * th.S.abs().max()
+        d = float(pl.C[row].abs()[strong].median() - th.C.abs()[strong].median())
+        assert lo < d < hi, (equalise, d)
+
+
 def test_periodic_warp_is_cyclostationary():
     """A vibrating platform x(t + ε·sin 2πt/P) is LPTV, so still ACS: each α grows sidebands α + n/P.
     The estimates confirm the theory's sidebands (asymmetric ones included), and they refute the

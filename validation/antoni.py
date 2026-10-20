@@ -1,5 +1,5 @@
-"""Antoni's MATLAB reference, run as published in GNU Octave beside our estimators, and judged by
-the exact theory of the sampled signal.
+"""Antoni's MATLAB reference, and Buzzoni's cyclic modulation spectrum, run as published in GNU
+Octave beside our estimators, and judged by the exact theory of the sampled signal.
 
     python -m validation.antoni      the tables
     pytest validation                the facts docs/landscape.md cites (skipped without Octave)
@@ -8,6 +8,10 @@ the exact theory of the sampled signal.
                      a real signal, or its coherence (opt.coh = 1); Antoni, Xin & Hamzaoui (2017)
   CPS_W.m, SCoh_W.m  File Exchange 48909 (2014, BSD): Welch's cyclic power spectrum and coherence
                      at one α, with a variance-reduction factor for confidence intervals
+  CMSfun.m           File Exchange 71457 (M. Buzzoni, 2019, BSD), after Antoni (2009): the cyclic
+                     modulation spectrum and coherence. Its Download needs a sign-in, so its files
+                     are read through File Exchange's public viewer (validation/fetch.py). It is
+                     Octave code (`endfor`), so it runs in its own environment, without stand-ins.
 
 Octave is not MATLAB in two places this code touches. Both are restored to MATLAB's documented
 behaviour by stand-ins put first on the path; nothing of his is edited. Octave's `hanning` keeps
@@ -25,6 +29,9 @@ amplitude-modulated by 1 + sin(2πf₀t) at about 0 dB SNR, and rect BPSK on a r
                   validation/field.py), and its coherence against the theory's, both on the cells
                   where the theory's |S^α| is within 3 dB of its peak
   welch()         CPS_W and SCoh_W beside our TSM on complex rect BPSK, on and off the FFT grid
+  cms()           CMSfun and our cms on Buzzoni's own demo, built in our theory: the line holding
+                  each impact-rate harmonic, and the coherence against the theory's (cms_axis():
+                  where CMSfun's α labels put a feature)
   error_bars()    CPS_W's variance-reduction factor, and ours (`scf.welch_variance`), against the
                   spread of the estimates over seeds, at an α with no feature and at one with
   speed()         Fast_SC (in Octave, timed inside it) and our fast_sc, same signal and settings
@@ -44,7 +51,7 @@ import cyclo
 from cyclo import theory
 
 from . import field
-from .fetch import archive
+from .fetch import addon, archive
 
 SEEDS = 4
 N = 1 << 15
@@ -79,15 +86,17 @@ def octave_exe():
 FAST_SC_FIX = ("W = W1 + W2;", "W = W1 + W2*(Fa < Fs);")
 
 
-def octave(code: str, inputs: dict, outputs, timeout: float = 1800, fixed: bool = False) -> dict:
-    """Run `code` in Octave with `inputs` loaded and return `outputs`: Antoni's two packages and
-    the MATLAB stand-ins on the path (the stand-ins first), in an empty working directory. With
-    `fixed`, a copy of Fast_SC.m with FAST_SC_FIX applied shadows his (the cache is untouched)."""
+def octave(code: str, inputs: dict, outputs, timeout: float = 1800, fixed: bool = False,
+           matlab: bool = True) -> dict:
+    """Run `code` in Octave with `inputs` loaded and return `outputs`: Antoni's two packages,
+    Buzzoni's, and (with `matlab`, for code written for MATLAB) the MATLAB stand-ins first on the
+    path, in an empty working directory. With `fixed`, a copy of Fast_SC.m with FAST_SC_FIX applied
+    shadows his (the cache is untouched)."""
     from scipy.io import loadmat, savemat
     exe = octave_exe()
     if exe is None:
         raise OctaveMissing("GNU Octave is not installed")
-    paths = [archive("antoni_fast_sc"), archive("antoni_cps")]
+    paths = [archive("antoni_fast_sc"), archive("antoni_cps"), addon("buzzoni_cms")]
     with tempfile.TemporaryDirectory() as d:
         shim, work = Path(d) / "shim", Path(d) / "work"
         shim.mkdir()
@@ -99,8 +108,9 @@ def octave(code: str, inputs: dict, outputs, timeout: float = 1800, fixed: bool 
             assert src.count(FAST_SC_FIX[0]) == 1
             (shim / "Fast_SC.m").write_text(src.replace(*FAST_SC_FIX))
         savemat(work / "in.mat", inputs)
-        script = ("warning('off', 'all'); " + "".join(f"addpath('{p}'); " for p in paths) + f"addpath('{shim}'); "
-                  "load('in.mat'); " + code + "; save('-v6', 'out.mat', " + ", ".join(f"'{o}'" for o in outputs) + ");")
+        script = ("warning('off', 'all'); " + "".join(f"addpath('{p}'); " for p in paths)
+                  + (f"addpath('{shim}'); " if matlab else "")
+                  + "load('in.mat'); " + code + "; save('-v6', 'out.mat', " + ", ".join(f"'{o}'" for o in outputs) + ");")
         r = subprocess.run([exe, "--norc", "--no-gui", "--quiet", "--no-window-system", "--eval", script],
                            cwd=work, capture_output=True, text=True, timeout=timeout)
         if r.returncode:
@@ -266,6 +276,81 @@ def welch(seeds: int = SEEDS):
     return [(*k, *(float(np.mean(col)) for col in zip(*v))) for k, v in acc.items()]
 
 
+# --- 3b. Buzzoni's cyclic modulation spectrum beside ours ---------------------------------------
+def buzzoni_demo(seed: int = 0, snr_db: float = -16.0):
+    """Buzzoni's CMS demo, in our theory: impacts at 10 Hz (fs = 25600) with zero-mean random
+    amplitudes, each ringing a resonance at 4000 Hz with ζ = 0.05, in real white noise at −16 dB."""
+    from cyclo.pulses import Resonance
+    from cyclo.process import pam
+    T = 25600 / 10
+    z = pam(cyclo.alphabet("bpsk"), Resonance(T, 4000 / 25600, 2 * 0.05 * 4000 / 25600), T, key=1, seed=seed, tag="Impacts")
+    w = cyclo.awgn(2 * 10 ** (-snr_db / 10), seed=seed)                       # real noise of variance 10^(−SNR/10)
+    return z + (w + w.conj()) * 0.5
+
+
+CMS_N, CMS_NWIN, CMS_HOP = 1 << 17, 500, 125                                  # his demo: 5 s, Nwin 500, overlap 0.75
+
+
+@functools.cache
+def cms(seeds: int = SEEDS, harmonics: int = 3):
+    """[(SNR, α, implementation, line, coherence, theory)]: the cyclic modulation coherence of
+    Buzzoni's CMSfun (cohFlag = 1, his settings) and our cms at the impact rate's first harmonics,
+    the line (cells of 1/(K·R), K frames at hop R) on which each puts the feature by its own α
+    labels, and the median coherence on the cells where the theory's |S^α| is within 3 dB of its
+    peak, against the theory's there; means over seeds. His f axis is j/Nwin for column j (his own
+    `ff` is one bin short)."""
+    T = 25600 / 10
+    K = (CMS_N - CMS_NWIN) // CMS_HOP + 1
+    n = K * CMS_HOP
+    acc = {}
+    for snr in (-16.0, 0.0):
+        for seed in range(seeds):
+            proc = buzzoni_demo(seed, snr)
+            alphas = [k / T for k in range(1, harmonics + 1)]
+            truth = field.Truth(proc, [(a, False) for a in alphas])
+            x = proc.render(CMS_N).real.double().numpy()
+            r = octave("[Sxx, Cxx, tt, ff, alpha] = CMSfun(x, x, 1, Nwin, 0.75, 1, 0, 0)",
+                       {"x": x.reshape(-1, 1), "Nwin": float(CMS_NWIN)}, ["Cxx", "alpha"], matlab=False)
+            C = r["Cxx"]
+            A = np.broadcast_to(r["alpha"][:, None], C.shape)
+            F = np.broadcast_to((np.arange(C.shape[1]) / CMS_NWIN)[None, :], C.shape)
+            pl = cyclo.cms(torch.tensor(x, dtype=torch.complex64), CMS_NWIN, CMS_HOP)
+            A2, F2 = (np.broadcast_to(v.numpy(), pl.S.shape) for v in (pl.alpha, pl.f))
+            for a in alphas:
+                for who, (AA, FF, CC) in (("Buzzoni", (A, F, C)), ("cyclo", (A2, F2, pl.C.numpy()))):
+                    lines = [field._line(AA, a + d / n, n) for d in range(-3, 4)]
+                    peaks = [np.abs(CC[m]).max() if m.any() else 0.0 for m in lines]
+                    best = int(np.argmax(peaks))
+                    m = lines[best]
+                    f, c = FF[m], np.abs(CC[m])
+                    strong = truth.at(a, False, f) >= 0.5 * truth.S[a, False].max()
+                    th = field._feature(proc, a, False, f[strong]).C.abs().numpy()
+                    acc.setdefault((snr, a, who), []).append((best - 3, np.median(c[strong]), np.median(th)))
+    rows = []
+    for (snr, a, who), v in acc.items():
+        lines = [o for o, _, _ in v]
+        rows.append((snr, a, who, max(set(lines), key=lines.count), float(np.mean([c for _, c, _ in v])),
+                     float(np.mean([t for _, _, t in v]))))
+    return rows
+
+
+@functools.cache
+def cms_axis():
+    """(label ÷ truth, predicted (K·R)/N): where CMSfun's α labels put a feature it finds in the
+    right bin. It takes its frames to tile the record (L/K apart) where they are R apart."""
+    p = vibration(0, f0=0.01)
+    x = p.render(N).real.double().numpy()
+    Nwin = 64
+    r = octave("[Sxx, Cxx, tt, ff, alpha] = CMSfun(x, x, 1, Nwin, 0.75, 1, 0, 0)",
+               {"x": x.reshape(-1, 1), "Nwin": float(Nwin)}, ["Cxx", "alpha"], matlab=False)
+    R = Nwin - int(np.floor(Nwin * 0.75))
+    K = (N - Nwin) // R + 1
+    prof = r["Cxx"].max(1)
+    m = (r["alpha"] > 0.008) & (r["alpha"] < 0.012)
+    i = np.nonzero(m)[0][np.argmax(prof[m])]
+    return float(r["alpha"][i] / (i / (K * R))), K * R / N
+
+
 # --- 4. error bars ------------------------------------------------------------------------------------
 @functools.cache
 def error_bars(seeds: int = 16):
@@ -330,6 +415,13 @@ def main():
     print("| grid | implementation | estimator | nc level dB | conj level dB | coherence | theory |\n|---|---|---|---|---|---|---|")
     for g, who, est, ln, lc, coh, th in welch():
         print(f"| {g} | {who} | {est} | {ln:+.2f} | {lc:+.2f} | {coh:.3f} | {th:.3f} |")
+    ratio, pred = cms_axis()
+    K = (CMS_N - CMS_NWIN) // CMS_HOP + 1
+    print(f"\n## Buzzoni's CMSfun beside our cms, on his demo ({SEEDS} seeds)\n\nHis α labels: ×{ratio:.5f} the truth "
+          f"where (K·R)/N = {pred:.5f} (Nwin 64, N = 2^15); at his demo's settings (K·R)/N = {K * CMS_HOP / CMS_N:.5f}.\n")
+    print("| SNR dB | α (impact-rate harmonic) | implementation | line | coherence | theory |\n|---|---|---|---|---|---|")
+    for snr, a, who, line, coh, th in cms():
+        print(f"| {snr:g} | {a * 25600:g} Hz | {who} | {line:+d} | {coh:.3f} | {th:.3f} |")
     print("\n## Error bars: each cell's variance over 16 seeds / the Gaussian V·S⁰S⁰ (1 = calibrated)\n")
     print("| implementation | estimator | α | ratio |\n|---|---|---|---|")
     for who, est, a, ratio in error_bars():

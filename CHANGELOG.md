@@ -16,7 +16,9 @@ heading matches the tag.
 - `validation/antoni.py`: J. Antoni's Fast_SC and CPS_W/SCoh_W (BSD, File Exchange, pinned by
   SHA-256) run as published in GNU Octave beside ours, on real scenes built exactly in our
   theory (his own vibration demo among them), with MATLAB's `hanning` and `xcorr` restored by
-  stand-ins. The weekly validation workflow installs Octave and prints the tables.
+  stand-ins; and M. Buzzoni's CMSfun (File Exchange 71457, BSD), whose Download needs a sign-in,
+  read file by file through File Exchange's public viewer (`fetch.addon`) and run on his own
+  bearing-fault demo. The weekly validation workflow installs Octave and prints the tables.
 - `validation/field.py`: Markowski's libcsp, Leong's FAM, PySDR's chapter code and fchirono's
   cyclic periodogram, fetched at pinned commits and run as published beside ours, on the same
   signals, judged by the exact theory: calibration, α placement, level on and off the FFT grid,
@@ -25,6 +27,9 @@ heading matches the tag.
 
 ### Changed
 
+- `cms` is equalised for its window by default (`equalise=True`): each α divided by the window's
+  power response |R_w(α)|/R_w(0) while that is at least ½, as Fast-SC's centre strip is. The plain
+  CMS's coherence was 13% low at 0.6 of a bin (Buzzoni's CMSfun is too, validation/antoni.py).
 - `search` samples α every 1/(2N) (`pad=2`): a cycle frequency half a cell off the grid keeps
   its detection statistic (1.5 dB lost before). Its Bonferroni count includes the padded cells,
   raising the threshold by ln 2 (0.14 dB), so p_fa stays a bound.

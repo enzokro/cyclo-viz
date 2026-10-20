@@ -362,13 +362,18 @@ def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None, p
     return Plane(Z, C, alpha, f, conj, "ssca", 1 / Np, 1 / N, N, N / Np)
 
 
-def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0):
+def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0, equalise=True):
     """Cyclic modulation spectrum (Antoni): Fourier transform over time of each band's squared
-    envelope |X(t, f)|². Valid for α below ~Δf, which is exactly where machinery faults live.
-    Coherence normalisation by S⁰(f) gives Antoni's 'cyclic modulation coherence'."""
+    envelope |X(t, f)|². Coherence normalisation by S⁰(f) gives Antoni's 'cyclic modulation
+    coherence'. A band's envelope sees the feature at α through the window's power response,
+    R_w(α) = Σ w²[n]·e^{i2παn}, so the plain CMS reads low as α nears Δf (−13% in coherence at
+    0.6 of a bin); `equalise` divides each α by |R_w(α)|/R_w(0) while that is at least ½ — this is
+    Fast-SC's centre strip, equalised as there. Past that, about Δf/2, the CMS is attenuated and
+    `fast_sc`, which adds the neighbouring strips, is the estimator."""
     hop = hop or nfft // 4
     X, f, starts = stft(x, nfft, hop, window, absolute=False)
-    w2 = (make_window(window, nfft, x.device) ** 2).sum()
+    w = make_window(window, nfft, x.device)
+    w2 = (w ** 2).sum()
     E = X.abs() ** 2 / w2
     M = E.shape[0]
     g = make_window(twin, M, x.device)
@@ -378,8 +383,12 @@ def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0):
     qa = torch.arange(M // 2)
     ph = ((qa * (n0 + nfft // 2)) % (M * hop)).to(torch.float64) * (-2 * math.pi / (M * hop))
     Z = Z * torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
-    C = _coherence(Z, S0[None, :], S0[None, :], 1e-4 * S0.max())
     alpha = qa.to(torch.float64) / (M * hop)
+    if equalise:
+        w2d = w.cpu().double() ** 2
+        Rw = (w2d[None, :] * cis_cycles(alpha[:, None] * torch.arange(nfft, dtype=torch.float64))).sum(1).abs()
+        Z = Z / (Rw / w2d.sum()).clamp(min=0.5).to(torch.float32).to(x.device)[:, None]
+    C = _coherence(Z, S0[None, :], S0[None, :], 1e-4 * S0.max())
     return Plane(Z.to(torch.complex64), C, alpha[:, None], f[None, :], False, "cms", 1 / nfft,
                  1 / (M * hop), M * hop, M * hop / nfft)
 

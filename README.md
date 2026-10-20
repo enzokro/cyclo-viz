@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 255 checks against theory, the literature and the null
+pytest                                        # 256 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -200,7 +200,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   - First-order lines match.
   - Cyclic cumulants match theory, also at short T where harmonics alias onto each other, and
     the fingerprint's batch-means error bars cover the difference.
-  - CMS finds bearing-fault harmonics.
+  - CMS finds bearing-fault harmonics, and its coherence is equalised for the window: at 0.6 of a
+    bin, the theory's within 0.02 where the plain CMS is 13% low.
   - A TSM slice's error bars (`err=True`) predict its spread over records: 1.00–1.01 on Gaussian
     noise at any overlap.
   - A vibrating platform's Bessel sidebands, asymmetric ones included, are confirmed by the
@@ -285,7 +286,11 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   scallops off its untapered α grid (−1.6 dB at his demo's 2f₀, where ours is within 0.04 dB),
   and has no cells for a real carrier's features. CPS_W and our TSM agree to hundredths of a dB.
   His error bars are calibrated, and ours now are too. His coherence on steep spectra at coarse
-  resolution is closer to the theory than ours: an open item.
+  resolution is closer to the theory than ours: an open item. Beside them, Buzzoni's cyclic
+  modulation spectrum (read through File Exchange's public viewer) on his own bearing-fault demo:
+  its α axis is scaled by (K·R)/N, booking his 30 Hz harmonic a line low, and its coherence is
+  not equalised for the window (0.81 where the theory says 0.94). Ours had the same bias; it is
+  now equalised, and within 0.006 of the theory.
 
 [`docs/landscape.md`](docs/landscape.md) tracks every public implementation, dataset and theory
 source found, what we take from each, and where we stand against it.

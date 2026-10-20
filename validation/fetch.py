@@ -7,7 +7,9 @@ rather than comparing against something else. Archives are unpacked member by me
 name only, so no path inside one can write outside the cache.
 """
 import hashlib
+import json
 import os
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,6 +41,21 @@ SOURCES = {  # other implementations, as published at a pinned commit (validatio
     "fchirono.py": (_GH + "fchirono/cyclostationarity_analysis/0775d79513f4ade45f1d3be737a6869c7ced5083/"
                     "cyclostationary_analysis.py",
                     "5f9817b498a2ab19120a9cb4192ced3f22565c9b93b541d04192bf770cff6c66"),
+}
+
+# File Exchange submissions whose Download needs a MathWorks sign-in are read, file by file, through
+# File Exchange's public file viewer (each page's "Open in new tab"), by the same requests a browser
+# makes there; each file is pinned by the SHA-256 that the viewer's own listing reports for it.
+VIEWER = "https://viewer.mathworks.com"
+ADDONS = {
+    # M. Buzzoni's cyclic modulation spectrum (File Exchange 71457, v1.0.0, 2019, BSD)
+    "buzzoni_cms": ("71457", "1.0.0", {
+        "CMSfun.m": "48a0ed27a3a26f7e77caf3c70b6d04cbb7845903c535ba4fb3c88ed18baa4350",
+        "CMS_demo.m": "0b7af78819c53dee7b9ffd18e6b720d838fc39e11325c531515267822079f5bd",
+        "SES.m": "268a7d5a103b8f82c65bcb0cd4739ba2b4b1e44323317ee587ff40147a9280e4",
+        "README.md": "500c501065d902220b7142127db731f0838c5f60bd8da4bce606b52401cc2107",
+        "license.txt": "7db5d24db5b2c53226fd81a2b1673a0ec31b3ca78bcbf1248c97389f8a7917c5",
+    }),
 }
 
 
@@ -74,6 +91,25 @@ def source(name: str) -> Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         _download(url, p, digest)
     return p
+
+
+def addon(name: str) -> Path:
+    "The directory holding the pinned files of the File Exchange add-on `name` (ADDONS), verified."
+    fx_id, version, files = ADDONS[name]
+    root = cache() / name
+    if all((root / f).exists() and _sha256(root / f) == d for f, d in files.items()):
+        return root
+    root.mkdir(parents=True, exist_ok=True)
+    body = json.dumps({"mwtype": "viewer/ContainerDetails", "client": "addons", "id": fx_id,
+                       "version": version, "domain": ""}).encode()
+    req = urllib.request.Request(VIEWER + "/renderer/container/api", data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "cyclo-validation"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        mrn = json.load(r)["mrn"]
+    for f, digest in files.items():
+        url = f"{VIEWER}/artifact-web/api/v1/directory/{urllib.parse.quote(mrn, safe='')}/{urllib.parse.quote(f, safe='')}"
+        _download(url, root / f, digest)
+    return root
 
 
 def archive(name: str) -> Path:

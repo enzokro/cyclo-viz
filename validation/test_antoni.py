@@ -1,15 +1,16 @@
-"""The toolbox beside Antoni's MATLAB reference (Fast_SC, CPS_W, SCoh_W), run as published in GNU
-Octave and judged by the exact theory (validation/antoni.py): every fact docs/landscape.md states.
+"""The toolbox beside Antoni's MATLAB reference (Fast_SC, CPS_W, SCoh_W) and Buzzoni's cyclic
+modulation spectrum (CMSfun), run as published in GNU Octave and judged by the exact theory
+(validation/antoni.py): every fact docs/landscape.md states.
 
-Run with `pytest validation` (fetches about 0.8 MB of BSD-licensed MATLAB once; skipped without
-Octave or offline). The archives are pinned by SHA-256, so these are facts about those versions."""
+Run with `pytest validation` (fetches about 0.8 MB of BSD-licensed code once; skipped without
+Octave or offline). Every file is pinned by SHA-256, so these are facts about those versions."""
 import math
 import urllib.error
 
 import pytest
 
 from validation import antoni
-from validation.fetch import archive
+from validation.fetch import addon, archive
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -17,7 +18,7 @@ def data():
     if antoni.octave_exe() is None:
         pytest.skip("GNU Octave is not installed")
     try:
-        archive("antoni_fast_sc"), archive("antoni_cps")
+        archive("antoni_fast_sc"), archive("antoni_cps"), addon("buzzoni_cms")
     except (urllib.error.URLError, TimeoutError) as e:
         pytest.skip(f"Antoni's code unavailable: {e}")
 
@@ -73,3 +74,21 @@ def test_error_bars():
         assert (0.93 <= r <= 1.05) if a == 0.2 else (1.0 <= r <= 1.15), (who, a, r)
     assert abs(rows["Antoni", 0.2] - rows["cyclo", 0.2]) < 0.03
     assert abs(rows["Antoni", 0.125] - rows["cyclo", 0.125]) < 0.03
+
+
+def test_buzzoni_cms():
+    """CMSfun labels α as k/L where its frames are R apart: ×(K·R)/N, exactly, so on his own demo
+    the third impact-rate harmonic is booked a line low. Its cyclic modulation coherence is not
+    equalised for the window: 0.81 at that harmonic, where the theory says 0.94 (at 0 dB). Ours,
+    equalised, puts every harmonic on its line and matches the theory's coherence within 0.02."""
+    ratio, pred = antoni.cms_axis()
+    assert ratio == pytest.approx(pred, rel=1e-9) and pred < 0.999
+    rows = antoni.cms()
+    harm = sorted({a for _, a, *_ in rows})
+    for snr, a, who, line, coh, th in rows:
+        if who == "cyclo":
+            assert line == 0 and abs(coh - th) <= (0.02 if snr == 0 else 0.03), (snr, a, coh, th)
+        elif a == harm[-1]:
+            assert line == -1, (snr, line)
+            if snr == 0:
+                assert th - coh > 0.08, (coh, th)

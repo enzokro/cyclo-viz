@@ -285,8 +285,37 @@ comparison, over 4 seeds; N = 2^15.
   against 0.93). At Nw = 256 ours is within 2–4%, and on Antoni's own demo within 0.02. A
   coherence estimator unbiased at the resolution limit remains open.
 
-`CMS` (File Exchange 71457, by M. Buzzoni) needs a MathWorks sign-in to download and is not
-compared.
+### Buzzoni's cyclic modulation spectrum
+
+`CMSfun.m` (File Exchange 71457, M. Buzzoni, 2019, BSD), after Antoni (2009). Its Download asks
+for a MathWorks sign-in, but File Exchange's public file viewer, the page's "Open in new tab",
+serves every file and lists its SHA-256. `validation/fetch.py` reads it through the same requests
+a browser makes there and pins each file by that digest. It is Octave code (`endfor`, which
+MATLAB rejects), so it runs in its own environment with no stand-ins. The scene is his own demo,
+built in our theory: impacts at 10 Hz (fs = 25600) with zero-mean random amplitudes, each ringing
+a 4000 Hz resonance with ζ = 0.05, in real noise at −16 dB (and at 0 dB, to separate bias from
+noise), with his settings (Nwin 500, overlap 0.75, cyclic modulation coherence). Four seeds.
+
+| SNR | harmonic | CMSfun: line, coherence | cms (ours): line, coherence | theory |
+|---|---|---|---|---|
+| −16 dB | 10 / 20 / 30 Hz | 0, 0, **−1**; 0.277, 0.276, 0.254 | 0, 0, 0; 0.280, 0.291, 0.290 | 0.291, 0.291, 0.290 |
+| 0 dB | 10 / 20 / 30 Hz | 0, 0, **−1**; 0.925, **0.881, 0.812** | 0, 0, 0; 0.940, 0.939, 0.936 | 0.942 |
+
+- **Its α axis is scaled by (K·R)/N.** It builds its time vector as if its K frames tiled the
+  record, L/K apart, but they are R apart, so the k-th bin, at k/(K·R), is labelled k/L. That is
+  ×0.99659 at his demo's settings, measured exactly (×0.99854 where predicted 0.99854). The error
+  grows with α: his demo's 30 Hz harmonic is booked a line low. (Its f axis is also one bin
+  shorter than its rows.)
+- **Its coherence is not equalised for the window**, and neither was ours. A band's envelope sees
+  the feature at α through the window's power response R_w(α), so the plain CMS reads low as α
+  nears Δf: 0.81 at 30 Hz, 0.6 of a bin, against the theory's 0.94.
+- **Its level is a tone-amplitude correction** (`ACF = 4`, over Nwin, not Σw²), and the spectrum
+  is a sum over frames, not a mean. So only the coherence form is calibrated.
+
+**What it showed us about ourselves.** Our `cms` had the same bias. It now divides each α by
+|R_w(α)|/R_w(0) while that is at least ½, the equalisation of Fast-SC's centre strip, of which
+the CMS is the unequalised form. On his demo it now matches the theory within 0.006 at 0 dB, and
+within 0.011 at −16 dB.
 
 ## Registry
 
@@ -300,7 +329,7 @@ code; **docs** = read only the documentation or paper.
 | [CSP Blog](https://cyclostationary.blog) (C. M. Spooner) | MATLAB snippets, data | theory, FSM/TSM/SSCA, cyclic cumulants, blind CSP, datasets | **compared** | The verification data and galleries above. His posts on estimator pitfalls are a checklist we test against. His code is mostly unpublished. |
 | [MATLAB `commP25ssca.m`](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/) | MATLAB (Comms Toolbox) | SSCA | docs (Spooner's analysis) | He reports false cycle frequencies at 0.25, 0.5, 0.75 on white noise. Our `search` is Exp(1)-calibrated on noise, including at those α (tests/test_detect.py). |
 | [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | **compared** (Octave) | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset. His code keeps positive frequencies only (real signals; no cells for a real carrier's features); it reads every level 3 dB low at α_max > Fs/4, and +0.09 dB otherwise (even-window mirror sum); its untapered, unpadded α grid scallops. Its coherence on steep spectra is better than ours (above). |
-| [Buzzoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | MATLAB, File Exchange | CMS, coherence | docs | Our `cms`. Not compared: the download needs a MathWorks sign-in. |
+| [Buzzoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | Octave (`endfor`), File Exchange | CMS, coherence, SES | **compared** (read through File Exchange's public viewer) | Its α axis is scaled by (K·R)/N, and its coherence is not equalised for the window, as ours was not; ours now is (above). |
 | [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | **compared** (Octave) | Correct, and equivalent to our TSM slice to a few hundredths of a dB. Its confidence intervals are calibrated; ours now come the same way (`scf_slice(err=True)`). |
 | [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals | **compared** | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD; the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list (side by side, above). |
 | [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's whole-bin shift loses 7 dB at an off-grid α; the coherence is not one (it divides by the raw transform). Its examples are good onboarding presets. |
