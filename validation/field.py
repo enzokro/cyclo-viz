@@ -187,12 +187,15 @@ def _feature(proc, alpha, conj, f):
 
 
 class Truth:
-    "The exact |S^α| of a scene on a fine periodic grid, for the PSD, the nc feature 1/T and the conj 2f_c."
-    def __init__(self, proc, grid):
+    """The exact |S^α| of a scene on a fine periodic grid: the PSD, and each (α, conj) of `features`
+    (a (1/T, f_c) grid: the non-conjugate 1/T and the conjugate 2f_c)."""
+    def __init__(self, proc, features):
+        if len(features) == 2 and not isinstance(features[0], tuple):
+            features = [(features[0], False), (2 * features[1], True)]
         self.proc = proc
-        self.S = {(0.0, False): theory.psd(proc, torch.tensor(FINE)).numpy(),
-                  (grid[0], False): _feature(proc, grid[0], False, FINE).S.abs().numpy(),
-                  (2 * grid[1], True): _feature(proc, 2 * grid[1], True, FINE).S.abs().numpy()}
+        self.S = {(0.0, False): theory.psd(proc, torch.tensor(FINE)).numpy()}
+        for a, conj in features:
+            self.S[a, conj] = _feature(proc, a, conj, FINE).S.abs().numpy()
 
     def at(self, alpha, conj, f):
         return np.interp(np.asarray(f, float), FINE, self.S[alpha, conj], period=1.0)

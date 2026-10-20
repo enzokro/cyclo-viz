@@ -17,6 +17,11 @@ ARCHIVES = {
                      "c8686df7da38673d5d8776606d17d33a16bb69bc15e0dcf8e7667fe6d27f386a"),
     "gallery": ("https://cyclostationary.blog/wp-content/uploads/2019/04/gallery_signal_files_2.zip",
                 "4cea806a543d260cbfe43f045b5cf63a5ca388a822c15f9e9e6dbc0f3f7ac382"),
+    # J. Antoni's MATLAB on the File Exchange (BSD): Fast_SC (60561, v1, 2016), CPS_W and SCoh_W (48909, v3, 2014)
+    "antoni_fast_sc": ("https://www.mathworks.com/matlabcentral/mlc-downloads/downloads/submissions/60561/versions/1/download/zip",
+                       "19a8f2d680fca895b9204ef448cea504f4fafa2bfb07785fa001a94cae58101b"),
+    "antoni_cps": ("https://www.mathworks.com/matlabcentral/mlc-downloads/downloads/submissions/48909/versions/3/download/zip",
+                   "fdc17e77a109e89faa3f77927fe66520bcea4bf45351200342a223754aa1537c"),
 }
 
 _GH = "https://raw.githubusercontent.com/"

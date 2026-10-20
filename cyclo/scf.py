@@ -90,8 +90,22 @@ def _shifted(x, alpha, conj, n0):
     return u, v
 
 
-def scf_slice(x, alpha, nfft=256, hop=None, window="hann", conj=False, n0=0):
-    """S^α(f) and C^α(f) at one cycle frequency by time smoothing (TSM). Returns (f, S, C).
+def welch_variance(window: str, nfft: int, hop: int, frames: int) -> float:
+    """Welch's variance-reduction factor V of an average of `frames` windowed cross-periodograms
+    at hop `hop`: E|Ŝ − S|² ≈ V·S_u(f)·S_v(f) for Gaussian data whose spectra are smooth over the
+    window's resolution. 1/frames without overlap; with overlap the frames correlate through the
+    window's autocorrelation ρ(m): V = (1/K)·Σ_|j|<K (1 − |j|/K)·ρ(j·hop)². (Antoni's CPS_W
+    reports the same factor for its confidence intervals.)"""
+    w = make_window(window, nfft).double()
+    rho = torch.stack([(w[: nfft - m] * w[m:]).sum() for m in range(0, nfft, hop)]) / (w ** 2).sum()
+    j = torch.arange(len(rho), dtype=torch.float64)
+    return float((rho[0] ** 2 + 2 * ((1 - j[1:] / frames).clamp(min=0) * rho[1:] ** 2).sum()) / frames)
+
+
+def scf_slice(x, alpha, nfft=256, hop=None, window="hann", conj=False, n0=0, err=False):
+    """S^α(f) and C^α(f) at one cycle frequency by time smoothing (TSM). Returns (f, S, C), and
+    with `err` also E, each cell's standard error: E|Ŝ − S|² = E² for Gaussian data
+    (√(V·S_u·S_v), V Welch's variance-reduction factor, `welch_variance`).
 
     Gardner's frequency-shift view, literally: the spectral components at f ± α/2 are both
     moved to f by u = x·e^{−iπαt}, v = x·e^{+iπαt}, and the SCF is just their cross-spectrum."""
@@ -101,7 +115,10 @@ def scf_slice(x, alpha, nfft=256, hop=None, window="hann", conj=False, n0=0):
     w2 = (make_window(window, nfft, x.device) ** 2).sum()
     S = (U * V.conj()).mean(0) / w2
     Su, Sv = (U.abs() ** 2).mean(0) / w2, (V.abs() ** 2).mean(0) / w2
-    return f, S, _coherence(S, Su, Sv, 1e-4 * torch.maximum(Su.max(), Sv.max()))
+    C = _coherence(S, Su, Sv, 1e-4 * torch.maximum(Su.max(), Sv.max()))
+    if not err:
+        return f, S, C
+    return f, S, C, torch.sqrt(welch_variance(window, nfft, hop or nfft // 4, U.shape[0]) * Su * Sv)
 
 
 def _smooth_circ(z, L):

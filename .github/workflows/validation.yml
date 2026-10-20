@@ -1,8 +1,9 @@
 name: External validation
 
 # The toolbox against the CSP Blog's published data and the standards' rates, and beside the
-# field's other open implementations run as published (validation/). Weekly, and on demand: it
-# downloads ~85 MB of data and ~150 kB of code from third parties, pinned by SHA-256 and cached.
+# field's other open implementations run as published, Antoni's MATLAB in GNU Octave
+# (validation/). Weekly, and on demand: it downloads ~86 MB of data and code from third parties,
+# pinned by SHA-256 and cached.
 
 on:
   schedule:
@@ -31,6 +32,8 @@ jobs:
             .cyclo-cache/*.zip
             .cyclo-cache/field
           key: cyclo-external-${{ hashFiles('validation/fetch.py') }}
+      - name: GNU Octave (runs Antoni's MATLAB reference)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends octave
       - name: Install
         run: |
           python -m pip install "torch>=2.10" --index-url https://download.pytorch.org/whl/cpu
@@ -39,5 +42,6 @@ jobs:
         run: |
           python -m validation.spooner | tee -a "$GITHUB_STEP_SUMMARY"
           python -m validation.field | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m validation.antoni | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bounds
         run: python -m pytest -q validation

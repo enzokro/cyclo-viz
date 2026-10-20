@@ -11,6 +11,12 @@ heading matches the tag.
 
 - `ssca(pad=…)` and `detect.null_variance(pad=…)`: α sampled every 1/(pad·N) at the same
   resolution 1/N, with the null variance as the same smooth function between the grid lines.
+- `scf_slice(…, err=True)` returns each cell's standard error, from Welch's variance-reduction
+  factor (`scf.welch_variance`, the factor Antoni's CPS_W reports), measured calibrated.
+- `validation/antoni.py`: J. Antoni's Fast_SC and CPS_W/SCoh_W (BSD, File Exchange, pinned by
+  SHA-256) run as published in GNU Octave beside ours, on real scenes built exactly in our
+  theory (his own vibration demo among them), with MATLAB's `hanning` and `xcorr` restored by
+  stand-ins. The weekly validation workflow installs Octave and prints the tables.
 - `validation/field.py`: Markowski's libcsp, Leong's FAM, PySDR's chapter code and fchirono's
   cyclic periodogram, fetched at pinned commits and run as published beside ours, on the same
   signals, judged by the exact theory: calibration, α placement, level on and off the FFT grid,

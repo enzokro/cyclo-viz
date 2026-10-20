@@ -1,0 +1,75 @@
+"""The toolbox beside Antoni's MATLAB reference (Fast_SC, CPS_W, SCoh_W), run as published in GNU
+Octave and judged by the exact theory (validation/antoni.py): every fact docs/landscape.md states.
+
+Run with `pytest validation` (fetches about 0.8 MB of BSD-licensed MATLAB once; skipped without
+Octave or offline). The archives are pinned by SHA-256, so these are facts about those versions."""
+import math
+import urllib.error
+
+import pytest
+
+from validation import antoni
+from validation.fetch import archive
+
+
+@pytest.fixture(scope="module", autouse=True)
+def data():
+    if antoni.octave_exe() is None:
+        pytest.skip("GNU Octave is not installed")
+    try:
+        archive("antoni_fast_sc"), archive("antoni_cps")
+    except (urllib.error.URLError, TimeoutError) as e:
+        pytest.skip(f"Antoni's code unavailable: {e}")
+
+
+def test_calibration():
+    """On unit white noise Fast_SC reads +0.09 dB at a hop of 2 or more samples: its scanning
+    window, mirrored about the window's first maximum, drops one peak sample of an even-length
+    window (2% at 128). At a hop of one sample (α_max > Fs/4) it reads −2.9 dB: the window's image
+    one cyclic sampling rate away is its main lobe, counted twice; with that line fixed, +0.09 dB.
+    CPS_W, our fast_sc and our TSM read 0 within 0.06 dB."""
+    rows = {est: lev for _, est, lev in antoni.calibration()}
+    for est, lev in rows.items():
+        if est.startswith("Fast_SC") and "hop 1)" in est and "fixed" not in est:
+            assert lev == pytest.approx(10 * math.log10(0.5) + 0.09, abs=0.1), est
+        elif est.startswith("Fast_SC"):
+            assert 0.05 < lev < 0.15, (est, lev)
+        else:
+            assert abs(lev) <= 0.06, (est, lev)
+
+
+def test_fast_sc_planes():
+    """On every feature of the real scenes our fast_sc puts it on its α line within 0.15 dB of the
+    theory. Fast_SC reads Antoni's own demo's 2f₀ 1.6 dB low (its α grid, 1/(N − Nw + R), is not
+    tapered over frames, and 2f₀ falls 0.4 of a cell off it), where ours matches the theory's
+    coherence within 0.02. Its plane, positive f only, has no cells for a real carrier's 2f_c
+    feature, which correlates +f_c with −f_c."""
+    for scene, a, who, est, line, lev, coh, th in antoni.planes():
+        if who == "cyclo":
+            assert line == 0 and abs(lev) <= 0.15, (scene, a, lev)
+        if "BPSK" in scene and a > 0.25:
+            assert (lev is None) == (who == "Antoni"), (scene, a, who)
+        if scene.startswith("vibration") and a == 0.02:
+            if who == "Antoni":
+                assert lev < -1.0, lev
+            else:
+                assert abs(coh - th) <= 0.02, (coh, th)
+
+
+def test_welch_agrees():
+    """CPS_W and SCoh_W and our TSM slice, on complex rect BPSK on and off the FFT grid: levels
+    within 0.15 dB of the theory, coherence within 0.01 of it, and of each other."""
+    rows = antoni.welch()
+    for g, who, est, ln, lc, coh, th in rows:
+        assert abs(ln) <= 0.15 and abs(lc) <= 0.15 and abs(coh - th) <= 0.01, (g, who, ln, lc, coh, th)
+
+
+def test_error_bars():
+    """CPS_W's variance-reduction factor and ours (`scf.welch_variance`) predict each cell's spread
+    over 16 records at an α with no feature to within 5%, alike; at rect BPSK's 1/T both
+    underestimate it by its fourth-order part, alike (+7%)."""
+    rows = {(who, a): r for who, _, a, r in antoni.error_bars()}
+    for (who, a), r in rows.items():
+        assert (0.93 <= r <= 1.05) if a == 0.2 else (1.0 <= r <= 1.15), (who, a, r)
+    assert abs(rows["Antoni", 0.2] - rows["cyclo", 0.2]) < 0.03
+    assert abs(rows["Antoni", 0.125] - rows["cyclo", 0.125]) < 0.03

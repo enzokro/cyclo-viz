@@ -147,6 +147,28 @@ def test_estimators_agree_with_each_other():
     assert abs(peaks["fam"][1] - float(C.abs().max())) < 0.25
 
 
+def test_slice_error_bars_are_calibrated():
+    """scf_slice's standard error E: over independent records, each cell's spread E|Ŝ − S|² is E²
+    (Welch's variance-reduction factor times the two PSDs) at an α with no feature: 1.00 – 1.01 on
+    Gaussian noise at any overlap, 0.92 here (24 records). E is a Gaussian error bar: at a feature
+    the spread exceeds it by the signal's fourth-order part, +21% for this rect BPSK at 10 dB SNR
+    (+7% at validation/antoni.py's settings, in Antoni's CPS_W as in ours). Without overlap the
+    factor is 1/K exactly."""
+    assert cyclo.scf.welch_variance("hann", 64, 64, 50) == pytest.approx(1 / 50, rel=1e-12)
+    for a, lo, hi in ((0.2, 0.85, 1.15), (0.125, 1.0, 1.4)):
+        est, err = [], []
+        for seed in range(24):
+            s = cyclo.build({"seed": seed, "noise_db": -10, "sources": [
+                {"type": "linear", "constellation": "bpsk", "rate": 0.125, "carrier": 0.0625, "pulse": "rect"}]}).render(1 << 14)
+            f, S, C, E = cyclo.scf_slice(s, a, 128, err=True)
+            est.append(S)
+            err.append(E)
+        est, E = torch.stack(est), torch.stack(err).mean(0)
+        var = (est - est.mean(0)).abs().pow(2).sum(0) / (len(est) - 1)
+        strong = E > 0.3 * E.max()
+        assert lo < float((var[strong] / E[strong] ** 2).mean()) < hi, a
+
+
 def test_cyclic_wiener_relation():
     "The Fourier transform over τ of the cyclic autocorrelation is the spectral correlation."
     x = cyclo.build(scene("bpsk-rect"))

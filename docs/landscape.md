@@ -210,13 +210,83 @@ Two more hypotheses were tested and rejected along the way:
 Along the way, `lag_search` turned out never to have run on an accelerator; its PSD was in float64
 on MPS. It now runs there too.
 
-**Antoni's MATLAB (read, not yet run).** `Fast_SC.m` (BSD licence) keeps positive frequencies
-only, so it is for real signals. Its calibration divides each cell by the summed scanning window
-W only where W ≥ ½W(0), and by a constant beyond that. Ours divides every strip by its own R_w(δ)
-over |δ| ≤ Δf/2. Its phase reference is the window's first maximum, half a sample off centre for
-an even-length Hann. `CPS_W.m` is an unbiased Welch cyclic spectrum (normalised by K·‖w‖²) that
-also returns a variance-reduction factor and confidence intervals, which our slices do not.
-Running both as published needs GNU Octave.
+## Antoni's MATLAB, run as published
+
+`python -m validation.antoni` runs J. Antoni's own code, `Fast_SC.m` (File Exchange 60561, 2016)
+and `CPS_W.m` / `SCoh_W.m` (48909, 2014), both BSD-licensed and pinned by SHA-256, in GNU Octave
+next to ours, and judges both by the exact theory; `pytest validation` holds each fact below.
+Octave is not MATLAB in two places this code touches, and both are restored to MATLAB's
+documented behaviour by stand-ins put first on the path, with nothing of his edited. Octave's
+`hanning` keeps the zero end points (MATLAB's `hann`: `hanning(4)` is 0, 0.75, 0.75, 0 there and
+0.35, 0.90, 0.90, 0.35 in MATLAB), so his code run unmodified in Octave silently uses another
+window. And `xcorr` lives in Octave's signal package.
+
+Fast_SC keeps positive frequencies only, so its scenes are real: x = (z + z*)/2 of a complex
+scene plus real noise, whose theory stays exact. They are Antoni's own demo (a resonance's noise
+amplitude-modulated by 1 + sin(2πf₀t), f₀ = 0.01, about 0 dB SNR) and rect BPSK on a real
+carrier, on and off the FFT grid. Levels are band medians against the theory as in the field
+comparison, over 4 seeds; N = 2^15.
+
+| | Fast_SC (Antoni) | fast_sc (ours) |
+|---|---|---|
+| PSD on unit white noise, α_max ≤ Fs/4 | +0.09 dB | −0.05 dB |
+| the same, α_max > Fs/4 (hop of one sample) | **−2.92 dB** (+0.09 with one line fixed) | −0.05 dB |
+| Antoni's demo, α = f₀: level, coherence (theory 0.69) | −0.28 dB, 0.66 | −0.00 dB, 0.68 |
+| Antoni's demo, α = 2f₀: level, coherence (theory 0.24) | **−1.58 dB, 0.17** | +0.04 dB, 0.24 |
+| real BPSK, 1/T on / off grid: level | −0.27 / −0.33 dB | −0.11 / −0.11 dB |
+| real BPSK, 2f_c on / off grid | **no cells**: outside its plane | +0.00 / −0.06 dB, coherence within 0.015 |
+| real BPSK, 1/T on / off grid: coherence (theory 0.94 / 0.96) | 0.91 / 0.95 | 0.89 / 0.87 |
+| time, N = 2^16, Nw 256, α ≤ 0.05; N = 2^15, Nw 128, α ≤ 0.35 | 0.60 s; 6.6 s (Octave) | 0.10 s; 0.14 s |
+
+| | CPS_W, SCoh_W (Antoni) | scf_slice (ours) |
+|---|---|---|
+| PSD on unit complex white noise | −0.01 dB | +0.01 dB |
+| complex rect BPSK, on / off grid: nc level, conj level | +0.07 / +0.06, −0.01 / +0.00 dB | +0.06 / +0.07, +0.00 / −0.02 dB |
+| coherence (theory 0.959 / 0.967) | 0.955 / 0.961 | 0.954 / 0.961 |
+| error bars: spread over 16 records ÷ the Gaussian V·S⁰S⁰, no feature / at 1/T | 0.97 / 1.07 | 0.98 / 1.07 |
+
+**What each finding comes from** (read in the source, and confirmed by fixing it):
+
+- **Fast_SC at α_max > Fs/4 reads every level 3 dB low.** The hop is then one sample, and its
+  calibration adds the scanning window's image one cyclic sampling rate away (`W = W1 + W2`). A
+  sampled window's response is periodic, so at Fa = Fs that image *is* the main lobe, counted
+  twice. With `W = W1 + W2*(Fa < Fs)` it reads +0.09 dB, as at every other hop.
+- **Its +0.09 dB elsewhere.** The scanning window mirrors w² about the window's first maximum,
+  w²(I_w) + 2Σ_{j<I_w} w²(j). For an even-length window (all Fast_SC accepts) that drops one peak
+  sample of Σw²: predicted +0.091 dB at Nw = 128, +0.045 at 256; measured +0.088.
+- **Its off-grid scalloping.** Its α grid is 1/(N − Nw + R), not 1/N, with no taper over frames and
+  no padding. Antoni's own demo's 2f₀ falls 0.4 of a cell off it: sinc(0.4) predicts −1.2 dB,
+  measured −1.6. The same scalloping takes its coherence on real BPSK from 0.95 at N = 2^15, where
+  α happens to sit on its grid, to 0.86 at 2^17.
+- **No cells for a real carrier's features.** Its plane has f ≥ 0 for the lower component, so it
+  never computes |f| < α/2. That is where a real signal's 2f_c + k/T features live, correlating
+  +f_c with −f_c. This follows from its scope, vibration, where α is far below the resonances.
+- **CPS_W is correct**, and so is its confidence interval. Our TSM slice and it agree to a few
+  hundredths of a dB and a few thousandths in coherence. Its variance-reduction factor predicts
+  the spread of its estimates (0.97 at a featureless α, 16 records).
+
+**What it showed us about ourselves.**
+
+- *Error bars.* Our slices gave none. `scf_slice(…, err=True)` now returns each cell's standard
+  error from Welch's variance-reduction factor (`scf.welch_variance`, the same factor CPS_W
+  reports), measured calibrated: 1.00–1.01 on Gaussian noise at any overlap, and 0.98 beside
+  CPS_W's 0.97 here. At a feature both are Gaussian error bars, and both underestimate by the
+  signal's fourth-order part (+7% here, +21% for rect BPSK at 10 dB SNR in the unit test).
+- *An open item: our fast_sc's coherence on steep spectra.* At Nw = 128, on real rect BPSK's
+  sinc² shoulders, it reads 5–9% under the theory, structurally (it does not shrink with N).
+  Fast_SC is 4% under on grid. Its 0.95 off the grid comes from blending the two strips around
+  each α, whose errors there partly cancel. The causes measured so far:
+  - the denominator, a PSD smoothed at Δf on a convex shoulder, reads high;
+  - interpolating that PSD between channel centres costs 1.5 points of the 9;
+  - our Hamming taper over frames costs about 1.5 points on grid.
+
+  Neither denominator is uniformly better. The PSD at the exact components is better for real
+  BPSK off grid (0.87 against 0.79); at the channel centres, for complex BPSK off grid (0.97
+  against 0.93). At Nw = 256 ours is within 2–4%, and on Antoni's own demo within 0.02. A
+  coherence estimator unbiased at the resolution limit remains open.
+
+`CMS` (File Exchange 71457, by M. Buzzoni) needs a MathWorks sign-in to download and is not
+compared.
 
 ## Registry
 
@@ -229,9 +299,9 @@ code; **docs** = read only the documentation or paper.
 |---|---|---|---|---|
 | [CSP Blog](https://cyclostationary.blog) (C. M. Spooner) | MATLAB snippets, data | theory, FSM/TSM/SSCA, cyclic cumulants, blind CSP, datasets | **compared** | The verification data and galleries above. His posts on estimator pitfalls are a checklist we test against. His code is mostly unpublished. |
 | [MATLAB `commP25ssca.m`](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/) | MATLAB (Comms Toolbox) | SSCA | docs (Spooner's analysis) | He reports false cycle frequencies at 0.25, 0.5, 0.75 on white noise. Our `search` is Exp(1)-calibrated on noise, including at those α (tests/test_detect.py). |
-| [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | source | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset; his code clips that equalisation where the scanning window falls below half its peak, and keeps positive frequencies only (real signals). Not yet run: needs Octave. |
-| [Antoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | MATLAB, File Exchange | CMS, coherence | docs | Our `cms`. Not yet compared on shared data. |
-| [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | source | Equivalent to our TSM slice, with a variance-reduction factor and confidence intervals that our slices lack. Not yet run: needs Octave. |
+| [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | **compared** (Octave) | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset. His code keeps positive frequencies only (real signals; no cells for a real carrier's features); it reads every level 3 dB low at α_max > Fs/4, and +0.09 dB otherwise (even-window mirror sum); its untapered, unpadded α grid scallops. Its coherence on steep spectra is better than ours (above). |
+| [Buzzoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | MATLAB, File Exchange | CMS, coherence | docs | Our `cms`. Not compared: the download needs a MathWorks sign-in. |
+| [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | **compared** (Octave) | Correct, and equivalent to our TSM slice to a few hundredths of a dB. Its confidence intervals are calibrated; ours now come the same way (`scf_slice(err=True)`). |
 | [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals | **compared** | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD; the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list (side by side, above). |
 | [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's whole-bin shift loses 7 dB at an off-grid α; the coherence is not one (it divides by the raw transform). Its examples are good onboarding presets. |
 | [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus a TSM cyclic periodogram and coherence (acoustics) | **compared** | A correct TSM up to a time axis stretched by Ndft/(Ndft − 1) (0.1 dB) and a rectangular window's leakage. Overlaps our vibration and impacts scenarios. |
@@ -276,8 +346,11 @@ theory matters. Side by side with the four open Python implementations, on the s
 by the same theory, ours is the only one that is calibrated in every estimator, places every
 feature on its α line on and off the grid, reports nothing on noise and only true features on
 the gallery, and it is the fastest; the one weakness the comparison exposed in ours (SSCA
-scalloping off the grid) is fixed. That is four implementations, not the field: Antoni's and
-MATLAB's are not yet run.
+scalloping off the grid) is fixed. Beside Antoni's own MATLAB, run in Octave, ours is calibrated
+where his reads 3 dB low (α_max > Fs/4), reaches the features his plane leaves out, and is
+6–48× faster than his code runs in Octave (MATLAB would narrow that); his coherence on steep spectra is closer to the theory than ours at coarse
+resolution (an open item), and his Welch estimator's error bars led to ours. MATLAB's own
+`commP25ssca` is not yet run.
 
 **From the data to the instrument:** any of the gallery's files (or a capture in `.npy` or raw
 complex float32) opens in the visualizer, where each detection is named by what the blind
@@ -297,7 +370,7 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
 2. FRESH / cyclic Wiener filtering; cyclic beamforming.
 3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory. (Their rate is now read blind from the lag domain; the recipes and theory are still missing.)
 4. Angular-domain resampling for machines with varying speed.
-5. Antoni's Fast_SC and CPS_W run as published (needs Octave), and MATLAB's `commP25ssca`. (Markowski, Leong, PySDR and fchirono: done, above.) Confidence intervals for slice estimates, as CPS_W gives.
+5. MATLAB's `commP25ssca` (Communications Toolbox; not runnable here). Done: Markowski, Leong, PySDR, fchirono, and Antoni's Fast_SC and CPS_W in Octave. Open from those: a Fast-SC coherence unbiased on steep spectra at coarse resolution.
 6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
 7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,
