@@ -9,6 +9,16 @@ heading matches the tag.
 
 ### Added
 
+- `blind.carriers`: the carriers of several signals, where one signal assumed names neither. Two
+  BPSK's x⁴ is strongest at their mixing product, and two equal signals' lines read as one's
+  mirror pair; the rate families tell one signal's lines (on its lattice nf₀ + k/(2T)) from
+  another's. `blind.estimates` returns `signals`, each with the rate read from its own lattice
+  (non-conjugate families can nest), and the visualizer numbers each detection by its signal.
+  Spooner's 43 signals and captures keep exactly their carriers.
+- `validation/field.py`, the rest of Markowski's companion: its signal generator (mksig) and its
+  lesson script, pinned. Spooner's figure of its FAM PSD is recomputed and explained (63 α cells
+  averaged per frequency); mksig's rates are whole samples per symbol; its two-BPSK demo (after
+  April, 1991) is run through both pipelines and our blind estimates.
 - `validation/dacosta.py`: MATLAB's commP25ssca through its published source, E. L. Da Costa's
   AUTOSSCA (NPS thesis, 1996), read from the Internet Archive's OCR text (pinned by SHA-256; the
   OCR's misreadings corrected line by line against the scan) and run as printed in GNU Octave,

@@ -102,6 +102,50 @@ def test_rate_and_carrier_belong_to_one_signal():
     assert b["order"] == 2 and abs(b["f0"]) < 1e-5 and abs(b["rate"] - 0.1) < 1e-5
 
 
+TWO = {  # two signals of one order: (sources, [(f₀, 1/T)])
+    "April's two rect BPSK": ([{"type": "linear", "constellation": "bpsk", "rate": 1 / 16, "carrier": 3.3 / 32, "pulse": "rect"},
+                              {"type": "linear", "constellation": "bpsk", "rate": 1 / 32, "carrier": 4 / 32, "pulse": "rect"}],
+                             [(3.3 / 32, 1 / 16), (4 / 32, 1 / 32)]),
+    "two RRC BPSK": ([{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rrc"},
+                      {"type": "linear", "constellation": "bpsk", "rate": 0.0731, "carrier": -0.08, "pulse": "rrc"}],
+                     [(-0.08, 0.0731), (0.05, 0.1)]),
+    "two RRC QPSK": ([{"type": "linear", "constellation": "qpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rrc"},
+                      {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": -0.08, "pulse": "rrc"}],
+                     [(-0.08, 0.0731), (0.05, 0.1)]),
+}
+
+
+@pytest.mark.parametrize("name", TWO)
+def test_two_signals_of_one_order_are_two_carriers(name):
+    """Two signals of one order, of equal power, where one signal assumed names neither carrier.
+    April's (1991) two overlapping BPSK, the demo of Markowski's mksig: x⁴ is strongest at
+    2f₁ + 2f₂, the mixing product 6x₁²x₂², six times either's own line. Two RRC BPSK (or QPSK): the
+    two x² (x⁴) lines look like one signal's mirror pair, centred midway. The rate families say
+    neither pair is one signal's (April's x² lines are 0.04375 apart, no multiple of 1/64), so each
+    line is a carrier, and each rate is read from its own lattice although April's non-conjugate
+    families nest (1/16 = 2/32)."""
+    srcs, want = TWO[name]
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": srcs}).render(1 << 16)
+    got = sorted((s["f0"], s["rate"]) for s in blind.estimates(x)["signals"])
+    assert len(got) == 2, got
+    for (f0, r), (f0_true, r_true) in zip(got, want):
+        assert abs(f0 - f0_true) < 1e-5 and abs(r - r_true) < 1e-5, (got, want)
+    one = blind.estimate_carrier(x)[0]                  # one signal assumed: neither carrier
+    assert all(abs(one - f0_true) > 0.01 for f0_true, _ in want), one
+
+
+def test_a_weaker_signal_is_not_invented():
+    """3 dB down, the second RRC BPSK's x² line displaces nothing: the strongest signal is named,
+    alone, as before (a line off its lattice is not by itself a signal: captures carry pilots and
+    frame lines)."""
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rrc"},
+        {"type": "linear", "constellation": "bpsk", "rate": 0.0731, "carrier": -0.08, "pulse": "rrc",
+         "power_db": -3}]}).render(1 << 16)
+    sig = blind.estimates(x)["signals"]
+    assert len(sig) == 1 and abs(sig[0]["f0"] - 0.05) < 1e-5 and abs(sig[0]["rate"] - 0.1) < 1e-5
+
+
 def test_a_line_at_nyquist_is_a_line():
     """±½ is one frequency on the circle, and the peak search wraps there: 8PSK at f₀ = 0.05,
     1/T = 0.1 has x⁸ lines at 0.4 + k/10, one of them at ½, and missing it once left 0.3 without

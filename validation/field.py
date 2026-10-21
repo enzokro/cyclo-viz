@@ -12,6 +12,10 @@ toolbox, and judged by the exact theory of the sampled signal.
                    the band of a feature, against the theory's coherence on the same cells
   noise_reports()  libcsp's report pipeline and our `search` on white noise: what each reports
   gallery()        the same two on Spooner's gallery, where the truth is k/T₀ and 2f_c + k/T₀
+  blog_psd()       Markowski's lesson script's PSD comparison (Spooner's figure of it), recomputed
+                   as it computes it, each curve against the theory
+  rate_rounding()  mksig's symbol rates against those asked for, read by our blind estimate
+  april_dual()     mksig's two-BPSK demo through both pipelines, and our blind estimates
   speed()          full-plane SSCA and FAM, seconds
 
 Levels are medians, over the cells where the theory is within 3 dB of its peak, of estimate over
@@ -491,7 +495,105 @@ def gallery():
     return out
 
 
-# --- 6. speed -----------------------------------------------------------------------------------
+# --- 6. Markowski's companion scripts: the signal generator and the lesson script ------------------
+@functools.cache
+def mksig():
+    "Markowski's signal generator, `mksig.py`, as published; its .mat writer (matlab5) is stubbed, unused here."
+    _quiet_plots()
+    return _module("mksig", source("libcsp_mksig.py"), {"matlab5": types.ModuleType("matlab5")})
+
+
+@functools.cache
+def _blog_prep_psd():
+    "The lesson script's prepPsd, verbatim: it is nested in the script's main(), so it is taken out by the AST."
+    tree = ast.parse(source("libcsp_blog.py").read_text())
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "prepPsd")
+    ns = {"np": np, "csp": libcsp()[0]}
+    exec(compile(ast.Module([fn], []), str(source("libcsp_blog.py")), "exec"), ns)
+    return ns["prepPsd"]
+
+
+def blog_signal(seed: int = 0, n_sym: int = 6560, T0: int = 10):
+    """The lesson script's study signal, made the way it makes it: mksig's rect BPSK at f_c = 0.05
+    and 10 dB. It sets c['bps'] = 1/T0, a key mkSig never reads (it reads 'baud'), so the rate is
+    mksig's default 0.1 whatever T0 is."""
+    ms = mksig()
+    c = ms.configDefault()
+    c.update(bps=1 / T0, fc_Hz=0.05, nSym=n_sym, snr_dB=10.0)
+    np.random.seed(seed)
+    return ms.mkSig(c)
+
+
+@functools.cache
+def blog_psd(seed: int = 0):
+    """{curve: dB against the theory}: Figure 3 of Spooner's post on the companion (13 Aug 2026), the
+    lesson script's 'PSD Comparison' of FAM, SSCA and TSM, recomputed as the script computes it (its
+    FAM with L = 8, N′ = 32; its SSCA with N′ = 64; `scfFilter(…, alpha0=0)` and its prepPsd); and,
+    beside them, libcsp's FAM α = 0 line itself, the cells the plotted FAM curve averages at each
+    frequency, and that curve without the α = 0 line."""
+    lib, _ = libcsp()
+    n, Np = N, 64
+    sig = blog_signal(seed, int(np.ceil((n + Np) / 10)))
+    truth = Truth(bpsk(OFF, 0), OFF)
+    db = lambda f, s: _db(truth.ratio(0.0, False, f, s))
+    prep = _blog_prep_psd()
+    x = sig[: n + Np]
+    fS, aS, ssca = lib.ssca(x, Np, n, conj=False)
+    qS = lib.scfFilter(fS, aS, lib.sscaSc(x, ssca, conj=False), ssca, threshold=0, top=0, alpha0=0)
+    x = sig[:n]
+    fF, aF, fam = lib.fam(x, 8, conj=False)
+    qF = lib.scfFilter(fF, aF, lib.famSc(x, fF, aF, fam, conj=False), fam, threshold=0, top=0, alpha0=0)
+    tsm = np.abs(lib.scfTsm(x, 64, 0, taper=False))
+    A, F = np.broadcast_to(aF, fam.shape), np.broadcast_to(fF, fam.shape)
+    m, d = _psd_line(A, fam, n)
+    line = np.abs(qF[:, 1] - d / (n + 32 - 8)) < 0.5 / n          # its α axis divides by the padded length
+    fo, So = (v.numpy() for v in cyclo.scf_slice(torch.tensor(x, dtype=torch.complex64), 0.0, 256)[:2])
+    out = {"FAM, as plotted": db(*prep(qF)), "SSCA, as plotted": db(*prep(qS)),
+           "TSM (64, taper=False)": db(np.fft.fftshift(np.fft.fftfreq(len(tsm))), tsm),
+           f"FAM, its α = 0 line (labelled {d:+d}/N)": db(F[m], fam[m]),
+           "FAM as plotted, without its α = 0 line": db(*prep(qF[~line])),
+           "ours, TSM (256), on the same signal": db(fo, So)}
+    return out, int(np.median(np.unique(qF[:, 0], return_counts=True)[1]))
+
+
+def rate_rounding(bauds=(0.1, 0.3, 0.07), seed: int = 0):
+    "[(baud asked, samples per symbol mksig uses, rate our blind estimate reads)]: mksig's sps = int(fs/baud)."
+    ms = mksig()
+    rows = []
+    for baud in bauds:
+        c = ms.configDefault()
+        c.update(baud=baud, fc_Hz=0.05, nSym=int(N * baud) + 16, snr_dB=10.0)
+        np.random.seed(seed)
+        x = ms.mkSig(c)
+        rows.append((baud, c["sps"], cyclo.blind.estimate_rate(torch.tensor(x[:N], dtype=torch.complex64))))
+    return rows
+
+
+APRIL = ((1 / 16, 3.3 / 32), (1 / 32, 4 / 32))                  # mksig.bpskDual: (rate, carrier) of each BPSK
+
+
+def _april_true(alpha, conj, tol):
+    if conj:
+        return any(abs((alpha - 2 * fc) / r - round((alpha - 2 * fc) / r)) * r < tol for r, fc in APRIL)
+    k = round(alpha * 32)
+    return k % 32 != 0 and abs(alpha - k / 32) < tol
+
+
+@functools.cache
+def april_dual(seed: int = 0):
+    """mksig's two-BPSK demo (after April, 1991; the companion page's showcase): rates 1/16 and
+    1/32 at carriers 3.3/32 and 4/32, overlapping. {pipeline: (true, reported)} for libcsp's report
+    and our search, both planes; and our blind estimates."""
+    np.random.seed(seed)
+    x = mksig().bpskDual(writeFile=False)
+    tol = 3 / len(x)
+    score = lambda r: (sum(_april_true(a, False, tol) for a in r["nc"]) + sum(_april_true(a, True, tol) for a in r["conj"]),
+                       len(r["nc"]) + len(r["conj"]))
+    est = cyclo.blind.estimates(torch.tensor(x, dtype=torch.complex64))
+    return {"libcsp": score(_report(x)), "cyclo": score(ours_report(x))}, est
+
+
+# --- 7. speed -----------------------------------------------------------------------------------
 def _clock(fn, reps=3):
     times = []
     for _ in range(reps):
@@ -555,6 +657,24 @@ def main():
     print("| signal | libcsp | libcsp, binArrays fixed | ours |\n|---|---|---|---|")
     for s, r in gallery().items():
         print(f"| {s} | {_fmt_report(r['libcsp'])} | {_fmt_report(r['libcsp, fixed'])} | {_fmt_report(r['cyclo'])} |")
+    curves, cells = blog_psd()
+    print(f"\n## Markowski's lesson script, 'PSD Comparison' (Spooner's Figure 3): each curve vs theory, dB\n\n"
+          f"The plotted FAM curve averages {cells} α cells at each frequency.\n")
+    print("| curve | dB |\n|---|---|")
+    for name, v in curves.items():
+        print(f"| {name} | {v:+.2f} |")
+    print("\n## mksig: the rate asked for, the samples per symbol it uses, the rate our blind estimate reads\n")
+    print("| baud | sps = int(1/baud) | blind rate |\n|---|---|---|")
+    for baud, sps, r in rate_rounding():
+        print(f"| {baud:g} | {sps} | {r:.6f} |")
+    (scores, est) = april_dual()
+    print("\n## mksig's two-BPSK demo (rates 1/16, 1/32; carriers 0.103125, 0.125): true/reported, and our blind\n")
+    print("| pipeline | true / reported |\n|---|---|")
+    for who, (t, r) in scores.items():
+        print(f"| {who} | {t} / {r} |")
+    sig = "; ".join(f"f₀ {s['f0']:.6f}, 1/T {s['rate']:.6f}" if s["rate"] else f"f₀ {s['f0']:.6f}"
+                    for s in est.get("signals", [])) or f"f₀ {est['f0']}, 1/T {est['rate']}"
+    print(f"\nOur blind estimates: {sig} (rate families {[round(r, 6) for r in est['rates']]}).")
     print("\n## Speed: the whole plane, N = 2^16 (s, median of 3; this machine, 4 threads)\n")
     print("| implementation | estimator | s |\n|---|---|---|")
     for who, est, s in speed():

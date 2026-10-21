@@ -214,8 +214,13 @@ export class SidePanel {
     const lam = h.carrier_stat ? `, λ ${h.carrier_stat < 1e4 ? h.carrier_stat.toFixed(0) : h.carrier_stat.toExponential(0)}` : "";
     const est = `blind  f₀ ${h.f0.toFixed(5)} · 1/T ${h.rate.toFixed(5)} · from x${"⁰¹²³⁴⁵⁶⁷⁸"[h.order] || h.order}${lam}`;
     haloText(ctx, est, R.x + 6, 17, "#c9cfdb");
-    if (h.true_f0 != null) haloText(ctx, `true   f₀ ${h.true_f0.toFixed(5)} · 1/T ${h.true_rate.toFixed(5)}`, R.x + 6, 30, TH);
-    if (this.fs) haloText(ctx, `at fs ${hz(this.fs)}: f₀ ${hz(h.f0 * this.fs)} · 1/T ${hz(h.rate * this.fs)}`, R.x + 6, h.true_f0 != null ? 43 : 30, "#f4f1bb");
+    let y = 30;
+    if (h.true_f0 != null) { haloText(ctx, `true   f₀ ${h.true_f0.toFixed(5)} · 1/T ${h.true_rate.toFixed(5)}`, R.x + 6, y, TH); y += 13; }
+    if (this.fs) { haloText(ctx, `at fs ${hz(this.fs)}: f₀ ${hz(h.f0 * this.fs)} · 1/T ${hz(h.rate * this.fs)}`, R.x + 6, y, "#f4f1bb"); y += 13; }
+    if (h.others?.length) {                                          // several signals: the fingerprint is the first's
+      const o = h.others.map((s) => `f₀ ${s.f0.toFixed(5)} · 1/T ${s.rate.toFixed(5)}`).join("; ");
+      haloText(ctx, `also   ${o}  (${h.others.length + 1} signals; fingerprint of the first)`, R.x + 6, y, "#c9cfdb");
+    }
     ctx.textAlign = "right"; ctx.font = `10px ${MONO}`;
     haloText(ctx, "▮ est ± s.e.  ━ theory", R.x + R.w, 3, "#7c8293");
   }

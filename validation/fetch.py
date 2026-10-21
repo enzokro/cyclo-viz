@@ -34,6 +34,11 @@ SOURCES = {  # other implementations, as published at a pinned commit (validatio
                        "3a2f7ed7a98fcf156bab5bb6d85f64d70bb0bd0c5aab391906fe80363fc56502"),
     "libcsp_cli.py": (_GH + "ab3ap/libcsp/7bc924c30bb5cd12272ed34fb45cc05babb15857/csp",
                       "a8ae767b8a1fc86dc8e5981cfc939d36ffef31e87538581c7290331969dbece9"),
+    # the companion's signal generator and lesson script (identical to udel.edu/~mm/csp's cspCode.tar.bz2)
+    "libcsp_mksig.py": (_GH + "ab3ap/libcsp/7bc924c30bb5cd12272ed34fb45cc05babb15857/mksig.py",
+                        "8a08d25554e6d6ec93540120b4a29baa50f4cf5c3e732f8217469314205f23e4"),
+    "libcsp_blog.py": (_GH + "ab3ap/libcsp/7bc924c30bb5cd12272ed34fb45cc05babb15857/blog",
+                       "07901b47b0ac8c2ef34088d151c08da5f444ad5fa9be0ab537de6e3d76708e8e"),
     "phwl_fam.py": (_GH + "phwl/cyclostationary/3c8c17abda0aa66b45a458cdc312fb8ca97b4475/analysis/src/cyclostationary.py",
                     "1de639f2304fb91d28c2b84677f854617eb9cbafad545a3dcac91573a77931d2"),
     "pysdr.rst": (_GH + "777arc/PySDR/63dbadba6aec685b4a847ffb47755ad153d9a235/content/cyclostationary.rst",

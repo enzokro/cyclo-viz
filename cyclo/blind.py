@@ -26,6 +26,7 @@ from the PSD and cut out by an FFT mask — an LTI filter, which moves no cycle 
 symmetric about the band centre, so that it weights the mirror lines of xⁿ alike. The
 fingerprint itself is then measured on the unfiltered signal.
 """
+import itertools
 import math
 
 import numpy as np
@@ -324,30 +325,114 @@ def estimate_carrier(x: torch.Tensor, orders=(2, 4, 8), pfa: float = 1e-4, filte
     With `evidence`, returns (f₀, n, λ): λ of the strongest line, against ln(M/pfa) ≈ 21 for
     the defaults. A carrier resting on one line barely over that (WCDMA's many code channels sum
     to nearly Gaussian: one x⁴ line at λ 25, 0.1% of the power) is significant, not necessarily
-    physical; the evidence lets a reader tell."""
+    physical; the evidence lets a reader tell.
+
+    One signal is assumed; `carriers` separates several."""
+    found = carriers(x, (), orders, pfa, filtered, min_share, max_lines)
+    if not found:
+        return None
+    f0, n, lam = found[0]
+    return (f0, n, lam) if evidence else (f0, n)
+
+
+def _order_lines(x, orders, pfa, filtered, min_share, max_lines):
+    """{n: (xⁿ, its lines, the significant ones first)} for the orders with a significant line;
+    the band centre; the whole-spectrum threshold ln(M/pfa); N."""
     xb, centre, _ = _prepared(x, filtered)
     N, pad = len(xb), 2
     strong = math.log(pad * N / pfa)
-    best = None
+    out = {}
     for n in orders:
         z = xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n
         power = float((z.abs() ** 2).mean())
         peaks = [l for l in find_lines(z.to(torch.complex64), pfa=pfa * pad * N, pad=pad, max_lines=max_lines)
                  if abs(l.amp) ** 2 > min_share * power]                 # pfa·M: the single-bin level
         sig = [l for l in peaks if l.stat > strong]
-        if sig and (best is None or sig[0].stat > best[2][0].stat):
-            best = n, z, sig + [l for l in peaks if l.stat <= strong]
-    if best is None:
+        if sig:
+            out[n] = z, sig + [l for l in peaks if l.stat <= strong]
+    return out, centre, strong, N
+
+
+def _apart(a: float, b: float, rates, tol: float) -> bool:
+    """Lines of one power xⁿ at a and b cannot be one signal's: one signal's sit on its own lattice
+    nf₀ + k/(2T), and a − b is no multiple of R/2, mod 1 (a rate read through the band, as ATSC's
+    1.72, has its multiples wrap), for any rate family R, to within `tol` or a fortieth of R. A
+    real signal's lines need not sit exactly on its ideal lattice: GSM's two x² lines are 0.16% of
+    R off theirs; two signals' are 5–10% off in every mixture tried. False without rates."""
+    if not rates:
+        return False
+    d = _wrap(a - b)
+    for R in rates:
+        k = np.arange(-int(2 / R) - 2, int(2 / R) + 3)
+        if np.abs((d - k * R / 2 + 0.5) % 1 - 0.5).min() <= max(tol, R / 40):
+            return False
+    return True
+
+
+def _cross_term(lines, n, strong, N, rates):
+    """The two significant lines of x^(n/2) whose sum is xⁿ's strongest line, when they cannot be
+    one signal's (`_apart`). Then xⁿ's line is a mixing product of two signals: x⁴ of x₁ + x₂
+    holds 6x₁²x₂² at 2f₁ + 2f₂, six times either's own line. None if there are no such two."""
+    if n % 2 or n // 2 not in lines:
         return None
-    n, z, found = best
-    lines = [(l.freq, abs(l.amp) ** 2) for l in found]
-    k = sum(l.stat > strong for l in found)
-    ij = symmetry_centre(lines, 4 / N, top=min(6, k))               # on the coarse frequencies, then
-    fr = [ml_frequency(z, lines[i][0], 1 / N) for i in ij]         # refine just the defining lines
-    c = _wrap(fr[0] + _wrap(fr[-1] - fr[0]) / 2)                    # (no mean removal: a line may be DC)
-    cands = [_wrap((c + h + j) / n) for h in (0.0, 0.5) for j in range(n)]     # n·f₀ ≡ c or its antipode
-    f0 = min(cands, key=lambda g: abs(_wrap(g - centre)))
-    return (f0, n, found[0].stat) if evidence else (f0, n)
+    c = lines[n][1][0].freq
+    low = [l for l in lines[n // 2][1] if l.stat > strong][:6]
+    for a, b in itertools.combinations(low, 2):
+        if abs(_wrap(a.freq + b.freq - c)) < 4 / N and _apart(a.freq, b.freq, rates, 4 / N):
+            return a, b
+    return None
+
+
+def _centre(z, lines, strong, N):
+    """The centre of symmetry of `lines` (significant first) on the coarse frequencies, refined on
+    just the defining lines (no mean removal: a line may be DC); and those lines' indices."""
+    spec = [(l.freq, abs(l.amp) ** 2) for l in lines]
+    ij = symmetry_centre(spec, 4 / N, top=max(1, min(6, sum(l.stat > strong for l in lines))))
+    fr = [ml_frequency(z, spec[i][0], 1 / N) for i in ij]
+    return _wrap(fr[0] + _wrap(fr[-1] - fr[0]) / 2), ij
+
+
+def _carriers(x, rates, orders, pfa, filtered, min_share, max_lines):
+    "`carriers`, with each one's n·f₀ (mod 1) as a fourth entry; and the lines of every order."
+    lines, centre, strong, N = _order_lines(x, orders, pfa, filtered, min_share, max_lines)
+    if not lines:
+        return [], lines
+    tol = 4 / N
+
+    def f0(c, n, antipode):          # n·f₀ ≡ c, or ≡ c + ½ too for a centre of symmetry on the circle
+        return min((_wrap((c + h + j) / n) for h in ((0.0, 0.5) if antipode else (0.0,)) for j in range(n)),
+                   key=lambda g: abs(_wrap(g - centre)))
+    n = max(lines, key=lambda k: lines[k][1][0].stat)
+    pair = _cross_term(lines, n, strong, N, rates)
+    m = n // 2 if pair else n
+    z, found = lines[m]
+    if pair is None:
+        c, ij = _centre(z, found, strong, N)
+        if len(ij) == 2 and _apart(found[ij[0]].freq, found[ij[1]].freq, rates, tol):
+            pair = found[ij[0]], found[ij[1]]               # a "mirror pair" of two signals' lines
+        else:
+            out = [(f0(c, m, True), m, found[0].stat, c)]
+    if pair is not None:
+        out = []
+        for l in sorted(pair, key=lambda l: -l.stat):              # each line is its signal's m·f₀
+            c = ml_frequency(z, l.freq, 1 / N)
+            out.append((f0(c, m, False), m, l.stat, c))
+    return out, lines
+
+
+def carriers(x: torch.Tensor, rates=(), orders=(2, 4, 8), pfa: float = 1e-4, filtered: bool = True,
+             min_share: float = 1e-6, max_lines: int | None = None):
+    """The carriers the powers xⁿ show, as [(f₀, n, λ)], strongest first: `estimate_carrier`'s one,
+    or two where the rate families `rates` prove that one a mixture. One signal's lines of one
+    power sit on its own lattice nf₀ + k/(2T) (`_apart`), so the most significant order's choice is
+    two signals when its line is a mixing product of two lines of x^(n/2) that are no one signal's
+    (`_cross_term`: two BPSK's x⁴ is strongest at 2f₁ + 2f₂), or its centre of symmetry the midpoint
+    of two lines that are no mirror pair. Then each of the two lines is a carrier.
+
+    A line off the lattice is not by itself another signal: captures carry lines of other
+    periodicities (ATSC's pilot, GSM's TDMA frame, CDMA's code structure), so a weaker signal whose
+    lines do not displace the strongest one's is not listed. [] if no power has a significant line."""
+    return [o[:3] for o in _carriers(x, rates, orders, pfa, filtered, min_share, max_lines)[0]]
 
 
 def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: float) -> str:
@@ -374,23 +459,48 @@ def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: f
     return ""
 
 
-def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3) -> dict:
-    """What the data say on their own: dict(rate, f0, order, rates, carrier_stat). `rates` are every family
-    found; `rate` is the one that belongs with the carrier — with several signals, the family whose
-    harmonics are sine waves of the same xⁿ that gave f₀ — or the strongest if there is no carrier.
+def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int = 1 << 15) -> dict:
+    """What the data say on their own: dict(rate, f0, order, rates, carrier_stat, signals). `rates`
+    are every family found. `signals` are the carriers (`carriers`), strongest first, each a dict
+    (f0, order, rate, carrier_stat) with the rate that belongs with it; rate, f0, order and
+    carrier_stat are the first's, or the strongest family's rate if there is no carrier.
+
+    With one carrier, its rate is the family whose harmonics are sine waves of the same xⁿ that gave
+    f₀ (another signal's rate may be the stronger feature). With several, the families may nest —
+    two BPSK at 1/16 and 1/32 show one non-conjugate family, 1/32 — so each signal's rate is read
+    from its own lattice: the finest m·R (R a family, m ≤ 4) with a line of xⁿ, or at n = 2 a
+    conjugate feature, at an odd point nf₀ ± R′ or ± 3R′ (one with only even points is a lattice
+    of 2R′). A signal with no such evidence has rate None; the first falls back to its family.
     Entries are None where the data are silent (no rate, or no carrier line): nothing is invented."""
     rates = rate_candidates(x, nchan, pfa)
-    car = estimate_carrier(x, evidence=True) if rates else None
-    f0, n, lam = car if car else (None, None, None)
-    rate = rates[0] if rates else None
-    if car and len(rates) > 1:
-        xb, *_ = _prepared(x, True)
-        z = (xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n).to(torch.complex64)
+    cars, lines = _carriers(x, rates, (2, 4, 8), 1e-4, True, 1e-6, None) if rates else ([], {})
+    if not cars:
+        return dict(rate=rates[0] if rates else None, f0=None, order=None, rates=rates, carrier_stat=None, signals=[])
+    xb, _, cut = _prepared(x, True)
+    zs, conj = {}, None
 
-        def side(r):
-            return sum(float((z * ramp(-(n * f0 + s * r), len(z), 0, z.device)).mean().abs()) for s in (-1, 1))
-        rate = max(rates, key=side)
-    return dict(rate=rate, f0=f0, order=n, rates=rates, carrier_stat=lam)
+    def side(f0, n, r):
+        if n not in zs:
+            zs[n] = (xb.to(torch.complex128) ** n if xb.device.type == "cpu" else xb ** n).to(torch.complex64)
+        z = zs[n]
+        return sum(float((z * ramp(-(n * f0 + s * r), len(z), 0, z.device)).mean().abs()) for s in (-1, 1))
+
+    signals = []
+    for i, (f0, n, lam, c) in enumerate(cars):
+        rate = rates[0] if len(rates) == 1 else max(rates, key=lambda r: side(f0, n, r))
+        if len(cars) > 1:
+            if n == 2 and conj is None:
+                seg = xb[: min(coarse, len(xb))]
+                conj = [unaliased(d.alpha, d.f, True, cut) for d in search(seg, nchan, conj=True, pfa=pfa)[0]]
+            at = [l.freq for l in lines[n][1]] + (conj if n == 2 else [])
+            tol = max(4 / len(xb), 3 / min(coarse, len(xb)))
+            odd = [r for r in sorted({m * R for R in rates for m in range(1, 5)})
+                   if any(abs(_wrap(a - c - s * k * r)) < tol for a in at for s in (-1, 1) for k in (1, 3))]
+            rate = odd[0] if odd else rate if i == 0 else None
+        signals.append(dict(f0=f0, order=n, rate=rate, carrier_stat=lam))
+    s = signals[0]
+    return dict(rate=s["rate"], f0=s["f0"], order=s["order"], rates=rates, carrier_stat=s["carrier_stat"],
+                signals=signals)
 
 
 def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,

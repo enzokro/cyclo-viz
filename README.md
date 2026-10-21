@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 256 checks against theory, the literature and the null
+pytest                                        # 260 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -279,6 +279,10 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   1.5·N′ the PSD; whole-bin shifts that cost an off-grid feature 1–7 dB; a "coherence" in the
   thousands; a report pipeline that lists 20 false cycle frequencies on noise at N = 2^14 and
   crashes at 2^16. Each finding comes with its one-line cause ([`docs/landscape.md`](docs/landscape.md)).
+  Markowski's signal generator and lessons too: Spooner's figure of his FAM's PSD, recomputed,
+  averages 63 α cells per frequency, which hides its 1.5·N′ scale; and his two-BPSK demo (after
+  April, 1991) showed that our blind estimates assumed one signal, naming a carrier midway between
+  the two. They now name both.
 - **Antoni's MATLAB reference, run as published** (`python -m validation.antoni`, needs GNU
   Octave). Fast_SC and CPS_W/SCoh_W, with two Octave–MATLAB differences restored by stand-ins
   (Octave's `hanning` is MATLAB's `hann`). On his own vibration demo, built exactly in our theory,

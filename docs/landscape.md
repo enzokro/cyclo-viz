@@ -210,6 +210,46 @@ Two more hypotheses were tested and rejected along the way:
 Along the way, `lag_search` turned out never to have run on an accelerator; its PSD was in float64
 on MPS. It now runs there too.
 
+### Markowski's companion: its signal generator, its lessons, and Spooner's figure of them
+
+The [companion page](https://udel.edu/~mm/csp/)'s tarball (`cspCode.tar.bz2`, 14 Aug 2026) is
+byte-identical, file by file, to the pinned commit `7bc924c`, so every libcsp finding above holds
+for it too. Spooner's [post on the companion](https://cyclostationary.blog/2026/08/13/csp-community-spotlight-gold-star/)
+(13 Aug 2026) shows its figures and reports no check of them. Its signal generator `mksig.py` and
+its lesson script `blog` are now pinned and run as well (`validation/field.py`, section 6).
+
+| | finding |
+|---|---|
+| Spooner's Figure 3, the lesson script's "PSD Comparison" | The FAM, SSCA and TSM curves agree (−0.69, −0.66, −0.28 dB against the theory). But the plotted FAM curve averages **63 α cells** at each of its frequencies: `scfFilter(…, alpha0=0)` keeps every cell within 1/(2N′²) of α = 0, and `prepPsd` averages them. One is the FAM's α = 0 line, at +16.5 dB (1.5·N′); without it the plotted curve still reads −2.7 dB, the estimation noise of the rest. The curves meet by that arithmetic, and the FAM's level stands as above. |
+| mksig's BPSK | The signal it says it is: our TSM reads it within 0.02 dB of the theory of rect BPSK at 10 dB. |
+| mksig's rates | Each symbol is `int(fs/baud)` samples long: asked for 0.3 it makes 1/3, asked for 0.07 it makes 1/14, silently. Our blind estimate reads what it made. |
+| the lesson script's rate | It sets `c['bps'] = 1/T0`, a key mkSig never reads (it reads `'baud'`), so every lesson runs at mksig's default 0.1. That is harmless at its T0 = 10, but its "align the FFT bins: T0 = 8" toggle would change only the carrier. |
+| mksig's two-BPSK demo (after April, 1991: 1/16 at 3.3/32, 1/32 at 4/32) | Its comment says the second BPSK has "double symbol rate"; its code gives it half. libcsp's report lists 20 cycle frequencies, all true; our search 48, all true. |
+
+**What it showed us about ourselves.** Our blind estimates named one carrier for April's two
+BPSK, 0.1140625, which is (f₁ + f₂)/2 and belongs to neither. Two constant-envelope BPSK's x² is
+two tones, and their x⁴ is strongest at the sum of those tones, the mixing product 6x₁²x₂², six
+times either signal's own 4f line. Taken as one signal's, it puts the carrier midway. Two RRC BPSK
+(or QPSK) of equal power fail the other way: their two lines are taken as one signal's mirror pair.
+
+`blind.carriers` now tells one signal's lines from another's by the rate families. One signal's
+lines of one power sit on its own lattice nf₀ + k/(2T), to within a fortieth of R (GSM's capture
+is 0.16% off its own), while April's two x² lines are 0.04375 apart, no multiple of 1/64. Where the
+one-signal choice was such a mixture, each line is a carrier. `estimates` returns them all
+(`signals`), each with the rate read from its own lattice, because the non-conjugate families
+nest: 1/16 = 2/32 shows as one family. Every one of Spooner's 43 signals and captures gets exactly
+the carrier it got before. The visualizer numbers each detection by its signal (`#2·2f₀+1/T`) and
+names the others beside the fingerprint, which is the first signal's.
+
+Open:
+
+- A weaker signal whose lines displace nothing is not listed. "Any line off the lattice is
+  another signal" was tried and rejected: ATSC's pilot, GSM's frame and CDMA's code structure all
+  make such lines, and it split all three.
+- Nor is a signal that first shows at another order (BPSK beside QPSK) listed.
+- On April's scene our conjugate search missed 2f₂ − 1/T₂ = 0.21875, the theory's third
+  strongest conjugate feature. The cause is not yet found.
+
 ## Antoni's MATLAB, run as published
 
 `python -m validation.antoni` runs J. Antoni's own code, `Fast_SC.m` (File Exchange 60561, 2016)
@@ -403,7 +443,7 @@ code; **docs** = read only the documentation or paper.
 | [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | **compared** (Octave) | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset. His code keeps positive frequencies only (real signals; no cells for a real carrier's features); it reads every level 3 dB low at α_max > Fs/4, and +0.09 dB otherwise (even-window mirror sum); its untapered, unpadded α grid scallops. Its coherence on steep spectra is better than ours (above). |
 | [Buzzoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | Octave (`endfor`), File Exchange | CMS, coherence, SES | **compared** (read through File Exchange's public viewer) | Its α axis is scaled by (K·R)/N, and its coherence is not equalised for the window, as ours was not; ours now is (above). |
 | [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | **compared** (Octave) | Correct, and equivalent to our TSM slice to a few hundredths of a dB. Its confidence intervals are calibrated; ours now come the same way (`scf_slice(err=True)`). |
-| [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals | **compared** | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD; the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list (side by side, above). |
+| [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals; `blog` lessons | **compared** (all of it: the page's tarball is the pinned commit) | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD (Spooner's figure of it averages that away); the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list. mksig makes the signals it says, but rounds rates to whole samples per symbol; its two-BPSK demo led to our multi-signal carriers (side by side, above). |
 | [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's whole-bin shift loses 7 dB at an off-grid α; the coherence is not one (it divides by the raw transform). Its examples are good onboarding presets. |
 | [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus a TSM cyclic periodogram and coherence (acoustics) | **compared** | A correct TSM up to a time axis stretched by Ndft/(Ndft − 1) (0.1 dB) and a rectangular window's leakage. Overlaps our vibration and impacts scenarios. |
 | [phwl/cyclostationary](https://github.com/phwl/cyclostationary) | Python | FAM; S3CA, a sparse-FFT SSCA (Li, …, Spooner, Leong) | **compared** (FAM) | The FAM (Da Costa's AUTOFAM by way of avian2's, as PySDR's is Da Costa's) is calibrated and places features right, but drops half the record when its frame count is just under a power of two (a slip of the ports, not of AUTOFAM). S3CA (Sep 2026) not compared: a speed method for top-κ peaks. |
@@ -477,7 +517,13 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
 2. FRESH / cyclic Wiener filtering; cyclic beamforming.
 3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory. (Their rate is now read blind from the lag domain; the recipes and theory are still missing.)
 4. Angular-domain resampling for machines with varying speed.
-5. MATLAB's `commP25ssca` (Communications Toolbox; not runnable here). Done: Markowski, Leong, PySDR, fchirono, and Antoni's Fast_SC and CPS_W in Octave. Open from those: a Fast-SC coherence unbiased on steep spectra at coarse resolution.
+5. Open from the comparisons: a Fast-SC coherence unbiased on steep spectra at coarse resolution
+   (Antoni's is closer there); whether MathWorks' own `commP25ssca` shares its source's x*(n)
+   misalignment (not checkable without its code); blind analysis of several signals beyond a
+   mixture of one order (a weaker one, or one at another order); the conjugate search's miss of a
+   strong feature in April's two-BPSK scene. Done: Markowski (all of the companion), Leong, PySDR,
+   fchirono, Antoni's Fast_SC and CPS_W and Buzzoni's CMS in Octave, and commP25ssca's published
+   source, Da Costa's SSCA.
 6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
 7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,

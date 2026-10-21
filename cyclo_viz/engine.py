@@ -317,10 +317,21 @@ class Session:
         t0 = time.perf_counter()
         est = cyclo.blind.estimates(x.cpu())             # many small steps: ~7× faster on the CPU than MPS
         out = self._hos(x.cpu(), n0, est)
+        if out is not None and len(est["signals"]) > 1:  # the fingerprint is the first signal's; name the rest
+            out["others"] = [dict(f0=s["f0"], rate=s["rate"], order=s["order"]) for s in est["signals"][1:]]
         tol = 4 / len(x)
-        labels = [dict(alpha=d.alpha, conj=conj, label=cyclo.blind.label(d.alpha, conj, est["f0"], est["rate"], tol))
+        sigs = est["signals"] or [dict(f0=est["f0"], rate=est["rate"])]
+
+        def name(alpha, conj):           # the first signal that explains α; numbered when there are several
+            for i, s in enumerate(sigs):
+                lab = cyclo.blind.label(alpha, conj, s["f0"], s["rate"], tol)
+                if lab:
+                    return f"#{i + 1}·{lab}" if len(sigs) > 1 else lab
+            return ""
+        labels = [dict(alpha=d.alpha, conj=conj, label=name(d.alpha, conj))
                   for conj, dets in getattr(self, "dets", {}).items() for d in dets]
-        blind = dict(rate=est["rate"], f0=est["f0"], order=est["order"], labels=[l for l in labels if l["label"]])
+        blind = dict(rate=est["rate"], f0=est["f0"], order=est["order"], labels=[l for l in labels if l["label"]],
+                     signals=[dict(f0=s["f0"], rate=s["rate"], order=s["order"]) for s in est["signals"]])
         return dict(version=self.version, hos=out, blind=blind, ms=_ms(t0)), {}
 
     def _truth(self, f0, rate):

@@ -7,7 +7,9 @@ import math
 import urllib.error
 
 import pytest
+import torch
 
+import cyclo
 from validation import field
 from validation.fetch import SOURCES, archive, source
 
@@ -111,3 +113,41 @@ def test_gallery():
         if fixed["true"] < fixed["reported"]:
             false.add(s)
     assert false == {"8psk", "16qam", "ook"}
+
+
+def test_spooners_figure_of_the_companion():
+    """Spooner's post on the companion (Figure 3) shows libcsp's FAM PSD on its SSCA and TSM ones.
+    Recomputed as the lesson script computes it, the plotted FAM curve averages 63 α cells at each
+    frequency, one of them the α = 0 line at 1.5·N′ (+16.8 dB at N′ = 32): the curves meet by that
+    arithmetic (FAM and SSCA within 0.3 dB of each other), and without the α = 0 line the plotted
+    FAM still reads −2.7 dB, the other cells' estimation noise. mksig's BPSK is the signal it says:
+    our TSM reads it within 0.15 dB of the theory of rect BPSK at 10 dB."""
+    curves, cells = field.blog_psd()
+    line = next(v for k, v in curves.items() if k.startswith("FAM, its α = 0 line"))
+    assert cells == 63 and line == pytest.approx(10 * math.log10(1.5 * 32), abs=0.5)
+    assert abs(curves["FAM, as plotted"] - curves["SSCA, as plotted"]) < 0.3
+    assert curves["FAM as plotted, without its α = 0 line"] < -2
+    assert abs(curves["ours, TSM (256), on the same signal"]) < 0.15
+
+
+def test_mksig_rates_are_whole_samples():
+    """mksig makes each symbol int(fs/baud) samples long, so a rate that does not divide the sample
+    rate is replaced, silently: asked 0.3 it makes 1/3, asked 0.07 it makes 1/14, and our blind
+    estimate reads what it made. The lesson script's c['bps'] = 1/T0 is a key mkSig never reads:
+    its rate is mksig's default 0.1 at any T0."""
+    for baud, sps, r in field.rate_rounding():
+        assert sps == int(1 / baud) and abs(r - 1 / sps) < 1e-5, (baud, sps, r)
+    x = torch.tensor(field.blog_signal(T0=8, n_sym=7000)[: 1 << 16], dtype=torch.complex64)
+    assert abs(cyclo.blind.estimate_rate(x) - 0.1) < 1e-5
+
+
+def test_aprils_two_bpsk():
+    """mksig's two-BPSK demo (after April, 1991): libcsp's report and our search report only true
+    cycle frequencies. Our blind estimates name both signals, carriers and rates, though their
+    non-conjugate families nest (tests/test_blind.py, on our own rendering of the same scene)."""
+    scores, est = field.april_dual()
+    for who, (true, reported) in scores.items():
+        assert reported >= 10 and true == reported, (who, true, reported)
+    got = sorted((s["f0"], s["rate"]) for s in est["signals"])
+    want = sorted((fc, r) for r, fc in field.APRIL)
+    assert len(got) == 2 and all(abs(a - b) < 1e-5 and abs(c - d) < 1e-5 for (a, c), (b, d) in zip(got, want)), got
