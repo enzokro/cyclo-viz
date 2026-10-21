@@ -41,6 +41,10 @@ SOURCES = {  # other implementations, as published at a pinned commit (validatio
     "fchirono.py": (_GH + "fchirono/cyclostationarity_analysis/0775d79513f4ade45f1d3be737a6869c7ced5083/"
                     "cyclostationary_analysis.py",
                     "5f9817b498a2ab19120a9cb4192ced3f22565c9b93b541d04192bf770cff6c66"),
+    # E. L. Da Costa's NPS thesis (1996), as the Internet Archive's OCR of its scan reads it: Appendix C
+    # prints AUTOSSCA, the SSCA that MATLAB's commP25ssca follows (validation/dacosta.py)
+    "dacosta_1996.txt": ("https://archive.org/download/detectionndident109458241/detectionndident109458241_djvu.txt",
+                         "ea301d1d0bf5d3936f99c37a46585d4b6e80d2ffa995d613b25f63b190cc9384"),
 }
 
 # File Exchange submissions whose Download needs a MathWorks sign-in are read, file by file, through

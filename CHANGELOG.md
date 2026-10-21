@@ -9,6 +9,12 @@ heading matches the tag.
 
 ### Added
 
+- `validation/dacosta.py`: MATLAB's commP25ssca through its published source, E. L. Da Costa's
+  AUTOSSCA (NPS thesis, 1996), read from the Internet Archive's OCR text (pinned by SHA-256; the
+  OCR's misreadings corrected line by line against the scan) and run as printed in GNU Octave,
+  then with one line changed at a time. It reproduces Spooner's false cycle frequencies and
+  traces them to the decimated, held channelizer; its x*(n) taken at each frame's start is a
+  second defect. The weekly validation workflow prints the tables.
 - `ssca(pad=…)` and `detect.null_variance(pad=…)`: α sampled every 1/(pad·N) at the same
   resolution 1/N, with the null variance as the same smooth function between the grid lines.
 - `scf_slice(…, err=True)` returns each cell's standard error, from Welch's variance-reduction

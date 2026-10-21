@@ -1,9 +1,9 @@
 name: External validation
 
 # The toolbox against the CSP Blog's published data and the standards' rates, and beside the
-# field's other open implementations run as published, Antoni's MATLAB in GNU Octave
-# (validation/). Weekly, and on demand: it downloads ~86 MB of data and code from third parties,
-# pinned by SHA-256 and cached.
+# field's other open implementations run as published, Antoni's MATLAB and Da Costa's SSCA (the
+# source of MATLAB's commP25ssca) in GNU Octave (validation/). Weekly, and on demand: it downloads
+# ~86 MB of data and code from third parties, pinned by SHA-256 and cached.
 
 on:
   schedule:
@@ -43,5 +43,6 @@ jobs:
           python -m validation.spooner | tee -a "$GITHUB_STEP_SUMMARY"
           python -m validation.field | tee -a "$GITHUB_STEP_SUMMARY"
           python -m validation.antoni | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m validation.dacosta | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bounds
         run: python -m pytest -q validation

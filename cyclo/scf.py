@@ -324,8 +324,11 @@ def fam_guide(img, pfa):
 
 def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None, pad=1):
     """Strip Spectral Correlation Analyzer: each channel's complex demodulate X_k(n), at full rate,
-    times x*(n) (or x(n)), then one long FFT over n. Strip k covers α = f_k + q/N at
-    f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan averages.
+    times x*(n) (or x(n)) at its window's centre, then one long FFT over n. Strip k covers
+    α = f_k + q/N at f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan
+    averages. Both matter (validation/dacosta.py): a demodulate computed every L samples and held
+    copies every feature to α + k/L (Da Costa's SSCA, which MATLAB's commP25ssca follows); and
+    x*(n) at the window's start puts lag 0 on its taper, bending the spectrum.
 
     `pad` zero-pads that FFT to pad·N, sampling α every 1/(pad·N) at the same resolution 1/N: a
     cycle frequency between grid lines is otherwise seen through the time window's scalloping

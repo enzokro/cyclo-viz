@@ -87,22 +87,24 @@ FAST_SC_FIX = ("W = W1 + W2;", "W = W1 + W2*(Fa < Fs);")
 
 
 def octave(code: str, inputs: dict, outputs, timeout: float = 1800, fixed: bool = False,
-           matlab: bool = True) -> dict:
+           matlab: bool = True, files: dict | None = None, packages: bool = True) -> dict:
     """Run `code` in Octave with `inputs` loaded and return `outputs`: Antoni's two packages,
-    Buzzoni's, and (with `matlab`, for code written for MATLAB) the MATLAB stand-ins first on the
-    path, in an empty working directory. With `fixed`, a copy of Fast_SC.m with FAST_SC_FIX applied
-    shadows his (the cache is untouched)."""
+    Buzzoni's (unless not `packages`), and (with `matlab`, for code written for MATLAB) the MATLAB
+    stand-ins first on the path, in an empty working directory holding `files` ({name: text}).
+    With `fixed`, a copy of Fast_SC.m with FAST_SC_FIX applied shadows his (the cache is untouched)."""
     from scipy.io import loadmat, savemat
     exe = octave_exe()
     if exe is None:
         raise OctaveMissing("GNU Octave is not installed")
-    paths = [archive("antoni_fast_sc"), archive("antoni_cps"), addon("buzzoni_cms")]
+    paths = [archive("antoni_fast_sc"), archive("antoni_cps"), addon("buzzoni_cms")] if packages else []
     with tempfile.TemporaryDirectory() as d:
         shim, work = Path(d) / "shim", Path(d) / "work"
         shim.mkdir()
         work.mkdir()
         for name, text in SHIMS.items():
             (shim / name).write_text(text)
+        for name, text in (files or {}).items():
+            (work / name).write_text(text)
         if fixed:
             src = (paths[0] / "Fast_SC.m").read_text()
             assert src.count(FAST_SC_FIX[0]) == 1

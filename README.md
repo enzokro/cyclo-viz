@@ -291,6 +291,13 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   its α axis is scaled by (K·R)/N, booking his 30 Hz harmonic a line low, and its coherence is
   not equalised for the window (0.81 where the theory says 0.94). Ours had the same bias; it is
   now equalised, and within 0.006 of the theory.
+- **MATLAB's `commP25ssca`, through its published source** (`python -m validation.dacosta`,
+  needs GNU Octave). Its help text cites Da Costa's 1996 NPS thesis, whose SSCA listing is read
+  from the Internet Archive's scan and run as printed. It reproduces every false cycle frequency
+  Spooner found in commP25ssca (0.25, 0.5, 0.75 on white noise; 1/4 ∓ 1/9 on BPSK), and the cause
+  is one line: a channelizer decimated by L = N′/4 and held, which images every feature at k/L.
+  The listing also multiplies by x*(n) at each frame's start rather than its centre, costing
+  6–11 dB of the PSD's margin on noise. With both lines fixed it matches our SSCA within 0.1 dB.
 
 [`docs/landscape.md`](docs/landscape.md) tracks every public implementation, dataset and theory
 source found, what we take from each, and where we stand against it.

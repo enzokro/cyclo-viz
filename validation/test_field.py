@@ -1,7 +1,7 @@
 """The toolbox beside the field's other open implementations, on the same signals, judged by the
 exact theory (validation/field.py): every fact docs/landscape.md states about them, and about us.
 
-Run with `pytest validation` (fetches about 150 kB of pinned source once; skipped offline). The
+Run with `pytest validation` (fetches about 250 kB of pinned source once; skipped offline). The
 sources are pinned by commit and SHA-256, so these are facts about those versions."""
 import math
 import urllib.error
