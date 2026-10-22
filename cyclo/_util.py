@@ -28,7 +28,14 @@ def as_signal(x) -> torch.Tensor:
     """x as the convention above has it: a 1-D complex64 tensor (a real one, or complex128 — what
     `read_tim` and NumPy hand over — is converted; the device is kept)."""
     x = torch.as_tensor(x)
+    if x.ndim != 1:
+        raise ValueError(f"a signal is one-dimensional: got shape {tuple(x.shape)}")
     return x if x.dtype == torch.complex64 else x.to(torch.complex64)
+
+
+def f64(t) -> torch.Tensor:
+    "t as a float64 tensor (exact time and frequency arithmetic)."
+    return torch.as_tensor(t, dtype=torch.float64)
 
 
 def cis(phase: torch.Tensor) -> torch.Tensor:

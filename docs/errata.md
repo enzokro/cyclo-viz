@@ -114,9 +114,12 @@ MATLAB's `hanning` restored.
 Within its scope, not an erratum: it keeps positive frequencies only (L448). That suits the
 vibration analyst's real signals, but it has no cells for a real carrier's 2f_c + k/T features.
 
-**Done well.** Its coherence on steep spectra at coarse resolution is more accurate than ours:
-about 4% low on the grid, where ours reads 5–9% low. That is an open item for us. The method, the
-fast spectral correlation of Antoni, Xin & Hamzaoui (2017), is the one our `fast_sc` implements.
+**Done well.** On the grid its coherence is what its resolution gives (0.906 against 0.905 for a
+128-channel strip on real rect BPSK), as ours is (0.903). Off the grid it reads nearer the pointwise
+theory (0.953 against 0.964) than any estimator at Nw = 128 can in expectation (0.896): errors that
+cancel, so not a higher accuracy, though it once looked like one (we recorded it so). The method,
+the fast spectral correlation of Antoni, Xin & Hamzaoui (2017), is the one our `fast_sc`
+implements (`test_antoni::test_fast_sc_planes`).
 
 ## Antoni, CPS_W and SCoh_W
 
@@ -188,7 +191,7 @@ The [verification guide](https://cyclostationary.blog/2016/02/24/second-order-es
 | ID | what | evidence | held by |
 |---|---|---|---|
 | SP-1 | the theory published with the verification guide is the continuous-time formula; his own FSM estimates of the sampled signal follow the sampled theory, 3–7× more closely | median shape error 0.06–0.10 dB against the sampled theory, 0.30–0.59 against his | `test_spooner::test_estimates_track_the_sampled_theory`, `test_his_theory_is_the_continuous_formula` |
-| SP-2 | **open, his side or ours:** against the sampled theory his FSM's level grows with \|α\| (+0.62 dB at 0.3); ours, with his settings, does not. His estimator's source is not published | | `test_spooner::test_his_fsm_level_depends_on_alpha` |
+| SP-2 | against the sampled theory his FSM's level grows with \|α\| (+0.62 dB at 0.3); ours, with his settings, does not. **His side, in his estimator**: as his own FSM post describes it, it shifts the spectrum by whole bins of a 2×-padded transform, so each feature is evaluated up to a bin short of α and attenuated by sinc(N·miss); at N = 2^16 and α = 0.1k the miss is 0.1k/N, which looks like α². Run on our rendering of his signal it reproduces all six of his losses within 0.035 dB; with exact shifts it is flat | his published losses +0.06, +0.28, +0.63 (nc), −0.02, +0.06, +0.27 (conj); simulated +0.07, +0.29, +0.66, 0.00, +0.07, +0.28 | `test_spooner::test_his_fsm_shifts_by_whole_bins` |
 
 **Done well.**
 
@@ -204,7 +207,7 @@ Held by `test_spooner::test_gallery_rates`, `test_gallery_carriers` and
 
 ## Ours: errata the comparisons found in this toolbox
 
-Each was fixed, and is held by a test, unless marked open.
+Each was fixed, and is held by a test, unless marked open. "Root-caused" rows were analysed by independent peers (2026-10-21) and audited here.
 
 | found by | erratum | correction |
 |---|---|---|
@@ -218,7 +221,13 @@ Each was fixed, and is held by a test, unless marked open.
 | Spooner's gallery | rect SQPSK's carrier, 8PSK's line at Nyquist, the phase-coded radar's comb, OFDM's and SRRC SQPSK's rates, WCDMA's chip rate above fs/2 | fixed (`tests/test_blind.py`) |
 | an independent architecture review | `fam_image` claimed never to build the full plane, but `_fam_blocks` collected every block in a list before returning | a real generator: peak memory at the visualizer's largest FAM (N = 2^18, 256 channels) 1.83 → 1.06 GB |
 | an independent architecture review | `cyclic_autocorrelation` and `cyclic_mean` crashed on real float32 input (what `read_tim` returns for a real file) and on complex128 | `_util.as_signal` at their entry (`tests/test_devices.py`) |
-| Antoni's Fast_SC | **open:** our coherence on steep spectra at coarse resolution reads 5–9% low (his about 4%) | — |
-| April's scene (mksig) | **open:** our conjugate search missed 2f₂ − 1/T₂, the theory's third-strongest conjugate feature | — |
-| April's scene (mksig) | **open:** a weaker second signal, or one that first shows at another order, is not listed | — |
-| Spooner's gallery | **open:** `Detection.f` can misplace a deterministic periodic waveform's component | — |
+| Antoni's Fast_SC (root-caused) | our coherence on steep spectra read 5–9% under the pointwise theory, his about 4%. Most of it is no bias: an estimator at Δf converges to the theory through its own kernels (`theory.expected_coherence`), and ours is within 0.002 (on grid) and 0.015 (off grid) of that; the rest is the resolution, Δf·T. Two real mismatches were in it: the PSD denominators averaged frames uniformly where the numerator weights them, and interpolated by a chord. His off-grid 0.953 is 0.055 above what his resolution can give: errors that cancel | frame weights matched, cubic interpolation (`scf._psd_at`); the validation compares with both theories (`test_antoni::test_fast_sc_planes`, `test_field::test_coherence`) |
+| April's scene (root-caused) | the conjugate search "missed" 2f₂ − 1/T₂: it was found, then cut by a cap of 24 peaks (the scene has 66 over the threshold, all true) | every peak over the threshold reported, each confirmed at p_fa over all confirmed (Bonferroni: per-peak p_fa let a heavy-tailed fluke through) (`test_detect::test_every_feature_over_the_threshold_is_reported`) |
+| April's scene (root-caused) | a weaker second signal, or one first showing at another order, was not listed: an off-lattice line is not by itself a signal (pilots, frames, codes make them) | `blind.candidates`: further signals as hypotheses with evidence (their own line and rate lattice), apart from the proven `signals`; GSM's TDMA structure yields two false candidates, stated (`test_blind::test_candidates_beyond_what_is_proven`) |
+| Spooner's gallery (root-caused) | `Detection.f` was the argmax of the statistic on the α line alone; at high \|α\| that line covers only an arc 1 − \|α\| of f, all sinc² tail (the theory there at 1–2% of its peak) | the strongest significant cell on the line and its aliases α ± 1 (S^(α±1)(g) = S^α(g ± ½)): median 0.99 of the peak, worst 0.92 (`test_detect::test_detection_f_is_where_the_feature_is_strongest`) |
+| root-cause analysis of the FAM's off-grid level | **our `fam` and `ssca` rounded the record down to a power of two**, the slip recorded against phwl and PySDR (LE-1, PY-3): given 2^16 samples, both used 2^15 | all of the record (`_smooth_len`), and α sampled twice as finely by default (`pad=2`; the FAM gained it): off the grid the FAM reads −0.01 dB (was −0.25), the SSCA −0.10 (−0.61 unpadded) |
+| root-cause analysis of the lag search | a spectral line kept R⁰(τ) from decaying, so no lag was past the main lobe: OFDM with a pilot tone went unseen | the record's own sine waves subtracted first (`test_detect::test_lag_search_sees_past_a_spectral_line`); the blind rate reads the lag domain on the unfiltered record (a tone's few-bin bandpass left numerical dust that read as lines) |
+| root-cause analysis of the error bars | the documented "+21% / +7% at a feature, the fourth-order part" was a lucky draw of 24 / 16 records, and of the wrong sign: over 256 the Gaussian bar overstates PSK's spread (0.88), since its fourth cumulant is negative; it understated it by 63% only at an improper signal's cells where 2f is a conjugate cycle frequency | the improper pairing added (those cells now 0.90); `err="jackknife"`, model-free, 1.00–1.08; tests on 256 records (`test_theory::test_slice_error_bars_are_calibrated`) |
+| uncapping the search | with every peak reported, GSM's TDMA lines included one at its symbol rate / 12, and the rate family took it as the fundamental | a fundamental needs its comb: half of its multiples detected (GSM reads 270.833 kHz again) |
+| root-cause analysis of the estimator API | estimators took options in different orders and names (`nfft`, `nchan`), returned tuples, dicts and planes with axes of different dtypes and devices, converted input in some places only, and the visualizer re-implemented and imported private parts | `cyclo.registry`: one contract, input converted at the boundary, `Slice` / `Spectrum` / `SearchResult`, exact float64 axes, a registry with display views the visualizer uses; source-key collisions refused; the server an extra; lint in CI |
+| Spooner's gallery | **open:** blind analysis of a weaker or other-order signal on a capture with framing (GSM) gives false candidates; the API's remaining items: typing (no type checker in CI), the engine's own live-CAF and probe statistics, the theory's operator triplication | — |

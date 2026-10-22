@@ -20,9 +20,9 @@ from fractions import Fraction
 
 import torch
 
-from ._util import TAU
+from ._util import TAU, f64 as _f64
 from .process import Atom, Process, source_id
-from .pulses import Truncated, _f64
+from .pulses import Truncated
 from .rng import Walk
 
 

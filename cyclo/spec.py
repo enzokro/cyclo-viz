@@ -102,12 +102,15 @@ def build(spec: dict) -> Process:
     "Turn a declarative spec into a Process (sources → channel → noise)."
     from . import channel as _c, signals as _s  # noqa: F401  (populate registries)
     seed = int(spec.get("seed", 0))
-    procs = []
+    procs, keys = [], set()
     for i, src in enumerate(spec.get("sources", [])):
         if not src.get("enabled", True):
             continue
         e = SOURCES[src["type"]]
         key = int(src.get("key", i + 1))
+        if key in keys:                     # a key names a source's random streams: two sources sharing
+            raise ValueError(f"two sources share key {key}: their streams would be one")   # one are one
+        keys.add(key)
         procs.append(e.fn(**e.resolve(src), key=key, seed=seed))
     x = sum(procs) if procs else ZERO
     for i, op in enumerate(spec.get("channel", [])):                  # a seeded op draws its own

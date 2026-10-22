@@ -15,11 +15,13 @@ otherwise inflates the coherence.
 import bisect
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import torch
 
-from ._util import window as make_window
-from .scf import Plane, _shifted, ssca
+from ._util import as_signal, cis_cycles, window as make_window
+from .registry import estimator
+from .scf import Plane, shifted, ssca
 from .spectral import psd, stft
 
 
@@ -85,7 +87,7 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
     band-limited record the cells keep mean |Z|²/V at 0.9 – 1.0 down to 10⁻⁶ of the largest V, near
     a band edge erring safe through the Welch PSD's own smoothing.)"""
     dev, c, M = x.device, nchan // 2, pad * N
-    f_w, S_w = psd(x, 1024, 256)
+    f_w, S_w = psd(x, 1024, hop=256)
     nu = (torch.arange(M, dtype=torch.float64) - M // 2) / M                  # fine grid ν_j
     S0 = torch.from_numpy(__import__("numpy").interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
                                                      period=1.0)).to(dev, torch.float32)
@@ -159,7 +161,7 @@ def time_coherence(x: torch.Tensor, alpha: float, f: float, conj: bool, nfft: in
     over the record, 2πδN. So the frame products are de-rotated over δ ∈ ±reach/N in quarter
     steps and the best is kept, its p-value multiplied by the 2·reach independent offsets searched."""
     N, B = len(x), segments
-    u, v = _shifted(x, alpha, conj, 0)
+    u, v = shifted(x, alpha, conj, 0)
     U, fr, starts = stft(u, nfft, absolute=False)
     V, _, _ = stft(v, nfft, absolute=False)
     i = int(((fr.cpu().double() - f + 0.5) % 1 - 0.5).abs().argmin())
@@ -177,17 +179,60 @@ def time_coherence(x: torch.Tensor, alpha: float, f: float, conj: bool, nfft: in
     return min(1.0, 2 * reach * (1 + stat / (B - 1)) ** -(B - 1))
 
 
-def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e-3, max_peaks: int = 24,
-           plane: Plane | None = None, confirm: bool = True, pad: int = 2):
+def _cell_finder(A: torch.Tensor):
+    """The flat indices of a plane's cells with lo ≤ α ≤ hi, for a plane whose α ascends along each
+    column (each strip: SSCA, FAM, Fast-SC): a binary search per column, not a scan of every cell
+    (a scan per detection cost seconds on dense scenes). Any other layout is scanned."""
+    Af = A.reshape(-1)
+    if A.ndim != 2:
+        return lambda lo, hi: torch.nonzero((Af >= lo) & (Af <= hi)).flatten()
+    cols = A.T.contiguous()                                                   # (columns, rows)
+    if not bool((cols[:, 1:] >= cols[:, :-1]).all()):
+        return lambda lo, hi: torch.nonzero((Af >= lo) & (Af <= hi)).flatten()
+    C = cols.shape[0]
+    c = torch.arange(C)
+
+    def find(lo, hi):
+        i0 = torch.searchsorted(cols, torch.full((C, 1), lo, dtype=cols.dtype)).flatten()
+        i1 = torch.searchsorted(cols, torch.full((C, 1), hi, dtype=cols.dtype), right=True).flatten()
+        n = int((i1 - i0).max())
+        if n <= 0:
+            return torch.empty(0, dtype=torch.long)
+        r = i0[:, None] + torch.arange(n)[None, :]
+        return (r * C + c[:, None])[r < i1[:, None]]
+    return find
+
+
+class SearchResult(NamedTuple):
+    "What `search` found: the detections, and the cycle-domain profile (α, max_f |C|) with its H₀ guide level."
+    detections: list
+    alpha: torch.Tensor
+    profile: torch.Tensor
+    threshold: float
+
+
+@estimator("search", "search", legacy=("conj", "pfa", "max_peaks", "plane", "confirm", "pad"))
+def search(x: torch.Tensor, nchan: int = 64, *, conj: bool = False, pfa: float = 1e-3, max_peaks: int = 512,
+           plane: Plane | None = None, confirm: bool = True, pad: int = 2) -> SearchResult:
     """Blind cycle-frequency search with the SSCA and the standardised null statistic (the exact
-    Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`). Each
-    peak is then confirmed by `time_coherence` at level p_fa: a cycle frequency is the same in
-    every part of the record (`confirm=False` skips it). The SSCA samples α every 1/(pad·N), so a
-    cycle frequency between its grid lines is not lost to scalloping (`ssca`); a given `plane`
-    brings its own.
-    Returns (detections, α axis, coherence profile, coherence guide threshold). The plane's tips
+    Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`). Every
+    peak over the threshold is reported (`max_peaks` only bounds the work: a cap of 24 once cut
+    two rect BPSK's 66 conjugate cycle frequencies to their 24 most coherent, dropping one of
+    theory's three strongest). Each is confirmed by `time_coherence`: a cycle frequency is the same
+    in every part of the record (`confirm=False` skips it), at level p_fa over all the peaks
+    confirmed (Bonferroni, as the plane's threshold is: in a heavy-tailed scene, 65 impacts in the
+    record, many peaks reach the threshold and a per-peak p_fa let one fluke through). The SSCA samples
+    α every 1/(pad·N), so a cycle frequency between its grid lines is not lost to scalloping
+    (`ssca`); a given `plane` brings its own.
+
+    Each detection's f is where its feature is strongest: the cell of largest |S| among the
+    significant ones on its α line and on the lines α ± 1, which a sampled signal's S^α(f) repeats
+    (S^(α±1)(g) = S^α(g ± ½)). A feature at high |α| lives mostly on the alias line: an α line
+    covers only an arc 1 − |α| of f, and at α = 0.9 rect BPSK's is all sinc² tail.
+    Returns a `SearchResult` (detections, α axis, coherence profile, coherence guide threshold),
+    which unpacks as the 4-tuple it once was. The plane's tips
     (|α| → 1, which alias α ≈ 0), the α ≈ 0 PSD itself and the cells at the Nyquist edge are excluded."""
-    pl = plane or ssca(x, nchan, conj, pad=pad)
+    pl = plane or ssca(x, nchan, conj=conj, pad=pad)
     N = int(round(pl.dt))
     pad = pl.S.shape[0] // N
     V = null_variance(x, nchan, N, conj, pad=pad)
@@ -215,24 +260,40 @@ def search(x: torch.Tensor, nchan: int = 64, conj: bool = False, pfa: float = 1e
         keep &= alpha.abs() > 4 * pl.dalpha
     score = torch.where(keep.to(score.device), score, torch.zeros_like(score))
     found = peaks(alpha, score, gamma, min_sep=3 * pl.dalpha)[:max_peaks]
-    Tf, Af, Ff = T.reshape(-1), A.reshape(-1).to(T.device), F.reshape(-1).to(T.device)
+    Tf, Ff = T.reshape(-1).cpu(), F.reshape(-1)                          # the axes are exact: float64, CPU
+    Sf = pl.S.abs().reshape(-1).cpu()
+    cells = _cell_finder(A)
     dets = []
     for a, sc in found:
         i = min(max(int(round((a - lo) / (1.0 - lo) * len(alpha) - 0.5)), 0), len(alpha) - 1)
-        near_a = (Af - a).abs() <= 1.5 * pl.dalpha
-        f_peak = float(Ff[near_a][Tf[near_a].argmax()]) if bool(near_a.any()) else 0.0
-        if confirm and time_coherence(x, a, f_peak, conj, nchan) > pfa:
+        f_peak, best = 0.0, None
+        for shift in (0.0, -1.0, 1.0):              # the line itself and its aliases α ∓ 1, at f ± ½
+            on = cells(a + shift - 1.5 * pl.dalpha, a + shift + 1.5 * pl.dalpha)
+            if not len(on):
+                continue
+            sig = on[Tf[on] > gamma]
+            pick = sig if len(sig) else (on if shift == 0.0 else None)
+            if pick is None:
+                continue
+            j = int(pick[Sf[pick].argmax()])
+            if best is None or float(Sf[j]) > best:
+                best, f_peak = float(Sf[j]), float((Ff[j] - shift / 2 + 0.5) % 1 - 0.5)
+        near_a = cells(a - 1.5 * pl.dalpha, a + 1.5 * pl.dalpha)   # the evidence: the cell whose
+        f_test = float(Ff[near_a[Tf[near_a].argmax()]]) if len(near_a) else f_peak   # statistic found it
+        if confirm and time_coherence(x, a, f_test, conj, nchan) > pfa / len(found):
             continue                                   # not the same in every part of the record
         dets.append(Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc, f=f_peak))
-    return dets, alpha, prof, threshold(1.9 * pl.K, n_tests, pfa)
+    return SearchResult(dets, alpha, prof, threshold(1.9 * pl.K, n_tests, pfa))
 
 
-def match(dets, truth, tol):
-    "Attach theoretical labels to detections within `tol` of a predicted cycle frequency."
+def match(dets, truth, tol, rel=0.0):
+    """Attach theoretical labels to detections within tol + rel·|α| of a predicted cycle frequency.
+    `truth` holds features (with .alpha, .label) or dicts with those keys."""
+    get = lambda t, k: t[k] if isinstance(t, dict) else getattr(t, k)
     for d in dets:
-        best = min(truth, key=lambda t: abs(t.alpha - d.alpha), default=None)
-        if best is not None and abs(best.alpha - d.alpha) < tol:
-            d.label = best.label
+        best = min(truth, key=lambda t: abs(get(t, "alpha") - d.alpha), default=None)
+        if best is not None and abs(get(best, "alpha") - d.alpha) < tol + rel * abs(d.alpha):
+            d.label = get(best, "label")
     return dets
 
 
@@ -252,9 +313,20 @@ def lag_search(x: torch.Tensor, max_lag: int | None = None, n_lags: int = 4, pfa
     its own). The α = 0 line is R⁰(τ) itself and is not reported. A stationary echo also makes a
     lag stand out, but its lag product has no other line, so it reports nothing.
 
+    A spectral line would hide all of it: a sine wave's R⁰(τ) never decays, so no lag is past the
+    main lobe (DVB-T's continual pilots would hide its prefix), and its products are deterministic,
+    not part of a Gaussian null. So x's own sine waves (first-order lines, each refined to its ML
+    frequency) are subtracted first, as the first-order moments are before a cumulant.
+
     Returns [(τ, Line)], strongest λ first."""
-    from .caf import find_lines
+    from .caf import find_lines, ml_frequency
+    x = as_signal(x)
     N = len(x)
+    t = torch.arange(N, dtype=torch.float64)
+    for line in find_lines(x, pfa=pfa):
+        fr = ml_frequency(x, line.freq, 1 / N)
+        e = cis_cycles(fr * t).to(torch.complex64).to(x.device)
+        x = x - (x * e.conj()).mean() * e
     L = min(max_lag or N // 4, N - 1)
     X = torch.fft.fft(x.to(torch.complex64), n=2 * N)
     r = torch.fft.ifft(X.abs() ** 2)[: L + 1].cpu().to(torch.complex128)    # Σ_t x(t + τ)·x*(t)

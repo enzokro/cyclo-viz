@@ -9,9 +9,20 @@ channels with each other*, which needs their phases referenced to a common clock
 
 computed exactly with integer arithmetic, however large n is.
 """
+from typing import NamedTuple
+
 import torch
 
-from ._util import centered_freqs, window as make_window
+from ._util import as_signal, centered_freqs, cumsum, ramp, window, window as make_window
+from .registry import estimator
+
+__all__ = ["Spectrum", "cumsum", "demod", "frames", "psd", "ramp", "spectrogram", "stft", "window"]
+
+
+class Spectrum(NamedTuple):
+    "A power spectral density: frequencies f (cycles/sample) and S(f)."
+    f: torch.Tensor
+    S: torch.Tensor
 
 
 def frames(x: torch.Tensor, n: int, hop: int) -> torch.Tensor:
@@ -32,6 +43,7 @@ def demod(nfft: int, starts: torch.Tensor, device=None) -> torch.Tensor:
 def stft(x: torch.Tensor, nfft: int, hop: int | None = None, window: str = "hann", n0: int = 0,
          absolute: bool = True):
     "Channelize: returns (X[m, k] complex (M, nfft), f_k (float64), frame starts n_m (int64))."
+    x = as_signal(x)
     hop = hop or nfft // 4
     w = make_window(window, nfft, x.device)
     X = torch.fft.fftshift(torch.fft.fft(frames(x, nfft, hop) * w, dim=-1), dim=-1)
@@ -41,23 +53,17 @@ def stft(x: torch.Tensor, nfft: int, hop: int | None = None, window: str = "hann
     return X, centered_freqs(nfft), starts
 
 
-def psd(x: torch.Tensor, nfft: int = 256, hop: int | None = None, window: str = "hann"):
-    "Welch power spectral density (density scaling, fs = 1): returns (f, S)."
-    X, f, _ = stft(x, nfft, hop, window, absolute=False)
-    w = make_window(window, nfft, x.device)
-    return f, (X.abs() ** 2).mean(0) / (w ** 2).sum()
-
-
-def csd(x: torch.Tensor, y: torch.Tensor, nfft: int = 256, hop: int | None = None, window: str = "hann"):
-    "Welch cross-spectral density S_xy(f) = ⟨X·Y*⟩: returns (f, S_xy, S_xx, S_yy)."
-    X, f, _ = stft(x, nfft, hop, window, absolute=False)
-    Y, _, _ = stft(y, nfft, hop, window, absolute=False)
-    w2 = (make_window(window, nfft, x.device) ** 2).sum()
-    return f, (X * Y.conj()).mean(0) / w2, (X.abs() ** 2).mean(0) / w2, (Y.abs() ** 2).mean(0) / w2
+@estimator("psd", "spectrum", legacy=("hop", "window"), aliases={"nfft": "nchan"}, conj=False)
+def psd(x: torch.Tensor, nchan: int = 256, *, hop: int | None = None, window: str = "hann") -> Spectrum:
+    "Welch power spectral density (density scaling, fs = 1), `nchan`-point frames: a `Spectrum` (f, S)."
+    X, f, _ = stft(x, nchan, hop, window, absolute=False)
+    w = make_window(window, nchan, x.device)
+    return Spectrum(f, (X.abs() ** 2).mean(0) / (w ** 2).sum())
 
 
 def spectrogram(x: torch.Tensor, nfft: int = 256, rows: int = 256, window: str = "hann"):
     "|STFT|² averaged into `rows` time rows (a waterfall): returns (f, P (rows, nfft), row length)."
+    x = as_signal(x)
     hop = max(1, (len(x) - nfft) // (rows * 2))
     X, f, _ = stft(x, nfft, hop, window, absolute=False)
     w2 = (make_window(window, nfft, x.device) ** 2).sum()

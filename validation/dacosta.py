@@ -115,8 +115,9 @@ def cells(o):
 
 
 def ours(x, Np: int):
-    "Our ssca with AUTOSSCA's windows (Hamming channelizer, no time window), as (α, f, |S|) cells."
-    pl = cyclo.ssca(torch.tensor(np.asarray(x), dtype=torch.complex64), Np, window="hamming", twin="rect")
+    """Our ssca with AUTOSSCA's windows (Hamming channelizer, no time window) and its α grid, 1/N
+    (pad = 1, not our default 2), as (α, f, |S|) cells."""
+    pl = cyclo.ssca(torch.tensor(np.asarray(x), dtype=torch.complex64), Np, window="hamming", twin="rect", pad=1)
     return pl.alpha.numpy().ravel(), pl.f.numpy().ravel(), np.abs(pl.S.numpy()).ravel()
 
 

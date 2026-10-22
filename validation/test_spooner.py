@@ -4,7 +4,6 @@ Run with `pytest validation` (downloads about 85 MB once; skipped offline). Know
 xfails: when one is fixed, the suite says so, and the mark comes off."""
 import urllib.error
 
-import numpy as np
 import pytest
 
 from validation import spooner
@@ -44,13 +43,28 @@ def test_his_theory_is_the_continuous_formula():
 
 
 def test_his_fsm_level_depends_on_alpha():
-    """The open question, kept honest: against the sampled theory his FSM's level offset grows with
-    |α| (about −0.03, +0.04, +0.26, +0.62 dB at 0, 0.1, 0.2, 0.3), while ours, run with his settings
-    on our rendering of his signal, stays within 0.05 dB of zero at every α."""
+    """Against the sampled theory his FSM's level offset grows with |α| (about −0.03, +0.04, +0.26,
+    +0.62 dB at 0, 0.1, 0.2, 0.3), while ours, run with his settings on our rendering of his signal,
+    stays within 0.05 dB of zero at every α. Why: test_his_fsm_shifts_by_whole_bins."""
     off = {name: fits["ours, sampled"][0] for name, fits in _rows().items()}
     assert off["nc 3/T"] > off["nc 2/T"] + 0.2 > off["nc 1/T"] + 0.2 and off["c 2f_c + 1/T"] > 0.15
     for name, (mean, sd, shape) in spooner.our_fsm().items():
         assert abs(mean) < 0.05 and shape < 0.2, (name, mean, shape)
+
+
+def test_his_fsm_shifts_by_whole_bins():
+    """His FSM as his own post on it describes it, run on our rendering of his signal: X(f ± α/2)
+    by whole bins of a 2×-padded transform, each αN rounded down, so each feature is evaluated up to
+    a bin short of its α and attenuated by sinc(N·miss). Its losses reproduce his six published ones
+    (each from its own α = 0 baseline) within 0.05 dB, including the conjugate pattern no pulse or
+    filter could make (2f_c − 1/T flat, 2f_c + 1/T +0.27 dB); the same estimate with exact shifts is
+    flat within 0.05 dB. The α-dependence is in his estimator, not his signal, our theory or the
+    comparison."""
+    rows = spooner.fsm_mechanism()
+    for name, (his, sim, exact) in rows.items():
+        assert abs(sim - his) < 0.05, (name, his, sim)
+    ex = [e for *_, e in rows.values()]
+    assert max(ex) - min(ex) < 0.05, ex
 
 
 @pytest.mark.parametrize("stem", sorted(spooner.RATE))

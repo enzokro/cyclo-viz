@@ -20,11 +20,12 @@ import torch
 
 import cyclo
 from cyclo import theory
-from cyclo._util import cumsum, ramp, window as make_window
-from cyclo.caf import _exp_matrix
-from cyclo.scf import fam_guide, fam_image, scf_slice
+from cyclo.caf import exp_matrix
+from cyclo.detect import match
+from cyclo.registry import ESTIMATORS
+from cyclo.scf import scf_slice
 from cyclo.spec import Param, build
-from cyclo.spectral import frames, psd, spectrogram
+from cyclo.spectral import cumsum, frames, psd, ramp, spectrogram, window as make_window
 
 from .presets import DEFAULT
 from .recording import STORE, Recording
@@ -100,7 +101,6 @@ class Session:
         self._reset_live(keep_stream=True)
 
     def _reset_live(self, keep_stream=False):
-        A = self.analysis
         self.live = dict(buf=None if not keep_stream else (self.live or {}).get("buf"),
                          probe=None, caf=None, psd=None, ticks=0, started=time.perf_counter())
 
@@ -140,20 +140,10 @@ class Session:
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
-            if A["estimator"] == "fast-sc":
-                pl = cyclo.fast_sc(x, nchan, conj, alpha_range=ranges[conj], pad=2, n0=n0)
-                img = dict(C=pl.image(ROWS, nchan, ranges[conj], "C"), S=pl.image(ROWS, nchan, ranges[conj], "S"),
-                           profile=pl.profile("C", ranges[conj], bins=2048)[1],
-                           df=pl.df, dalpha=pl.dalpha, dt=pl.dt, K=pl.K)
-                # H0 guide: each strip offset δ has its own null level (the equalisation lifts strip
-                # edges); the per-δ median of |C|² estimates it (features are sparse), Exp(1) above
-                med = float((pl.C.abs() ** 2).median(dim=1).values.max())
-                meta[f"{key}_threshold"] = math.sqrt(med / math.log(2) * math.log(pl.C.numel() / A["pfa"]))
-            else:
-                img = fam_image(x, nchan, conj, ROWS, nchan, ranges[conj], n0=n0)
-                # H0 guide for the displayed (FAM) profile: |C|² is Exp(μ) per cell offset, the
-                # conjugate self-pairs Exp(2μ), each level measured; Bonferroni over the cells in view
-                meta[f"{key}_threshold"] = fam_guide(img, A["pfa"])
+            # the chosen estimator's plane on the display grid, and its H₀ guide (`cyclo.registry`)
+            E = ESTIMATORS["fast-sc" if A["estimator"] == "fast-sc" else "fam"]
+            img = E.image(x, nchan, conj=conj, rows=ROWS, cols=nchan, alpha_range=ranges[conj], n0=n0)
+            meta[f"{key}_threshold"] = E.guide(img, A["pfa"])
             arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
             arrays[f"{key}_cdp"] = img["profile"]
             res = dict(df=img["df"], dalpha=img["dalpha"], dt=img["dt"], K=img["K"])
@@ -186,18 +176,16 @@ class Session:
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
-            dets, cd_alpha, cd, th = cyclo.search(x_ext, min(nchan, 64), conj, A["pfa"])
+            dets, cd_alpha, cd, th = cyclo.search(x_ext, min(nchan, 64), conj=conj, pfa=A["pfa"])
             lo, hi = ranges[conj]
             prof = arrays[f"{key}_cdp"].float().cpu()             # displayed profile: the plane's own (FAM)
             bins = len(prof)
-            truth = meta.get(f"{key}_theory", [])
-            tol = 4 / max(N, 1)
+            match(dets, meta.get(f"{key}_theory", []), 4 / max(N, 1), rel=1e-4)
             out = []
             for d in dets:
                 if not lo <= d.alpha < hi:
                     continue
-                best = min(truth, key=lambda t: abs(t["alpha"] - d.alpha), default=None)
-                label = best["label"] if best and abs(best["alpha"] - d.alpha) < tol + 1e-4 * abs(d.alpha) else ""
+                label = d.label
                 i = int((d.alpha - lo) / (hi - lo) * bins)
                 height = float(prof[max(i - 2, 0): i + 3].max())
                 out.append(dict(alpha=d.alpha, strength=height, coherence=d.strength, score=d.score, label=label))
@@ -431,7 +419,6 @@ class Session:
         W = (A["live_frames"] - 1) * Lh + LIVE_NCHAN
         buf = x_new if L["buf"] is None else torch.cat([L["buf"].to(x_new.device), x_new])[-W:]
         L["buf"] = buf
-        buf_n0 = self.cursor - len(buf)
         arrays, meta = {}, {}
 
         # waterfall rows for the new chunk
@@ -451,11 +438,12 @@ class Session:
             seg_n0 = self.cursor - len(seg)
             for conj in (False, True):
                 key = "c" if conj else "nc"
-                img = fam_image(seg, LIVE_NCHAN, conj, ROWS, LIVE_NCHAN, (-amax, amax) if conj else (0.0, amax),
-                                profile_bins=1024, n0=seg_n0)
+                E = ESTIMATORS["fam"]
+                img = E.image(seg, LIVE_NCHAN, conj=conj, rows=ROWS, cols=LIVE_NCHAN,
+                              alpha_range=(-amax, amax) if conj else (0.0, amax), profile_bins=1024, n0=seg_n0)
                 arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
                 arrays[f"{key}_cdp"] = img["profile"]
-                meta[f"{key}_threshold"] = fam_guide(img, A["pfa"])      # this frame's own H₀ level
+                meta[f"{key}_threshold"] = E.guide(img, A["pfa"])      # this frame's own H₀ level
             meta["resolution"] = dict(df=1 / LIVE_NCHAN, dalpha=1 / (Pf * Lh), dt=Pf * Lh, K=Pf / 4)
 
         # probe and cyclic autocorrelations, accumulated since the last reset
@@ -519,7 +507,7 @@ class Session:
             st["hist"], st["hist_n0"] = seg, seg_n0
             return None
         n = hi - lo
-        E = _exp_matrix(alphas, n, seg_n0 + lo, seg.device)
+        E = exp_matrix(alphas, n, seg_n0 + lo, seg.device)
         y = seg[lo:hi].conj()
         Z = torch.stack([seg[lo + int(t): hi + int(t)] * y for t in taus.tolist()], 1)
         sym = torch.exp(-1j * math.pi * torch.tensor(alphas, dtype=torch.float64)[:, None]

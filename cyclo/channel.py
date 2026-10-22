@@ -12,8 +12,6 @@ phenomenon, seen as a line spectrum or as an instantaneous frequency, exactly li
 import cmath
 import math
 
-import torch
-
 from .spec import Param as P, channel
 
 

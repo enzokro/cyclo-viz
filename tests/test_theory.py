@@ -148,25 +148,34 @@ def test_estimators_agree_with_each_other():
 
 
 def test_slice_error_bars_are_calibrated():
-    """scf_slice's standard error E: over independent records, each cell's spread E|Ŝ − S|² is E²
-    (Welch's variance-reduction factor times the two PSDs) at an α with no feature: 1.00 – 1.01 on
-    Gaussian noise at any overlap, 0.92 here (24 records). E is a Gaussian error bar: at a feature
-    the spread exceeds it by the signal's fourth-order part, +21% for this rect BPSK at 10 dB SNR
-    (+7% at validation/antoni.py's settings, in Antoni's CPS_W as in ours). Without overlap the
+    """scf_slice's standard error E, against each cell's spread over 256 independent records of rect
+    BPSK at 10 dB (24 records once passed by luck: a block of 24 ranges 0.77–1.21).
+
+    E is the Gaussian error bar: Welch's variance-reduction factor times the two PSDs, plus
+    Isserlis' second pairing for an improper signal, |E[U·V]|², the conjugate SCF at 2f. Without
+    that term BPSK's spread exceeded E by 63% at the three cells where 2f is a conjugate cycle
+    frequency; with it they read 0.90. Over the band E overstates PSK's spread (0.81 at 1/T, 0.91
+    at α = 0.2): sub-Gaussian symbols have a negative fourth cumulant (BPSK's κ = −2), which a
+    Gaussian bar cannot know, so it errs safe. err="jackknife" knows it: a delete-one-block
+    jackknife over the frames reads 1.00 and 1.05, noisier per cell. Without overlap the Welch
     factor is 1/K exactly."""
     assert cyclo.scf.welch_variance("hann", 64, 64, 50) == pytest.approx(1 / 50, rel=1e-12)
-    for a, lo, hi in ((0.2, 0.85, 1.15), (0.125, 1.0, 1.4)):
-        est, err = [], []
-        for seed in range(24):
+    for a, (lo, hi), (jlo, jhi) in ((0.125, (0.75, 0.88), (0.93, 1.08)), (0.2, (0.85, 0.97), (0.97, 1.12))):
+        est, E, J = [], [], []
+        for seed in range(256):
             s = cyclo.build({"seed": seed, "noise_db": -10, "sources": [
                 {"type": "linear", "constellation": "bpsk", "rate": 0.125, "carrier": 0.0625, "pulse": "rect"}]}).render(1 << 14)
-            f, S, C, E = cyclo.scf_slice(s, a, 128, err=True)
-            est.append(S)
-            err.append(E)
-        est, E = torch.stack(est), torch.stack(err).mean(0)
+            sl = cyclo.scf_slice(s, a, 128, err=True)
+            est.append(sl.S)
+            E.append(sl.E)
+            J.append(cyclo.scf_slice(s, a, 128, err="jackknife").E)
+        est = torch.stack(est)
         var = (est - est.mean(0)).abs().pow(2).sum(0) / (len(est) - 1)
-        strong = E > 0.3 * E.max()
-        assert lo < float((var[strong] / E[strong] ** 2).mean()) < hi, a
+        E2, J2 = torch.stack(E).pow(2).mean(0), torch.stack(J).pow(2).mean(0)
+        strong = E2.sqrt() > 0.3 * E2.sqrt().max()
+        assert lo < float((var[strong] / E2[strong]).mean()) < hi, a
+        assert jlo < float((var[strong] / J2[strong]).mean()) < jhi, a
+        assert float((var[strong] / E2[strong]).max()) < 1.4, a          # no cell understated as before (1.6)
 
 
 def test_cyclic_wiener_relation():

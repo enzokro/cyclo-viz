@@ -217,6 +217,9 @@ class Process:
     def __add__(self, o):
         if isinstance(o, (int, float)) and o == 0:
             return self
+        for k in self.sources.keys() & o.sources.keys():   # one id, one source: shared on purpose (z + z*)
+            if self.sources[k] is not o.sources[k] and self.sources[k] != o.sources[k]:
+                raise ValueError(f"source id {k} names two different symbol sources")
         return Process(lambda t: self(t) + o(t), self.atoms + o.atoms, {**self.sources, **o.sources},
                        self.tones + o.tones, self.noise + o.noise, self.exact and o.exact,
                        self.real and o.real, " + ".join(n for n in (self.name, o.name) if n))

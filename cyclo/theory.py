@@ -46,7 +46,7 @@ import torch
 
 from ._util import TAU
 from .alphabets import Alphabet
-from .process import Process, Tone
+from .process import Process
 
 
 class TheoryTimeout(RuntimeError):
@@ -670,6 +670,63 @@ def lines(proc: Process, tol: float = 1e-9) -> list[tuple[float, complex, str]]:
             if abs(A) > 1e-9:
                 add(a.f0 + h / (Q * a.T), A, (a.tag + "·" if a.tag else "") + (_harm(h, Q, False) + " line" if h else "DC line"))
     return [tuple(v) for v in acc.values() if abs(v[1]) > 1e-6]
+
+
+def _window_response(nchan: int, window: str, v: torch.Tensor) -> torch.Tensor:
+    "W(ν) = Σ_n w[n]·e^{−i2πνn} of the periodic analysis window (as `cyclo.scf` uses), complex128."
+    from ._util import window as make_window
+    w = make_window(window, nchan).double()
+    n = torch.arange(nchan, dtype=torch.float64)
+    return (w[None, :] * torch.exp(-2j * math.pi * v[:, None] * n[None, :])).sum(1)
+
+
+def expected(proc: Process, alpha: float, conj: bool, f: torch.Tensor, nchan: int, delta: float = 0.0,
+             kernel: str = "strip", window: str = "hann", over: int = 8, reach: int = 6) -> torch.Tensor:
+    """What an estimator at resolution 1/nchan gives in expectation at each f: the exact S^α (the
+    PSD with its spectral lines, for α = 0 non-conjugate) smoothed by the estimator's own kernel.
+
+      "strip"  K_δ(μ) = W(μ − δ/2)·W*(μ + δ/2), normalised to unit sum: a product of two windowed
+               channels whose offset from α is δ, equalised by R_w(δ) (Fast-SC, FAM; δ = 0 is the
+               Welch / TSM kernel |W|²/Σw²)
+      "ssca"   W(μ)/w[c]: one windowed channel times the unwindowed x*(n) (the SSCA's strip)
+
+    Validation compares an estimate with this, the bias, and separately with the pointwise theory,
+    the resolution: an estimator at Δf cannot resolve a spectrum's curvature finer than Δf.
+    The quadrature samples μ at 1/(over·nchan) out to ±reach/nchan."""
+    f = torch.as_tensor(f, dtype=torch.float64).flatten()
+    mu = torch.arange(-reach * over, reach * over + 1, dtype=torch.float64) / (over * nchan)
+    if kernel == "strip":
+        K = _window_response(nchan, window, mu - delta / 2) * _window_response(nchan, window, mu + delta / 2).conj()
+    elif kernel == "ssca":
+        K = _window_response(nchan, window, mu) * torch.exp(2j * math.pi * mu * (nchan // 2))   # centred
+    else:
+        raise ValueError(f"unknown kernel {kernel!r}: 'strip' or 'ssca'")
+    K = K / K.sum()
+    F = (f[:, None] - mu[None, :]).flatten()
+    if not conj and abs(alpha) < 1e-12:
+        S = psd(proc, F).to(torch.complex128)
+        out = (S.reshape(len(f), len(mu)) * K[None, :]).sum(1)
+        from ._util import window as make_window
+        sw2 = float((make_window(window, nchan).double() ** 2).sum())
+        for fl, A, _ in lines(proc):                                       # a line, through |W|²/Σw²
+            out = out + abs(A) ** 2 * _window_response(nchan, window, _wrap(f - fl)).abs() ** 2 / sw2
+        return out
+    fe = features(proc, F, conj, (alpha - 1e-9, alpha + 1e-9), coherence=False, min_strength=0)
+    S = fe[0].S if fe else torch.zeros_like(F, dtype=torch.complex128)
+    return (S.reshape(len(f), len(mu)) * K[None, :]).sum(1)
+
+
+def expected_coherence(proc: Process, alpha: float, conj: bool, f: torch.Tensor, nchan: int,
+                       delta: float = 0.0, kernel: str = "strip", window: str = "hann") -> torch.Tensor:
+    """The coherence an estimator at resolution 1/nchan converges to: its smoothed S^α over the
+    Welch PSDs (|W|²) at the two components f ± α/2 (conjugate: f + α/2, α/2 − f), as `cyclo.scf`
+    computes it. |·| ≤ 1 wherever the kernels are those of one estimate."""
+    f = torch.as_tensor(f, dtype=torch.float64).flatten()
+    S = expected(proc, alpha, conj, f, nchan, delta, kernel, window)
+    f2 = (alpha / 2 - f) if conj else (f - alpha / 2)
+    d1 = expected(proc, 0.0, False, f + alpha / 2, nchan, window=window).real
+    d2 = expected(proc, 0.0, False, f2, nchan, window=window).real
+    return S / torch.sqrt((d1 * d2).clamp(min=1e-300))
 
 
 def plane(proc: Process, alpha_edges: torch.Tensor, f: torch.Tensor, conj: bool = False, alias: int = 1):

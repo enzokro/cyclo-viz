@@ -9,6 +9,22 @@ heading matches the tag.
 
 ### Added
 
+- One contract for the estimators (`cyclo.registry`): the signal first, the defining arguments
+  positionally, every option by keyword; the signal converted at the boundary (real, complex128 or
+  NumPy in, 1-D complex64 used); the channel count `nchan` everywhere. `ESTIMATORS` registers them
+  with their display views (`image`, `guide`), and the visualizer picks from it. Slices return a
+  `Slice`, `psd` a `Spectrum`, `search` a `SearchResult`: each unpacks as the tuple it replaces.
+  Old positional options and `nfft=` still work, with a DeprecationWarning.
+- `theory.expected` and `theory.expected_coherence`: what an estimator at resolution 1/nchan
+  converges to (the exact theory through its own kernels), so validation separates an estimate's
+  bias from its resolution.
+- `scf_slice(…, err="jackknife")`: model-free error bars, calibrated on average (1.00–1.08).
+- `blind.candidates`: further signals the data suggest beyond the proven ones (a weaker one, one at
+  another order), each with its evidence; hypotheses, never used to name a detection.
+- `fast_sc_image`, `fast_sc_guide`; `detect.match(…, rel=)`; public `spectral.ramp`, `window`,
+  `cumsum`, `caf.exp_matrix`, `scf.shifted`; a `viz` extra.
+- `validation/spooner.py`: his FSM as his post describes it, which reproduces his α-dependent level.
+
 - `docs/errata.md`: every erratum and credit, resource by resource, cited to the pinned line and
   the test that holds it.
 - `blind.carriers`: the carriers of several signals, where one signal assumed names neither. Two
@@ -45,6 +61,22 @@ heading matches the tag.
 
 ### Changed
 
+- `search` reports every peak over its threshold (a cap of 24 dropped true features in dense
+  scenes) and confirms them at p_fa over all the peaks confirmed (Bonferroni).
+- `ssca` and `fam` use all of the record (they rounded it down to a power of two, as phwl's and
+  PySDR's FAMs do), and sample α twice as finely by default (`pad=2`); `fam` gained `pad`.
+- The coherences divide by the PSD weighted over time as their numerators are, interpolated by a
+  cubic at the exact components.
+- `scf_slice(err=True)` adds an improper signal's second Isserlis pairing; the error bars no longer
+  understate BPSK's spread at its improper cells (by 63%).
+- `Detection.f` is where the feature is strongest, on its α line or its aliases α ± 1.
+- `Plane.alpha` and `.f` are float64 on the CPU for every estimator (`Plane.axes` gives them on a
+  device).
+- fastapi and uvicorn moved to the `viz` extra; the toolbox needs only torch and NumPy.
+- `blind.rate_candidates` takes a family's fundamental only where its comb is there, and reads the
+  lag domain on the record unfiltered.
+- `build` refuses two sources with one key; `Process.__add__` refuses one id naming two sources.
+
 - `cms` is equalised for its window by default (`equalise=True`): each α divided by the window's
   power response |R_w(α)|/R_w(0) while that is at least ½, as Fast-SC's centre strip is. The plain
   CMS's coherence was 13% low at 0.6 of a bin (Buzzoni's CMSfun is too, validation/antoni.py).
@@ -59,6 +91,10 @@ heading matches the tag.
   is its frame rate's 1250th harmonic) keeps its symbol clock.
 
 ### Fixed
+
+- `detect.lag_search` subtracts the record's own sine waves first: a tone kept R⁰(τ) from decaying
+  and hid an OFDM prefix.
+- `rng.Walk` and `fast_sc` raise ValueError rather than assert. `spectral.csd` (unused) is gone.
 
 - `fam_image` held every block of channel pairs at once, though it was documented as streaming
   them: `_fam_blocks` is now a generator. Peak memory at the visualizer's largest FAM (N = 2^18,

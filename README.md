@@ -8,9 +8,9 @@ view is checked against the **exact theory** of the signal you built.
 ![Bearing fault: periodic impacts ringing a resonance, seen in the bifrequency plane](docs/bearing.png)
 
 ```bash
-uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
+uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"  (the toolbox alone: ".", the app: ".[viz]")
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 261 checks against theory, the literature and the null
+pytest                                        # 270 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -264,7 +264,9 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
 - **Spooner's estimator verification guide.** His own FSM estimates of rect BPSK follow our
   theory of the *sampled* signal to 0.06–0.10 dB median shape error, 3–7× closer than his
   published (continuous-time) theory. His FSM's level drifts with |α| (+0.62 dB at α = 0.3);
-  ours, with his settings, does not. That stays an open question.
+  ours, with his settings, does not. The cause is his estimator: as his own post describes it, it
+  shifts by whole bins of a 2×-padded transform, and run on our rendering of his signal it
+  reproduces all six of his losses within 0.035 dB.
 - **Spooner's gallery.** Blind rate and carrier for all 36 textbook signals against what is
   stated. The captured CDMA, GSM, WCDMA (3.84 Mchip/s, above fs/2) and ATSC (from its conjugate
   spacing) signals match their standards' rates to 2 ppm, and LTE's 0.5 ms slots show in the lag
@@ -274,8 +276,9 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   PySDR's chapter code and fchirono's cyclic periodogram, each run as published (pinned by
   commit and SHA-256) on the same signals, judged by the exact theory. Ours: calibrated within
   0.1 dB, every feature on its own α line within 0.3 dB on and off the FFT grid, coherence within
-  0.02 of theory, nothing reported on noise, only true features on Spooner's gallery, and the
-  fastest SSCA and FAM. Theirs: a FAM that books every cycle frequency a line high, at
+  0.02 of theory (of what its own resolution gives, for the SSCA), nothing reported on noise, only
+  true features on Spooner's gallery. Not the fastest: with all of the record and α sampled twice
+  as finely its SSCA matches libcsp's and its FAM takes 2.4× as long. Theirs: a FAM that books every cycle frequency a line high, at
   1.5·N′ the PSD; whole-bin shifts that cost an off-grid feature 1–7 dB; a "coherence" in the
   thousands; a report pipeline that lists 20 false cycle frequencies on noise at N = 2^14 and
   crashes at 2^16. Each finding comes with its one-line cause ([`docs/landscape.md`](docs/landscape.md)).
@@ -288,9 +291,11 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
   (Octave's `hanning` is MATLAB's `hann`). On his own vibration demo, built exactly in our theory,
   and on real BPSK: Fast_SC reads every level 3 dB low when α_max > Fs/4 (one line, shown fixed),
   scallops off its untapered α grid (−1.6 dB at his demo's 2f₀, where ours is within 0.04 dB),
-  and has no cells for a real carrier's features. CPS_W and our TSM agree to hundredths of a dB.
-  His error bars are calibrated, and ours now are too. His coherence on steep spectra at coarse
-  resolution is closer to the theory than ours: an open item. Beside them, Buzzoni's cyclic
+  and has no cells for a real carrier's features. CPS_W and our TSM agree to hundredths of a dB,
+  and his variance-reduction factor and ours are the same factor. On steep spectra at coarse
+  resolution his coherence off the grid sits nearer the pointwise theory than any estimator at
+  that resolution can in expectation: errors that cancel. Ours is within 0.015 of what its own
+  kernels converge to (`theory.expected_coherence`). Beside them, Buzzoni's cyclic
   modulation spectrum (read through File Exchange's public viewer) on his own bearing-fault demo:
   its α axis is scaled by (K·R)/N, booking his 30 Hz harmonic a line low, and its coherence is
   not equalised for the window (0.81 where the theory says 0.94). Ours had the same bias; it is

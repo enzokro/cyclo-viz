@@ -41,7 +41,6 @@ import math
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import numpy as np
@@ -195,9 +194,12 @@ def calibration():
 
 
 # --- 2. Fast_SC and ours on real scenes ----------------------------------------------------------
-def _assess(truth, proc, a, A, F, S, C, n):
-    """(line, level dB, coherence median, theory median) of feature α = a in a plane given as
-    broadcast α, symmetric f, S, C arrays; level and coherence None where the plane has no cells."""
+def _assess(truth, proc, a, A, F, S, C, n, nchan=None):
+    """(line, level dB, coherence median, theory median, theory at resolution median) of feature
+    α = a in a plane given as broadcast α, symmetric f, S, C arrays; level and coherence None where
+    the plane has no cells. The theory at resolution is what a Fast-SC strip of `nchan` channels
+    converges to (`theory.expected_coherence`): an estimate's distance from it is its bias, its
+    distance from the pointwise theory beyond that is its resolution."""
     lines = [field._line(A, a + d / n, n) for d in range(-3, 4)]
     peaks = [np.abs(S[m]).max() if m.any() else 0.0 for m in lines]
     best = int(np.argmax(peaks))
@@ -207,16 +209,22 @@ def _assess(truth, proc, a, A, F, S, C, n):
     t = truth.at(a, False, f)
     strong = t >= truth.S[a, False].max() * 0.5
     if not strong.any():
-        return best - 3, None, None, None
+        return best - 3, None, None, None, None
     level = _db(np.median(np.abs(s[strong]) / t[strong]) / truth.ratio(0.0, False, F[m0], S[m0]))
     band = strong & np.isfinite(c)
     th = field._feature(proc, a, False, f[band]).C.abs().numpy()
-    return best - 3, level, float(np.median(np.abs(c[band]))), float(np.median(th))
+    res = None
+    if nchan:
+        fb = torch.tensor(np.asarray(f[band], dtype=np.float64))
+        res = float(np.median(theory.expected_coherence(proc, a, False, fb, nchan,
+                                                        delta=a - round(a * nchan) / nchan).abs().numpy()))
+    return best - 3, level, float(np.median(np.abs(c[band]))), float(np.median(th)), res
 
 
 @functools.cache
 def planes(seeds: int = SEEDS):
-    """[(scene, α, implementation, estimator, line, level dB, coherence, theory's coherence)],
+    """[(scene, α, implementation, estimator, line, level dB, coherence, theory's coherence,
+    theory's at the estimator's resolution)],
     means over seeds (the line: the most frequent). Fast_SC's f is the lower component, so its
     symmetric f is f + α/2; it has no cells with the lower component below 0 (|f| < α/2)."""
     acc = {}
@@ -231,8 +239,8 @@ def planes(seeds: int = SEEDS):
             pl = cyclo.fast_sc(torch.tensor(x, dtype=torch.complex64), Nw, alpha_range=(0.0, amax))
             A2, F2 = (np.broadcast_to(v.numpy(), pl.S.shape) for v in (pl.alpha, pl.f))
             for a in alphas:
-                for key, args in ((("Antoni", f"Fast_SC (Nw {Nw})"), (A, F, r["S"], r["C"], N)),
-                                  (("cyclo", f"fast_sc ({Nw})"), (A2, F2, pl.S.numpy(), pl.C.numpy(), N))):
+                for key, args in ((("Antoni", f"Fast_SC (Nw {Nw})"), (A, F, r["S"], r["C"], N, Nw)),
+                                  (("cyclo", f"fast_sc ({Nw})"), (A2, F2, pl.S.numpy(), pl.C.numpy(), N, Nw))):
                     acc.setdefault((scene, a, *key), []).append(_assess(truth, proc, a, *args))
     rows = []
     for k, v in acc.items():
@@ -316,7 +324,7 @@ def cms(seeds: int = SEEDS, harmonics: int = 3):
             C = r["Cxx"]
             A = np.broadcast_to(r["alpha"][:, None], C.shape)
             F = np.broadcast_to((np.arange(C.shape[1]) / CMS_NWIN)[None, :], C.shape)
-            pl = cyclo.cms(torch.tensor(x, dtype=torch.complex64), CMS_NWIN, CMS_HOP)
+            pl = cyclo.cms(torch.tensor(x, dtype=torch.complex64), CMS_NWIN, hop=CMS_HOP)
             A2, F2 = (np.broadcast_to(v.numpy(), pl.S.shape) for v in (pl.alpha, pl.f))
             for a in alphas:
                 for who, (AA, FF, CC) in (("Buzzoni", (A, F, C)), ("cyclo", (A2, F2, pl.C.numpy()))):
@@ -409,10 +417,13 @@ def main():
     for who, est, lev in calibration():
         print(f"| {who} | {est} | {lev:+.2f} |")
     print(f"\n## Fast_SC and fast_sc on real scenes ({SEEDS} seeds): line (1/N), level vs theory (dB), coherence vs theory\n")
-    print("| scene | α | implementation | estimator | line | level dB | coherence | theory |\n|---|---|---|---|---|---|---|---|")
+    print("Theory at Nw: what a Fast-SC strip of Nw channels converges to (`theory.expected_coherence`).\n")
+    print("| scene | α | implementation | estimator | line | level dB | coherence | theory | theory at Nw |\n"
+          "|---|---|---|---|---|---|---|---|---|")
     fmt = lambda v, s: "—" if v is None else s.format(v)
-    for scene, a, who, est, line, lev, coh, th in planes():
-        print(f"| {scene} | {a:g} | {who} | {est} | {line:+d} | {fmt(lev, '{:+.2f}')} | {fmt(coh, '{:.3f}')} | {fmt(th, '{:.3f}')} |")
+    for scene, a, who, est, line, lev, coh, th, res in planes():
+        print(f"| {scene} | {a:g} | {who} | {est} | {line:+d} | {fmt(lev, '{:+.2f}')} | {fmt(coh, '{:.3f}')} | "
+              f"{fmt(th, '{:.3f}')} | {fmt(res, '{:.3f}')} |")
     print(f"\n## CPS_W and SCoh_W beside our TSM, complex rect BPSK ({SEEDS} seeds)\n")
     print("| grid | implementation | estimator | nc level dB | conj level dB | coherence | theory |\n|---|---|---|---|---|---|---|")
     for g, who, est, ln, lc, coh, th in welch():

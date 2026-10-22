@@ -11,34 +11,40 @@ R_x^α(τ) is the cyclic autocorrelation (CAF); its Fourier transform over τ is
 'sine-wave extraction' operator — keep only the finite-strength additive sine waves of the lag
 product — and that is exactly what these estimators compute.
 """
+import math
 from typing import NamedTuple
 
+import numpy as np
 import torch
 
 from ._util import as_signal, cis_cycles
+from .registry import estimator
 
 
-def _exp_matrix(alphas, N, n0, device):
-    "e^{−i2πα(n0+n)} for each α (rows), exact in float64, complex64 on device."
+def exp_matrix(alphas, N, n0=0, device=None):
+    "e^{−i2πα(n0+n)} for each α (rows), n = 0 … N − 1: exact in float64, complex64 on `device`."
     n = torch.arange(N, dtype=torch.float64) + n0
     a = torch.as_tensor(alphas, dtype=torch.float64)
     return cis_cycles(-a[:, None] * n[None, :]).to(torch.complex64).to(device)
 
 
-def cyclic_mean(x: torch.Tensor, alphas, n0: int = 0) -> torch.Tensor:
+_exp_matrix = exp_matrix
+
+
+@estimator("cyclic_mean", "moments", legacy=("n0",), conj=False)
+def cyclic_mean(x: torch.Tensor, alphas, *, n0: int = 0) -> torch.Tensor:
     "First-order cyclic moments M^α = ⟨x(t)·e^{−i2παt}⟩."
-    x = as_signal(x)
-    return _exp_matrix(alphas, len(x), n0, x.device) @ x / len(x)
+    return exp_matrix(alphas, len(x), n0, x.device) @ x / len(x)
 
 
-def caf(x: torch.Tensor, alphas, taus, conj: bool = False, n0: int = 0, block: int = 64) -> torch.Tensor:
+@estimator("cyclic_autocorrelation", "moments", legacy=("conj", "n0", "block"))
+def caf(x: torch.Tensor, alphas, taus, *, conj: bool = False, n0: int = 0, block: int = 64) -> torch.Tensor:
     """Cyclic autocorrelation R^α(τ) (symmetric convention) for each α in `alphas` and integer
     lag in `taus`: ⟨x(t+τ/2)·x^(*)(t−τ/2)·e^{−i2παt}⟩. Returns (len(alphas), len(taus)) complex."""
-    x = as_signal(x)
     N = len(x)
     alphas = torch.as_tensor(alphas, dtype=torch.float64)
     taus = torch.as_tensor(taus, dtype=torch.long)
-    E = _exp_matrix(alphas, N, n0, x.device).T                  # (N, A); time index = 2nd factor
+    E = exp_matrix(alphas, N, n0, x.device).T                  # (N, A); time index = 2nd factor
     y = x if conj else x.conj()
     tmax = int(taus.abs().max())
     xpad = torch.cat([x.new_zeros(tmax), x, x.new_zeros(tmax)])
@@ -74,6 +80,7 @@ def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 2
     λ is Exp(1)-distributed, so the threshold is ln(n_bins/pfa). Returns [Line], strongest first,
     each with its λ: e^{−λ} is the chance that one bin of noise alone reaches it. `max_lines=None`
     keeps every line over the threshold (a count cap cuts a comb asymmetrically)."""
+    x = as_signal(x)
     N = len(x)
     w = torch.blackman_window(N, periodic=True, device=x.device)
     X = torch.fft.fftshift(torch.fft.fft(x * w, n=pad * N))
@@ -99,3 +106,35 @@ def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 2
                      for fr in freq.split(32)])                         # exact phases, 32 lines at a time
     stat = Pc[idx] / floor[idx]
     return [Line(float(f), complex(A), float(l)) for f, A, l in zip(freq, amp, stat)]
+
+
+GOLD = (math.sqrt(5) - 1) / 2
+
+
+def ml_frequency(z: torch.Tensor, f0: float, half_width: float, tol: float = 1e-4):
+    """argmax_f Σ_rows |Σ_t z[row, t]·e^{−i2πft}|² on [f0 − w, f0 + w]: a grid at a quarter of
+    the 1/N main-lobe width, then golden-section inside the best cell. Rows (several lag
+    products) add incoherently; their common frequency is the one being estimated."""
+    Z = np.atleast_2d(z.detach().cpu().numpy().astype(np.complex128))
+    N = Z.shape[-1]
+    t = np.arange(N, dtype=np.float64)
+
+    def power(fr):
+        e = np.exp(-2j * np.pi * np.mod(fr * t, 1.0))
+        return float((np.abs(Z @ e) ** 2).sum())
+    step = 0.25 / N
+    grid = f0 + step * np.arange(-math.ceil(half_width / step), math.ceil(half_width / step) + 1)
+    best = grid[int(np.argmax([power(g) for g in grid]))]
+    a, b = best - step, best + step
+    c, d = b - GOLD * (b - a), a + GOLD * (b - a)
+    pc, pd = power(c), power(d)
+    while b - a > tol / N:
+        if pc > pd:
+            b, d, pd = d, c, pc
+            c = b - GOLD * (b - a)
+            pc = power(c)
+        else:
+            a, c, pc = c, d, pd
+            d = a + GOLD * (b - a)
+            pd = power(d)
+    return float(a + b) / 2

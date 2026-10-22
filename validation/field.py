@@ -287,8 +287,8 @@ def _planes(x, xt, conj):
         n3, Np = ns["N"], ns["Np"]
         out["PySDR", f"FAM (its N = {n3})"] = ((np.arange(2 * n3) / n3 - 1)[:, None],
                                                (np.arange(Np) / Np - 0.5)[None, :], np.sqrt(ns["SCF"]), n3)
-    for name, pl in (("SSCA (N′ = 64)", cyclo.ssca(xt, 64, conj=conj)),
-                     ("SSCA (N′ = 64, pad 2: as `search` uses)", cyclo.ssca(xt, 64, conj=conj, pad=2)),
+    for name, pl in (("SSCA (N′ = 64, pad 1)", cyclo.ssca(xt, 64, conj=conj, pad=1)),
+                     ("SSCA (N′ = 64; pad 2, the default)", cyclo.ssca(xt, 64, conj=conj)),
                      ("FAM (N′ = 64)", cyclo.fam(xt[:N], 64, conj=conj)), ("Fast-SC (128)", cyclo.fast_sc(xt[:N], 128, conj=conj))):
         out["cyclo", name] = (pl.alpha.numpy(), pl.f.numpy(), pl.S.numpy(), N)
     return {k: (*(np.broadcast_to(v, np.shape(S)) for v in (A, F)), S, n) for k, (A, F, S, n) in out.items()}
@@ -402,14 +402,22 @@ def _coherences(x, a):
         pl = cyclo.ssca(torch.tensor(x, dtype=torch.complex64), 64, pad=pad)
         A, F = (np.broadcast_to(v.numpy(), pl.S.shape) for v in (pl.alpha, pl.f))
         m = _line(A, a, N)
-        out["cyclo", "SSCA (N′ = 64" + (", pad 2)" if pad == 2 else ")")] = (F[m], pl.C.abs().numpy()[m])
+        out["cyclo", "SSCA (N′ = 64, pad 1)" if pad == 1 else "SSCA (N′ = 64; pad 2, the default)"] = \
+            (F[m], pl.C.abs().numpy()[m])
     return out
+
+
+RESOLUTION = {("cyclo", "TSM (256)"): ("strip", 256), ("cyclo", "SSCA (N′ = 64, pad 1)"): ("ssca", 64),
+              ("cyclo", "SSCA (N′ = 64; pad 2, the default)"): ("ssca", 64)}     # each one's own kernels
 
 
 @functools.cache
 def coherence(seeds: int = SEEDS):
     """[(grid, implementation, estimator, max |C| on noise, median |C| in band, theory's median on
-    the same cells)] at α = 1/T, N = 2^16; the band: both components within 15 dB of the PSD's peak."""
+    the same cells, the theory at the estimator's resolution there or None)] at α = 1/T, N = 2^16; the
+    band: both components within 15 dB of the PSD's peak. The theory at resolution is what an
+    estimator with those kernels converges to (`theory.expected_coherence`): the distance from it is
+    the bias, the rest of the distance from the pointwise theory is the resolution."""
     rows = []
     for gname, grid in GRIDS:
         a = grid[0]
@@ -421,9 +429,16 @@ def coherence(seeds: int = SEEDS):
                 f = np.asarray(f, float)
                 m = _band(proc, f, a) & np.isfinite(C)
                 th = _feature(proc, a, False, f[m]).C.abs().numpy()
-                acc.setdefault(key, []).append((np.median(C[m]), np.median(th)))
-        rows += [(gname, *k, float(np.nanmax(on_noise[k][1])), float(np.mean([c for c, _ in v])),
-                  float(np.mean([t for _, t in v]))) for k, v in acc.items()]
+                res = None
+                if key in RESOLUTION:
+                    kind, nchan = RESOLUTION[key]
+                    fs = f[m][:: max(1, int(m.sum()) // 128)]
+                    res = float(np.median(theory.expected_coherence(proc, a, False, torch.tensor(fs), nchan,
+                                                                    kernel=kind).abs().numpy()))
+                acc.setdefault(key, []).append((np.median(C[m]), np.median(th), res))
+        rows += [(gname, *k, float(np.nanmax(on_noise[k][1])), float(np.mean([c for c, *_ in v])),
+                  float(np.mean([t for _, t, _ in v])),
+                  None if v[0][2] is None else float(np.mean([r for *_, r in v]))) for k, v in acc.items()]
     return rows
 
 
@@ -644,9 +659,10 @@ def main():
     for g, conj, who, est, lev in slices():
         print(f"| {g} | {feat(conj)} | {who} | {est} | {lev:+.2f} |")
     print(f"\n## Coherence at α = 1/T: on noise, and in the band of rect BPSK ({SEEDS} seeds)\n")
-    print("| grid | implementation | estimator | max on noise | median in band | theory, same cells |\n|---|---|---|---|---|---|")
-    for g, who, est, mx, med, th in coherence():
-        print(f"| {g} | {who} | {est} | {mx:.3g} | {med:.3g} | {th:.3f} |")
+    print("| grid | implementation | estimator | max on noise | median in band | theory, same cells | theory at its resolution |\n"
+          "|---|---|---|---|---|---|---|")
+    for g, who, est, mx, med, th, res in coherence():
+        print(f"| {g} | {who} | {est} | {mx:.3g} | {med:.3g} | {th:.3f} | {'—' if res is None else f'{res:.3f}'} |")
     print("\n## White noise: cycle frequencies reported (all false)\n")
     print("| N | libcsp's report | ours |\n|---|---|---|")
     for n, runs in noise_reports().items():

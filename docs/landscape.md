@@ -37,17 +37,27 @@ shape. The measured estimates track the *sampled* signal's theory 3–7× more c
 10-sample rectangle, sampled, has its spectrum folded at ±½, and the rect's slow 1/f² tails make
 the fold visible.
 
-**Open question (his side or ours).** Against the sampled theory, his FSM's level offset grows with
-|α|, at conjugate and non-conjugate features alike:
+**Resolved: his side, in his estimator.** Against the sampled theory, his FSM's level offset grows
+with |α|, at conjugate and non-conjugate features alike:
 
 | α | 0 | 0.1 | 0.2 | 0.3 |
 |---|---|---|---|---|
 | non-conjugate (PSD, 1/T, 2/T, 3/T) | −0.02 dB | +0.04 dB | +0.26 dB | +0.62 dB |
 | conjugate (2f_c − 1/T, 2f_c, 2f_c + 1/T) | −0.04 dB | +0.04 dB | +0.25 dB | — |
 
-Roughly ∝ α², as from a frequency-smoothing or interpolation response that depends on α. Our
-FSM, with his settings on our rendering of his signal, shows +0.005 to +0.015 dB (± 0.05 over
-seeds) at every α. His estimator's source is not public, so this stays open.
+Our FSM, with his settings on our rendering of his signal, shows +0.005 to +0.015 dB (± 0.05 over
+seeds) at every α. The loss depends on the total α alone, not on the feature: non-conjugate and
+conjugate features at one α lose alike, and 2f_c − 1/T (α = 0) loses nothing where 2f_c + 1/T
+loses 0.27 dB, which rules out his pulse, timing and filters. His own FSM post says how he
+estimates: the record "zero-padded by a factor of two", the spectrum shifted "only by multiples
+of the discrete frequency" with "the closest discrete shifts". So each feature is evaluated at a
+whole-bin separation up to a bin short of α, and attenuated by sinc(N·miss); at N = 2^16 and
+α = 0.1k the miss is 0.1k/N, which looks like α². `spooner.his_fsm`, that estimator with the
+separation α·2N rounded down, run on our rendering of his signal, reproduces all six of his
+losses within 0.035 dB; the same estimate with exact shifts is flat (`fsm_mechanism`,
+`test_his_fsm_shifts_by_whole_bins`). Rounding to nearest reproduces five of six; a smooth
+sinc(α) factor fits his data equally and parts from it only at α ≥ 0.4 or another N, which his
+file does not hold.
 
 At a domain margin of 0.01 instead of 0.05, the p95 errors grow from cells his estimator does not
 wrap at the domain edges (ours wraps, `S^{α+1}(f) = S^α(f + ½)`).
@@ -123,15 +133,15 @@ convention cancels, and what is left is its bias.
 
 | | libcsp | phwl FAM | PySDR | fchirono | cyclo |
 |---|---|---|---|---|---|
-| PSD on unit white noise | FSM, TSM, SSCA 0.0 dB; **FAM +16.8 dB** | 0.0 dB | unnormalised | 0.0 dB | 0.0 dB, all five estimators |
+| PSD on unit white noise | FSM, TSM, SSCA 0.0 dB; **FAM +16.8 dB** | 0.0 dB | unnormalised | 0.0 dB | 0.0 dB (within 0.04), all five estimators |
 | α line of a feature (full plane) | SSCA right; **FAM one line high** (two, off grid) | right | right | — | right |
 | level off the grid, single α | FSM −1.2 dB, TSM −0.25 | — | **FSM −7.2 dB** (conj −1.3) | −0.1 dB | within 0.12 dB |
-| level off the grid, full plane | SSCA −1.5, FAM −2.7 dB | −0.65 dB | FAM −0.14 dB (at its N = 8192) | — | SSCA −0.10 dB (pad 2), FAM −0.25, Fast-SC +0.01 |
-| coherence in band, on / off grid (theory 0.87 / 0.90; on SSCA cells 0.85 / 0.90) | FSM 0.87 / 0.68; SSCA 0.77 / 0.59 | — | **10³ – 10⁴** | 0.80 / 0.86 | FSM, TSM 0.87 / 0.90; SSCA 0.85 / 0.86 (pad 2) |
+| level off the grid, full plane | SSCA −1.5, FAM −2.7 dB | −0.65 dB | FAM −0.14 dB (at its N = 8192) | — | SSCA −0.10 dB, FAM −0.01, Fast-SC +0.01 (the SSCA unpadded −0.61) |
+| coherence in band, on / off grid (theory 0.87 / 0.90; on SSCA cells 0.85 / 0.90) | FSM 0.87 / 0.68; SSCA 0.77 / 0.59 | — | **10³ – 10⁴** | 0.80 / 0.86 | FSM, TSM 0.87 / 0.90; SSCA 0.84 / 0.85, where its resolution (N′ = 64) gives 0.84 / 0.85 |
 | white noise: cycle frequencies reported | **20 per record** at 2^14; **crash** at 2^16 | — | — | — | none |
 | Spooner's gallery, 12 PSK/QAM/ASK | **crashes on 6**; fixed: 1/T₀ in all, false ones in 3 | — | — | — | only true ones, 1/T₀ in all |
-| whole plane, N = 2^16 | SSCA 0.13 s, FAM 0.11 s | FAM 0.12 s | FAM 2.6 s | — | SSCA 0.06 s, FAM 0.06 s |
-| blind pipeline, both planes, rect BPSK at 2^16 | report 0.85 s | — | — | — | `search` 0.68 s (padded, null-standardised, confirmed) |
+| whole plane, N = 2^16 | SSCA 0.13 s, FAM 0.11 s | FAM 0.12 s (half the record) | FAM 2.5 s | — | SSCA 0.13 s, FAM 0.28 s (all of the record, α sampled 2×; at pad 1: 0.07 s, 0.15 s) |
+| blind pipeline, both planes, rect BPSK at 2^16 | report 0.84 s | — | — | — | `search` 1.00 s (padded, null-standardised, confirmed) |
 
 **What each finding comes from** (read in the source, and confirmed by fixing it):
 
@@ -176,6 +186,13 @@ threshold (0.14 dB). Counting only N·N′ independent cells would meet p_fa = 0
 maximum over α. A first measurement here was wrong too: Fast-SC seemed 0.3 dB low on noise
 because its α grid is 4× finer than its resolution, and a bucket of ±½ cell mixed in
 neighbouring samples. Its α = 0 line reads 1.001.
+
+**And what root-cause analysis showed later.** Our own FAM and SSCA rounded the record down to a
+power of two, the slip recorded against phwl's and PySDR's FAMs: given exactly 2^16 samples, each
+used 2^15. Its symptom was the FAM's −0.25 dB off the grid, which with all of the record and no
+padding would have been −0.56 (0.4 of a cell); both now use the whole record (a length whose other
+factors are 2, 3, 5) and sample α twice as finely by default, the FAM −0.01 dB off the grid. The
+timings above are with that work done; the earlier ones, 0.06 s each, were with half the record.
 
 **What padding then showed about the rate.** With the finer grid, Spooner's chirp train read
 its rate as 0.1555, the 637th harmonic of its PRF. It had passed before by luck. An LFM radar's
@@ -242,14 +259,19 @@ nest: 1/16 = 2/32 shows as one family. Every one of Spooner's 43 signals and cap
 the carrier it got before. The visualizer numbers each detection by its signal (`#2·2f₀+1/T`) and
 names the others beside the fingerprint, which is the first signal's.
 
-Open:
+Then root-caused (2026-10-21, by independent peers, audited here):
 
-- A weaker signal whose lines displace nothing is not listed. "Any line off the lattice is
-  another signal" was tried and rejected: ATSC's pilot, GSM's frame and CDMA's code structure all
-  make such lines, and it split all three.
-- Nor is a signal that first shows at another order (BPSK beside QPSK) listed.
-- On April's scene our conjugate search missed 2f₂ − 1/T₂ = 0.21875, the theory's third
-  strongest conjugate feature. The cause is not yet found.
+- The conjugate search had not missed 2f₂ − 1/T₂: it found it, and a cap of 24 peaks cut it (the
+  scene has 66 over the threshold, all true; ranked by coherence, the other signal's PSD lowers
+  this one's to 0.69). Every peak over the threshold is now reported, each confirmed at p_fa over
+  all the peaks confirmed: per-peak, a heavy-tailed scene let one fluke through.
+- A weaker signal, or one first showing at another order, is offered by `blind.candidates`:
+  a line no listed signal explains, with a carrier line and a rate lattice of its own, or a cross
+  term whose new member shows at its own order (QPSK's x⁴ line under BPSK's x⁴ self-noise, found
+  through their x⁸ product). They are hypotheses with their evidence, apart from the proven
+  `signals`: on Spooner's 43 records only GSM gets any (two, from its TDMA framing, which makes
+  lines of other periodicities on combs of their own). "Any off-lattice line is a signal" stays
+  rejected.
 
 ## Antoni's MATLAB, run as published
 
@@ -276,7 +298,7 @@ comparison, over 4 seeds; N = 2^15.
 | Antoni's demo, α = 2f₀: level, coherence (theory 0.24) | **−1.58 dB, 0.17** | +0.04 dB, 0.24 |
 | real BPSK, 1/T on / off grid: level | −0.27 / −0.33 dB | −0.11 / −0.11 dB |
 | real BPSK, 2f_c on / off grid | **no cells**: outside its plane | +0.00 / −0.06 dB, coherence within 0.015 |
-| real BPSK, 1/T on / off grid: coherence (theory 0.94 / 0.96) | 0.91 / 0.95 | 0.89 / 0.87 |
+| real BPSK, 1/T on / off grid: coherence (theory 0.94 / 0.96; at Nw = 128's resolution 0.905 / 0.896) | 0.91 / **0.95** | 0.90 / 0.88 |
 | time, N = 2^16, Nw 256, α ≤ 0.05; N = 2^15, Nw 128, α ≤ 0.35 | 0.60 s; 6.6 s (Octave) | 0.10 s; 0.14 s |
 
 | | CPS_W, SCoh_W (Antoni) | scf_slice (ours) |
@@ -313,18 +335,20 @@ comparison, over 4 seeds; N = 2^15.
   reports), measured calibrated: 1.00–1.01 on Gaussian noise at any overlap, and 0.98 beside
   CPS_W's 0.97 here. At a feature both are Gaussian error bars, and both underestimate by the
   signal's fourth-order part (+7% here, +21% for rect BPSK at 10 dB SNR in the unit test).
-- *An open item: our fast_sc's coherence on steep spectra.* At Nw = 128, on real rect BPSK's
-  sinc² shoulders, it reads 5–9% under the theory, structurally (it does not shrink with N).
-  Fast_SC is 4% under on grid. Its 0.95 off the grid comes from blending the two strips around
-  each α, whose errors there partly cancel. The causes measured so far:
-  - the denominator, a PSD smoothed at Δf on a convex shoulder, reads high;
-  - interpolating that PSD between channel centres costs 1.5 points of the 9;
-  - our Hamming taper over frames costs about 1.5 points on grid.
-
-  Neither denominator is uniformly better. The PSD at the exact components is better for real
-  BPSK off grid (0.87 against 0.79); at the channel centres, for complex BPSK off grid (0.97
-  against 0.93). At Nw = 256 ours is within 2–4%, and on Antoni's own demo within 0.02. A
-  coherence estimator unbiased at the resolution limit remains open.
+- *Coherence on steep spectra: root-caused, and not what it seemed.* At Nw = 128 on real rect
+  BPSK's sinc² shoulders ours read 5–9% under the pointwise theory, Fast_SC about 4%, and we
+  recorded his as the more accurate. An estimator at resolution Δf converges, though, to the theory
+  seen through its own kernels: its smoothed S^α over the PSDs smoothed by |W|² at the two
+  components (`theory.expected_coherence`, which the unit tests already held every FAM cell to).
+  Against that, ours is within 0.002 on the grid and 0.015 off it; the rest of the distance from the
+  pointwise theory is the resolution, Δf·T, and shrinks with Nw. Two real mismatches were inside
+  it and are fixed: the PSD denominators averaged frames uniformly where the numerator weights
+  them, and were interpolated by a chord, which lies above a convex PSD. Fast_SC matches its
+  resolution on the grid (0.906 against 0.905) and off it reads 0.953, 0.055 above what a
+  128-channel strip can give in expectation: nearer the pointwise value through errors that
+  cancel (its untapered α grid, its strip blending), not a higher accuracy. Deconvolving our
+  denominators toward the pointwise PSD was tried and rejected: it reads nearer the pointwise
+  value, but breaks |C| ≤ 1 (1.33 at a sinc² null).
 
 ### Buzzoni's cyclic modulation spectrum
 
@@ -487,18 +511,24 @@ calibrated detection. The comparison with Spooner's own data is the evidence tha
 theory matters. Side by side with the four open Python implementations, on the same signals and
 by the same theory, ours is the only one that is calibrated in every estimator, places every
 feature on its α line on and off the grid, reports nothing on noise and only true features on
-the gallery, and it is the fastest; the one weakness the comparison exposed in ours (SSCA
-scalloping off the grid) is fixed. Beside Antoni's own MATLAB, run in Octave, ours is calibrated
+the gallery. It is not the fastest: its SSCA matches libcsp's (0.13 s), its FAM takes 2.4× as long
+(0.28 against 0.11 s) and its search 1.2× libcsp's report, because each uses all of the record and
+samples α twice as finely (the earlier, faster timings came with half the record discarded, a slip
+our own root-cause analysis found). The weaknesses the comparisons exposed in ours are fixed or
+recorded (`docs/errata.md`). Beside Antoni's own MATLAB, run in Octave, ours is calibrated
 where his reads 3 dB low (α_max > Fs/4), reaches the features his plane leaves out, and is
 6–48× faster than his code runs in Octave (MATLAB would narrow that), and his Welch estimator's
 error bars led to ours. MATLAB's `commP25ssca` is not run (its code is not published), but its
 published source, Da Costa's SSCA, run as printed, reproduces every false cycle frequency
 Spooner found in it, from a decimated channelizer, and also misaligns x*(n); ours has neither.
 
-**Not better everywhere.** Antoni's Fast_SC estimates coherence more accurately than ours on
-steep spectra at coarse resolution: ours reads 5–9% low there, his about 4% on grid. That is
-recorded as open. And the others' correct parts are credited as such: CPS_W, and libcsp's FSM,
-TSM and SSCA, are right.
+**Not better everywhere, and not where we thought.** We had recorded Antoni's Fast_SC as estimating
+coherence more accurately than ours on steep spectra at coarse resolution (ours 5–9% low, his
+about 4%). Root-caused, that gap is mostly each estimator's resolution: against what a strip of its
+channels converges to, ours is within 0.002 on the grid and 0.015 off it, his matches on the grid
+and reads 0.055 above it off the grid, by errors that cancel. Neither is the more accurate there;
+both are limited by Δf. CPS_W is as correct as our TSM, and libcsp's FSM, TSM and SSCA are right.
+Where ours is slower, it says so (the whole-plane timings above).
 
 **From the data to the instrument:** any of the gallery's files (or a capture in `.npy` or raw
 complex float32) opens in the visualizer, where each detection is named by what the blind
@@ -518,13 +548,13 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
 2. FRESH / cyclic Wiener filtering; cyclic beamforming.
 3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory. (Their rate is now read blind from the lag domain; the recipes and theory are still missing.)
 4. Angular-domain resampling for machines with varying speed.
-5. Open from the comparisons: a Fast-SC coherence unbiased on steep spectra at coarse resolution
-   (Antoni's is closer there); whether MathWorks' own `commP25ssca` shares its source's x*(n)
-   misalignment (not checkable without its code); blind analysis of several signals beyond a
-   mixture of one order (a weaker one, or one at another order); the conjugate search's miss of a
-   strong feature in April's two-BPSK scene. Done: Markowski (all of the companion), Leong, PySDR,
-   fchirono, Antoni's Fast_SC and CPS_W and Buzzoni's CMS in Octave, and commP25ssca's published
-   source, Da Costa's SSCA.
+5. Open from the comparisons: whether MathWorks' own `commP25ssca` shares its source's x*(n)
+   misalignment (not checkable without its code); further signals on captures with framing
+   (GSM's TDMA lines read as two false candidates). Closed by root-cause analysis: Fast-SC's
+   coherence on steep spectra (resolution, and two mismatches fixed), the conjugate search's
+   "miss" (a cap), the weaker or other-order signal (`blind.candidates`), Spooner's FSM drift
+   (his whole-bin shifts). Done: Markowski (all of the companion), Leong, PySDR, fchirono,
+   Antoni's Fast_SC and CPS_W and Buzzoni's CMS in Octave, and commP25ssca's published source.
 6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
 7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,

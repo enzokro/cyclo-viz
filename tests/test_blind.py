@@ -216,11 +216,13 @@ def test_rate_from_conjugate_spacing():
 
 
 def test_ofdm_rate_from_the_lag_domain():
-    """128 subcarriers: the CP feature is too thin per cell for the plane search, but at τ = T_u the
-    lag product is a pulse train with lines at k/(T_u + T_cp), resolved to 1/N."""
+    """128 subcarriers: the CP feature is thin per cell, and the plane search sees at most a harmonic
+    or two of its rate (none while the SSCA used only half the record), but at τ = T_u the lag
+    product is a pulse train with lines at k/(T_u + T_cp), resolved to 1/N."""
     x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [{"type": "ofdm", "subcarriers": 128, "spacing": 1 / 512,
                                                                "cp": 0.125}]}).render(1 << 16)
-    assert not cyclo.search(x[: 1 << 15], 64)[0]
+    dets = cyclo.search(x[: 1 << 15], 64)[0]
+    assert len(dets) <= 2 and all(abs(d.alpha * 576 - round(d.alpha * 576)) < 0.02 for d in dets)
     tau, line = cyclo.detect.lag_search(x)[0]
     assert tau == 512 and abs(abs(line.freq) * 576 - round(abs(line.freq) * 576)) < 0.01
     assert abs(blind.estimate_rate(x) - 1 / 576) < 0.1 / (1 << 16)
@@ -290,3 +292,32 @@ def test_blind_labels_read_like_theory():
             # the blind T is 1/R_b — '2f₀+1/T' there is '2f₀+1/(2T)' here; both must explain α
             name = lab(ft.alpha, True)
             assert name == ft.label.split("·")[-1] if same else name.endswith("/(2T)"), (ft.alpha, ft.label, name)
+
+
+@pytest.mark.parametrize("name,srcs,want", [
+    ("BPSK 6 dB down", [{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rrc"},
+                        {"type": "linear", "constellation": "bpsk", "rate": 0.0731, "carrier": -0.08, "pulse": "rrc",
+                         "power_db": -6}], (-0.08, 2, 0.0731)),
+    ("QPSK 3 dB down", [{"type": "linear", "constellation": "qpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rrc"},
+                        {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": -0.08, "pulse": "rrc",
+                         "power_db": -3}], (-0.08, 4, 0.0731)),
+    ("QPSK beside BPSK", [{"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.0},
+                          {"type": "linear", "constellation": "qpsk", "rate": 0.0731, "carrier": 0.03, "power_db": -3}],
+     (0.03, 4, 0.0731)),
+    ("one RRC 16QAM", [{"type": "linear", "constellation": "16qam", "rate": 0.1, "carrier": -0.13, "pulse": "rrc"}], None),
+])
+def test_candidates_beyond_what_is_proven(name, srcs, want):
+    """`estimates` lists only what it can prove; `candidates` offers further signals on evidence: a
+    line no listed signal explains, with a rate lattice of its own. A weaker one of the same order
+    (its line displaces nothing), and one first showing at another order (QPSK's x⁴ line under
+    BPSK's x⁴ self-noise, found through their x⁸ cross term), with carrier and rate; and nothing
+    for one signal."""
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": srcs}).render(1 << 16)
+    est = blind.estimates(x)
+    assert len(est["signals"]) == 1
+    cand = blind.candidates(x, est)
+    if want is None:
+        assert cand == []
+    else:
+        (c,) = cand
+        assert abs(c["f0"] - want[0]) < 1e-5 and c["order"] == want[1] and abs(c["rate"] - want[2]) < 1e-5, c

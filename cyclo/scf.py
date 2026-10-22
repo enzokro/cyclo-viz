@@ -31,8 +31,9 @@ from dataclasses import dataclass
 
 import torch
 
-from ._util import cis_cycles, cumsum, ramp, window as make_window
-from .spectral import frames, stft
+from ._util import as_signal, cis_cycles, cumsum, ramp, window as make_window
+from .registry import attach, contract, estimator
+from .spectral import stft
 
 
 @dataclass
@@ -49,6 +50,16 @@ class Plane:
     dalpha: float
     dt: float
     K: float              # effective number of averages ≈ Δt·Δf (sets the coherence noise floor)
+
+    def __post_init__(self):              # the axes are exact: float64, on the CPU (MPS has no float64)
+        self.alpha = torch.as_tensor(self.alpha).detach().to("cpu", torch.float64)
+        self.f = torch.as_tensor(self.f).detach().to("cpu", torch.float64)
+
+    def axes(self, device=None, dtype=torch.float32):
+        "(α, f) broadcast to S's shape, for computing beside S on `device` (float32: MPS has no float64)."
+        A, F = torch.broadcast_tensors(self.alpha, self.f)
+        return (torch.broadcast_to(A, self.S.shape).to(device or self.S.device, dtype),
+                torch.broadcast_to(F, self.S.shape).to(device or self.S.device, dtype))
 
     def _flat(self, use):
         V = use if torch.is_tensor(use) else (self.C if use == "C" else self.S).abs()
@@ -78,16 +89,44 @@ class Plane:
         return img.reshape(rows, cols)
 
 
+@dataclass
+class Slice:
+    """One cycle frequency's estimate: f, S^α(f), C^α(f), and (with `err`) each cell's standard
+    error E. It unpacks, and indexes, as the tuple it replaces: (f, S, C), or (f, S, C, E)."""
+    f: torch.Tensor
+    S: torch.Tensor
+    C: torch.Tensor
+    E: torch.Tensor | None = None
+    alpha: float = 0.0
+    conj: bool = False
+    method: str = "tsm"
+
+    def _tuple(self):
+        return (self.f, self.S, self.C) if self.E is None else (self.f, self.S, self.C, self.E)
+
+    def __iter__(self):
+        return iter(self._tuple())
+
+    def __getitem__(self, i):
+        return self._tuple()[i]
+
+    def __len__(self):
+        return len(self._tuple())
+
+
 def _coherence(S, d1, d2, floor):
     den = torch.sqrt(d1 * d2)
     return torch.where(den > floor, S / den.clamp(min=1e-30), torch.zeros_like(S))
 
 
-def _shifted(x, alpha, conj, n0):
+def shifted(x, alpha, conj=False, n0=0):
     "u = x·e^{−iπαn},  v = x·e^{+iπαn}  (or x*·e^{+iπαn} for the conjugate SCF)."
     u = x * ramp(-alpha / 2, len(x), n0, x.device)
     v = (x.conj() if conj else x) * ramp(alpha / 2, len(x), n0, x.device)
     return u, v
+
+
+_shifted = shifted
 
 
 def welch_variance(window: str, nfft: int, hop: int, frames: int) -> float:
@@ -102,23 +141,57 @@ def welch_variance(window: str, nfft: int, hop: int, frames: int) -> float:
     return float((rho[0] ** 2 + 2 * ((1 - j[1:] / frames).clamp(min=0) * rho[1:] ** 2).sum()) / frames)
 
 
-def scf_slice(x, alpha, nfft=256, hop=None, window="hann", conj=False, n0=0, err=False):
-    """S^α(f) and C^α(f) at one cycle frequency by time smoothing (TSM). Returns (f, S, C), and
-    with `err` also E, each cell's standard error: E|Ŝ − S|² = E² for Gaussian data
-    (√(V·S_u·S_v), V Welch's variance-reduction factor, `welch_variance`).
+@estimator("scf_slice", "slice", legacy=("hop", "window", "conj", "n0", "err"), aliases={"nfft": "nchan"})
+def scf_slice(x, alpha, nchan=256, *, hop=None, window="hann", conj=False, n0=0, err=False):
+    """S^α(f) and C^α(f) at one cycle frequency by time smoothing (TSM), `nchan`-point frames.
+    Returns a `Slice` (f, S, C), with `err` also E, each cell's standard error:
+
+      err=True          the Gaussian error bar, E|Ŝ − S|² = E² for Gaussian data, proper or not:
+                        V·(S_u·S_v + |S_c|²), V Welch's variance-reduction factor
+                        (`welch_variance`), S_c the conjugate SCF at 2f (an improper signal's
+                        second pairing; BPSK's spread exceeds V·S_u·S_v by 63% where 2f is one of
+                        its conjugate cycle frequencies). A sub-Gaussian signal (PSK, QAM) has a
+                        negative fourth cumulant, so E overstates its spread, by 6–19% for rect
+                        BPSK: it errs safe.
+      err="jackknife"   a delete-one-block jackknife over the frames: model-free, calibrated on
+                        average (1.00–1.08 for BPSK and QPSK), noisier per cell.
 
     Gardner's frequency-shift view, literally: the spectral components at f ± α/2 are both
     moved to f by u = x·e^{−iπαt}, v = x·e^{+iπαt}, and the SCF is just their cross-spectrum."""
     u, v = _shifted(x, alpha, conj, n0)
-    U, f, _ = stft(u, nfft, hop, window, absolute=False)
-    V, _, _ = stft(v, nfft, hop, window, absolute=False)
-    w2 = (make_window(window, nfft, x.device) ** 2).sum()
+    U, f, _ = stft(u, nchan, hop, window, absolute=False)
+    V, _, _ = stft(v, nchan, hop, window, absolute=False)
+    w2 = (make_window(window, nchan, x.device) ** 2).sum()
     S = (U * V.conj()).mean(0) / w2
     Su, Sv = (U.abs() ** 2).mean(0) / w2, (V.abs() ** 2).mean(0) / w2
     C = _coherence(S, Su, Sv, 1e-4 * torch.maximum(Su.max(), Sv.max()))
-    if not err:
-        return f, S, C
-    return f, S, C, torch.sqrt(welch_variance(window, nfft, hop or nfft // 4, U.shape[0]) * Su * Sv)
+    E = None
+    if err == "jackknife":
+        E = _jackknife(U * V.conj() / w2)
+    elif err:
+        Vr = welch_variance(window, nchan, hop or nchan // 4, U.shape[0])
+        # an improper signal (BPSK: E[x·x] ≠ 0) adds Isserlis' second pairing, |E[U·V]|², the
+        # conjugate SCF at 2f: frame products referenced to absolute time accumulate it, and its
+        # excess over its own noise floor V·Su·Sv is the term (0 for a proper signal)
+        Ua, _, _ = stft(u, nchan, hop, window, n0=n0, absolute=True)
+        Va, _, _ = stft(v, nchan, hop, window, n0=n0, absolute=True)
+        Sc2 = ((Ua * Va).mean(0) / w2).abs() ** 2
+        E = torch.sqrt(Vr * (Su * Sv + (Sc2 - Vr * Su * Sv).clamp(min=0)))
+    return Slice(f, S, C, E, float(alpha), conj, "tsm")
+
+
+def _jackknife(P, blocks: int = 16):
+    """Delete-one-block jackknife standard error of the mean over frames of P (frames, cells), the
+    frames in `blocks` contiguous blocks (Thomson & Chave, 1991): model-free, so it carries what a
+    Gaussian error bar cannot (a fourth-order cumulant, an improper pairing), at the price of a
+    noisier E per cell (relative spread about √(2/(B − 1)))."""
+    K = P.shape[0]
+    B = max(2, min(blocks, K // 2))
+    b = torch.arange(K, device=P.device) * B // K
+    Sb = torch.zeros(B, P.shape[1], dtype=P.dtype, device=P.device).index_add_(0, b, P)
+    nb = torch.bincount(b, minlength=B).to(P.real.dtype)
+    loo = (P.sum(0)[None, :] - Sb) / (K - nb)[:, None]
+    return torch.sqrt((B - 1) / B * (loo - loo.mean(0)).abs().pow(2).sum(0))
 
 
 def _smooth_circ(z, L):
@@ -132,9 +205,10 @@ def _smooth_circ(z, L):
     return (c[..., L: L + n] - c[..., :n]) / L
 
 
-def scf_fsm(x, alpha, df=1 / 128, conj=False, window="hann", n0=0, points=None):
+@estimator("scf_fsm", "slice", legacy=("df", "conj", "window", "n0", "points"))
+def scf_fsm(x, alpha, *, df=1 / 128, conj=False, window="hann", n0=0, points=None):
     """S^α(f) and C^α(f) at one α by frequency smoothing: the cyclic periodogram U·V*/N of the
-    whole block, averaged over Δf. α-resolution ≈ 1/N, reliability N·Δf. Returns (f, S, C)."""
+    whole block, averaged over Δf. α-resolution ≈ 1/N, reliability N·Δf. Returns a `Slice` (f, S, C)."""
     N = len(x)
     u, v = _shifted(x, alpha, conj, n0)
     w = make_window(window, N, x.device)
@@ -147,40 +221,78 @@ def scf_fsm(x, alpha, df=1 / 128, conj=False, window="hann", n0=0, points=None):
     C = _coherence(S, Su, Sv, 1e-4 * torch.maximum(Su.max(), Sv.max()))
     f = (torch.arange(N, dtype=torch.float64) - N // 2) / N
     step = max(1, N // (points or max(256, int(4 / df))))
-    return f[::step], S[::step], C[::step]
+    return Slice(f[::step], S[::step], C[::step], None, float(alpha), conj, "fsm")
 
 
-_FAM_INDEX = {}
+def _smooth_len(n: int, unit: int = 1) -> int:
+    """The largest multiple of `unit` not above n whose other factors are 2, 3 or 5: nearly all of
+    a record, at a length the FFT is fast for. (Rounding down to a power of two discards up to half
+    of it: our FAM and SSCA once did, as phwl's and PySDR's FAMs do.)"""
+    m = max(n // unit, 1)
+    best = 1
+    p2 = 1
+    while p2 <= m:
+        p3 = p2
+        while p3 <= m:
+            p5 = p3
+            while p5 <= m:
+                best = max(best, p5)
+                p5 *= 5
+            p3 *= 3
+        p2 *= 2
+    return best * unit
 
 
-def _fam_index(Np, P, conj, device):
-    "Scatter indices taking FAM's (q, pair) outputs to its rectangular (α, f) grid. Cached."
-    key = (Np, P, conj, str(device))
-    if key in _FAM_INDEX:
-        return _FAM_INDEX[key]
-    k, l = torch.tril_indices(Np, Np)                       # pairs with k ≥ l
-    q = torch.arange(-P // 4, P // 4)
+def _psd_at(S0, nchan):
+    """The Welch PSD at any frequency, from its values S0 at the nchan channel centres k/nchan − ½
+    (periodic in f), by a periodic Catmull–Rom cubic: a chord of a convex PSD lies above it.
+
+    The coherences' denominators. An estimator at resolution Δf gives its smoothed numerator over
+    the PSD smoothed by the window's power response at the two components (what
+    tests/test_fastsc.py holds every FAM cell to): that ratio keeps |C| ≤ 1. Its distance from the
+    pointwise coherence on a steep spectrum is the resolution (Δf·T), not a bias: on real rect
+    BPSK at Nw = 128, fast_sc reads 0.903 / 0.881 (on / off the grid) where its kernels converge to
+    0.905 / 0.896 and the pointwise theory says 0.942 / 0.964 (`theory.expected_coherence`;
+    validation/antoni.py). Deconvolving the
+    denominators alone toward the pointwise PSD was tried and rejected: it reads closer there, but
+    breaks that bound (|C| = 1.33 at a sinc² null)."""
+    S = S0
+
+    def at(fr):
+        u = (fr.to(torch.float32) + 0.5) * nchan
+        j = torch.floor(u)
+        t = u - j
+        j = j.long()
+        p0, p1, p2, p3 = (S[(j + k) % nchan] for k in (-1, 0, 1, 2))
+        v = p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)))
+        return torch.maximum(v, torch.minimum(p1, p2) * 0.5)
+    return at
+
+
+def _fam_index(Np, M, conj, k, l):
+    "Rows of FAM's rectangular (α, f) grid for pairs (k, l) and the M/2 strip offsets kept; columns."
+    q = torch.arange(-M // 4, M // 4, device=k.device)
     if conj:
-        rows = (k + l - Np)[None, :] * (P // 4) + q[:, None] + Np * P // 4
-        n_rows, cols = Np * P // 2, [Np + (k - l), Np - (k - l)]
+        rows = (k + l - Np)[None, :] * (M // 4) + q[:, None] + Np * M // 4
+        n_rows, cols = Np * M // 2, [Np + (k - l), Np - (k - l)]
     else:
-        rows = (k - l)[None, :] * (P // 4) + q[:, None]
-        n_rows, cols = Np * P // 4, [k + l]
-    ok = (rows >= 0) & (rows < n_rows)
-    out = (k.to(device), l.to(device), rows.to(device), [c.to(device) for c in cols], ok.to(device), n_rows)
-    _FAM_INDEX[key] = out
-    return out
+        rows = (k - l)[None, :] * (M // 4) + q[:, None]
+        n_rows, cols = Np * M // 4, [k + l]
+    return rows, cols, (rows >= 0) & (rows < n_rows), n_rows
 
 
-def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
-    "The FAM pipeline, one block of channel pairs at a time: yields (Z, C, flat grid index, ok)."
+def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1):
+    """The FAM pipeline, one block of channel pairs at a time: yields (Z, C, flat grid index, ok).
+    Every frame of the record is used (P a multiple of 4, its other factors 2, 3, 5); the frame
+    FFT is padded to M = pad·P, sampling α every 1/(pad·P·L) at the resolution 1/(P·L): Hamming
+    over frames otherwise scallops a cycle frequency between grid lines by up to 0.87 dB."""
     Np = nchan
     L = Np // 4
     if len(x) < 2 * Np:
         raise ValueError(f"FAM with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
-    if x.dtype == torch.complex128:                        # the plane is accumulated in complex64
-        x = x.to(torch.complex64)
-    P = frames_ or 2 ** int(math.floor(math.log2((len(x) - Np) // L + 1)))
+    x = as_signal(x)                                        # the plane is accumulated in complex64
+    P = frames_ or _smooth_len((len(x) - Np) // L + 1, 4)
+    M = pad * P
     x = x[: (P - 1) * L + Np]
     X, fk, _ = stft(x, Np, L, window, n0=n0, absolute=True)
     w2 = (make_window(window, Np, x.device) ** 2).sum()
@@ -188,72 +300,72 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
     g = make_window(twin, P, x.device)
     g = g / g.sum()
     S0 = (g[:, None] * X.abs() ** 2).sum(0)
-    k, l, rows, cols, ok, n_rows = _fam_index(Np, P, conj, x.device)
-    q = torch.arange(-P // 4, P // 4)
-    # reference each product to its frame centre in absolute time: e^{−i2π·q·(n0 + Np/2)/(PL)}
-    ph = ((q * (n0 + Np // 2)) % (P * L)).to(torch.float64) * (-2 * math.pi / (P * L))
+    k, l = (v.to(x.device) for v in torch.tril_indices(Np, Np))   # pairs with k ≥ l
+    n_rows = _fam_index(Np, M, conj, k[:1], l[:1])[3]
+    q = torch.arange(-M // 4, M // 4)
+    # reference each product to its frame centre in absolute time: e^{−i2π·q·(n0 + Np/2)/(ML)}
+    ph = ((q * (n0 + Np // 2)) % (M * L)).to(torch.float64) * (-2 * math.pi / (M * L))
     ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
-    # a cell's two channels sit δ = q/(PL) off its α, so E[Z] = R_w(δ)/R_w(0)·S^α (Hann: 2/3 at the
+    # a cell's two channels sit δ = q/(ML) off its α, so E[Z] = R_w(δ)/R_w(0)·S^α (Hann: 2/3 at the
     # strip's edge, every other column of the grid): equalise, as Fast-SC does (Antoni 2017)
     wd = make_window(window, Np).double() ** 2
     tn = torch.arange(Np, dtype=torch.float64) - Np // 2
-    Rw = (wd[None, :] * torch.cos(2 * math.pi * (q[:, None].double() / (P * L)) * tn[None, :])).sum(1) / wd.sum()
+    Rw = (wd[None, :] * torch.cos(2 * math.pi * (q[:, None].double() / (M * L)) * tn[None, :])).sum(1) / wd.sum()
     ref = ref / Rw.to(ref)[:, None].to(x.device)
     floor = 1e-4 * S0.max()
     Xg = X * g[:, None]
-    meta = dict(P=P, L=L, n_rows=n_rows)
-    # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/P channels off the centres:
-    # the coherence divides by the PSD there, linearly interpolated between channels (periodic in f)
-    off = (2 * q.double() / P).to(torch.float32).to(x.device)[:, None]
+    meta = dict(P=P, L=L, M=M, n_rows=n_rows)
+    # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/M channels off the centres
+    off = (2 * q.double() / M).to(torch.float32).to(x.device)[:, None]
+    psd_at = _psd_at(S0, Np)
+    S0_at = lambda ch, d: psd_at((ch[None, :].to(torch.float32) + d) / Np - 0.5)
 
-    def S0_at(ch, d):
-        u = ch[None, :].to(torch.float32) + d
-        i = torch.floor(u)
-        t = u - i
-        i = i.long()
-        return S0[i % Np] * (1 - t) + S0[(i + 1) % Np] * t
     def blocks():                    # a generator: only one block of channel pairs is alive at a time
         for b in range(0, len(k), block):
             kb, lb = k[b:b + block], l[b:b + block]
             Y = Xg[:, kb] * (X[:, lb] if conj else X[:, lb].conj())
-            Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0)[P // 4: 3 * P // 4] * ref
+            Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0)[M // 4: 3 * M // 4] * ref
             Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
-            rb, okb = rows[:, b:b + block], ok[:, b:b + block]
-            yield Z, Cz, [(rb * (2 * Np) + col[b:b + block][None, :]) for col in cols], okb
+            rb, cols, okb, _ = _fam_index(Np, M, conj, kb, lb)
+            yield Z, Cz, [(rb * (2 * Np) + col[None, :]) for col in cols], okb
     return meta, blocks()
 
 
-def _fam_axes(Np, P, L, n_rows, conj):
+def _fam_axes(Np, M, L, n_rows, conj):
     if conj:
-        alpha = (torch.arange(n_rows, dtype=torch.float64) - Np * P // 4) / (P * L)
+        alpha = (torch.arange(n_rows, dtype=torch.float64) - Np * M // 4) / (M * L)
     else:
-        alpha = torch.arange(n_rows, dtype=torch.float64) / (P * L)
+        alpha = torch.arange(n_rows, dtype=torch.float64) / (M * L)
     return alpha, (torch.arange(2 * Np, dtype=torch.float64) - Np) / (2 * Np)
 
 
-def fam(x, nchan=64, conj=False, frames_=None, window="hann", twin="hamming", n0=0, block=2048):
+@estimator("fam", "plane", legacy=("conj", "frames_", "window", "twin", "n0", "block", "pad"))
+def fam(x, nchan=64, *, conj=False, frames_=None, window="hann", twin="hamming", n0=0, block=2048, pad=2):
     """FFT Accumulation Method: the whole bifrequency plane.
 
     1. channelize with nchan-point windowed FFTs, hop L = nchan/4, phases on absolute time;
     2. multiply every pair of channels, X_k·X_l* (or X_k·X_l), giving P-sample product sequences;
     3. an FFT over time of each product resolves the fine cycle frequency α = f_k − f_l + q/(PL),
        each cell equalised by the window's R_w(q/(PL)) for its channels' offset from α.
-    Δf = 1/nchan, Δα = 1/(PL), Δt·Δf = P/4. Grid: α ∈ [0,1) (or [−1,1) conj), f ∈ [−½, ½) in Δf/2 steps."""
+    Δf = 1/nchan, Δα = 1/(PL) sampled every 1/(pad·PL), Δt·Δf = P/4. Grid: α ∈ [0,1) (or [−1,1)
+    conj), f ∈ [−½, ½) in Δf/2 steps. All of the record is used (`_fam_blocks`)."""
     Np = nchan
-    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block)
-    P, L, n_rows = meta["P"], meta["L"], meta["n_rows"]
+    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad)
+    P, L, M, n_rows = meta["P"], meta["L"], meta["M"], meta["n_rows"]
     Sg = torch.zeros(n_rows * 2 * Np, dtype=torch.complex64, device=x.device)
     Cg = torch.zeros_like(Sg)
     for Z, Cz, flats, okb in blocks:
         for flat in flats:
             Sg[flat[okb]], Cg[flat[okb]] = Z[okb], Cz[okb]
-    alpha, f = _fam_axes(Np, P, L, n_rows, conj)
+    alpha, f = _fam_axes(Np, M, L, n_rows, conj)
     return Plane(Sg.reshape(n_rows, 2 * Np), Cg.reshape(n_rows, 2 * Np), alpha[:, None], f[None, :],
                  conj, "fam", 1 / Np, 1 / (P * L), P * L, P / 4)
 
 
-def fam_image(x, nchan=64, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.0), profile_bins=2048,
-              frames_=None, window="hann", twin="hamming", n0=0, block=2048):
+@contract("fam_image", legacy=("conj", "rows", "cols", "alpha_range", "profile_bins", "frames_", "window",
+                               "twin", "n0", "block", "pad"))
+def fam_image(x, nchan=64, *, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.0), profile_bins=2048,
+              frames_=None, window="hann", twin="hamming", n0=0, block=2048, pad=2):
     """FAM pooled straight onto a display grid (max-pooling keeps peak heights), without ever
     materialising the full-resolution plane; pairs of half-bin columns are pooled together
     (cols = nchan by default). Returns dict(S, C (rows, cols) magnitudes; alpha, f centres;
@@ -261,16 +373,16 @@ def fam_image(x, nchan=64, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.
     Np = nchan
     cols = cols or Np
     lo, hi = alpha_range
-    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block)
-    P, L, n_rows = meta["P"], meta["L"], meta["n_rows"]
-    a_all, f_all = _fam_axes(Np, P, L, n_rows, conj)
+    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad)
+    P, L, M, n_rows = meta["P"], meta["L"], meta["M"], meta["n_rows"]
+    a_all, f_all = _fam_axes(Np, M, L, n_rows, conj)
     a_all, f_all = a_all.to(torch.float32).to(x.device), f_all.to(torch.float32).to(x.device)
     S_img = torch.zeros(rows * cols, device=x.device)
     C_img = torch.zeros(rows * cols, device=x.device)
     prof = torch.zeros(profile_bins, device=x.device)
-    k_all, l_all = _fam_index(Np, P, conj, x.device)[:2]
-    q_sum = torch.zeros(P // 2, device=x.device)            # per offset δ (row q): clipped Σ|C|², count
-    q_cnt = torch.zeros(P // 2, device=x.device)
+    k_all, l_all = (v.to(x.device) for v in torch.tril_indices(Np, Np))
+    q_sum = torch.zeros(M // 2, device=x.device)            # per offset δ (row q): clipped Σ|C|², count
+    q_cnt = torch.zeros(M // 2, device=x.device)
     self_sum = self_cnt = 0.0                                # conjugate k = l cells: X·X, twice the variance
     seen = 0
     for Z, Cz, flats, okb in blocks:
@@ -322,7 +434,8 @@ def fam_guide(img, pfa):
     return math.sqrt(g2)
 
 
-def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None, pad=1):
+@estimator("ssca", "plane", legacy=("conj", "window", "twin", "n0", "N", "pad"))
+def ssca(x, nchan=64, *, conj=False, window="hann", twin="hamming", n0=0, N=None, pad=2):
     """Strip Spectral Correlation Analyzer: each channel's complex demodulate X_k(n), at full rate,
     times x*(n) (or x(n)) at its window's centre, then one long FFT over n. Strip k covers
     α = f_k + q/N at f = f_k − α/2 for all q: the full plane at α-resolution 1/N with N/nchan
@@ -332,11 +445,14 @@ def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None, p
 
     `pad` zero-pads that FFT to pad·N, sampling α every 1/(pad·N) at the same resolution 1/N: a
     cycle frequency between grid lines is otherwise seen through the time window's scalloping
-    (Hamming: |S|² is 1.5 dB low half a cell off; 0.1 dB at pad = 2). The plane has pad·N rows."""
+    (Hamming: |S|² is 1.5 dB low half a cell off; 0.1 dB at pad = 2, the default). The plane has
+    pad·N rows. N is all of the record (`_smooth_len`: a multiple of nchan whose other factors are
+    2, 3, 5); the coherence divides by the PSD weighted over time as the strip is (g), at the exact
+    second component (`_psd_at`)."""
     Np, c = nchan, nchan // 2
     if len(x) < 2 * Np:
         raise ValueError(f"SSCA with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
-    N = N or 2 ** int(math.floor(math.log2(len(x) - Np)))
+    N = N or _smooth_len(len(x) - Np + 1, Np)
     M = pad * N
     seg = x[: N + Np - 1]
     X, fk, _ = stft(seg, Np, 1, window, n0=n0, absolute=True)
@@ -353,19 +469,17 @@ def ssca(x, nchan=64, conj=False, window="hann", twin="hamming", n0=0, N=None, p
     Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0) * ref / w[c]
     fk32 = fk.to(torch.float32).to(x.device)
     alpha = fk32[None, :] + (q.to(torch.float32) / M).to(x.device)[:, None]
-    f = fk32[None, :] - alpha / 2
-    S0 = (X.abs() ** 2).mean(0) / (w ** 2).sum()
+    alpha64 = fk.double().cpu()[None, :] + q.double()[:, None] / M                 # the plane's exact axes
+    f64 = fk.double().cpu()[None, :] - alpha64 / 2
+    S0 = (g[:, None] * X[:N].abs() ** 2).sum(0) / (w ** 2).sum()
     f2 = alpha - fk32[None, :] if conj else fk32[None, :] - alpha
-    # S0 at the second component, linearly interpolated between channel centres (periodic in f)
-    u = (f2 + 0.5) * Np
-    j0 = torch.floor(u).long()
-    frac = u - j0
-    S0f2 = S0[j0 % Np] * (1 - frac) + S0[(j0 + 1) % Np] * frac
-    C = _coherence(Z, S0[None, :], S0f2, 1e-4 * S0.max())
-    return Plane(Z, C, alpha, f, conj, "ssca", 1 / Np, 1 / N, N, N / Np)
+    at = _psd_at(S0, Np)
+    C = _coherence(Z, at(fk32)[None, :], at(f2), 1e-4 * S0.max())
+    return Plane(Z, C, alpha64, f64, conj, "ssca", 1 / Np, 1 / N, N, N / Np)
 
 
-def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0, equalise=True):
+@estimator("cms", "plane", legacy=("hop", "window", "twin", "n0", "equalise"), aliases={"nfft": "nchan"}, conj=False)
+def cms(x, nchan=128, *, hop=None, window="hann", twin="hann", n0=0, equalise=True):
     """Cyclic modulation spectrum (Antoni): Fourier transform over time of each band's squared
     envelope |X(t, f)|². Coherence normalisation by S⁰(f) gives Antoni's 'cyclic modulation
     coherence'. A band's envelope sees the feature at α through the window's power response,
@@ -373,6 +487,7 @@ def cms(x, nfft=128, hop=None, window="hann", twin="hann", n0=0, equalise=True):
     0.6 of a bin); `equalise` divides each α by |R_w(α)|/R_w(0) while that is at least ½ — this is
     Fast-SC's centre strip, equalised as there. Past that, about Δf/2, the CMS is attenuated and
     `fast_sc`, which adds the neighbouring strips, is the estimator."""
+    nfft = nchan
     hop = hop or nfft // 4
     X, f, starts = stft(x, nfft, hop, window, absolute=False)
     w = make_window(window, nfft, x.device)
@@ -424,7 +539,9 @@ def _fsc_pairs(Nw, conj, lo, hi):
     return torch.cat(k1), torch.cat(k2), pp
 
 
-def fast_sc(x, nchan=128, conj=False, hop=None, window="hann", alpha_range=None, pad=4, n0=0,
+@estimator("fast-sc", "plane", legacy=("conj", "hop", "window", "alpha_range", "pad", "n0", "twin", "alphas",
+                                       "equalise", "block"))
+def fast_sc(x, nchan=128, *, conj=False, hop=None, window="hann", alpha_range=None, pad=4, n0=0,
             twin="hamming", alphas=None, equalise=True, block=1024):
     """Fast Spectral Correlation (Antoni, Xin & Hamzaoui 2017): the (f, α) plane, strip by strip.
 
@@ -444,14 +561,15 @@ def fast_sc(x, nchan=128, conj=False, hop=None, window="hann", alpha_range=None,
     each) instead of the FFT grid; `equalise=False` returns the raw strips (for comparison)."""
     Nw = nchan
     R = hop or Nw // 4
-    assert R <= Nw, "the frame FFT must reach |δ| = Δf/2: hop ≤ nchan"
+    if R > Nw:
+        raise ValueError(f"the frame FFT must reach |δ| = Δf/2: hop ≤ nchan, not {R} > {Nw}")
     X, fk, starts = stft(x, Nw, R, window, n0=n0, absolute=True)
     I, dev = X.shape[0], x.device
     w = make_window(window, Nw, dev)
     w2 = (w ** 2).sum()
     g = make_window(twin, I, dev)
     g = g / g.sum()
-    S0 = (X.abs() ** 2).mean(0) / w2                                   # Welch PSD at channel centres
+    S0 = (g[:, None] * X.abs() ** 2).sum(0) / w2       # Welch PSD at channel centres, weighted as the strips are
     w64sq = w.cpu().double() ** 2
     Rw = lambda d: (w64sq[None, :] * cis_cycles(d[:, None] * torch.arange(Nw, dtype=torch.float64))).sum(1)
 
@@ -494,10 +612,35 @@ def fast_sc(x, nchan=128, conj=False, hop=None, window="hann", alpha_range=None,
     A32, F32 = alpha.to(torch.float32).to(dev), f.to(torch.float32).to(dev)
     f2 = A32 / 2 - F32 if conj else F32 - A32 / 2
 
-    def S0_at(fr):                                                     # periodic linear interpolation
-        u = (fr + 0.5) * Nw
-        j0 = torch.floor(u).long()
-        t = u - j0
-        return S0[j0 % Nw] * (1 - t) + S0[(j0 + 1) % Nw] * t
+    S0_at = _psd_at(S0, Nw)                                    # at the exact components
     C = _coherence(S, S0_at(F32 + A32 / 2), S0_at(f2), 1e-4 * S0.max())
-    return Plane(S, C, A32, F32, conj, "fast-sc", 1 / Nw, 1 / (I * R), I * R, I * R / Nw)
+    return Plane(S, C, alpha, f, conj, "fast-sc", 1 / Nw, 1 / (I * R), I * R, I * R / Nw)
+
+
+@contract("fast_sc_image", legacy=("conj", "rows", "cols", "alpha_range", "profile_bins", "n0", "pad"))
+def fast_sc_image(x, nchan=128, *, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.0), profile_bins=2048,
+                  n0=0, pad=2):
+    """Fast-SC on a display grid, as `fam_image` gives the FAM: dict(S, C (rows, cols) magnitudes;
+    alpha, f centres; profile = max_f |C| per α-bin; null = what `fast_sc_guide` needs)."""
+    pl = fast_sc(x, nchan, conj=conj, alpha_range=alpha_range, pad=pad, n0=n0)
+    cols = cols or nchan
+    lo, hi = alpha_range
+    centres = lambda n, a, b: a + (torch.arange(n, dtype=torch.float64) + 0.5) * (b - a) / n
+    return dict(S=pl.image(rows, cols, alpha_range, "S"), C=pl.image(rows, cols, alpha_range, "C"),
+                alpha=centres(rows, lo, hi), f=centres(cols, -0.5, 0.5),
+                profile=pl.profile("C", alpha_range, bins=profile_bins)[1],
+                profile_alpha=centres(profile_bins, lo, hi), df=pl.df, dalpha=pl.dalpha, dt=pl.dt, K=pl.K,
+                null=dict(median=float((pl.C.abs() ** 2).median(dim=1).values.max()), cells=pl.C.numel()))
+
+
+def fast_sc_guide(img, pfa):
+    """The H₀ level of a Fast-SC coherence image for overall false-alarm probability `pfa`: each
+    strip offset δ has its own null level (the equalisation lifts strip edges), and the largest
+    per-δ median of |C|² estimates it (features are sparse); |C|² is exponential above it, and
+    Bonferroni counts every cell."""
+    n = img["null"]
+    return math.sqrt(n["median"] / math.log(2) * math.log(n["cells"] / pfa))
+
+
+attach("fam", image=fam_image, guide=fam_guide)
+attach("fast-sc", image=fast_sc_image, guide=fast_sc_guide)

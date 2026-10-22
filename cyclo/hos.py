@@ -15,6 +15,7 @@ from functools import lru_cache
 import torch
 
 from ._util import cis_cycles
+from .registry import estimator
 
 
 @lru_cache(maxsize=None)
@@ -91,7 +92,8 @@ def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: floa
     return out
 
 
-def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)),
+@estimator("cyclic_cumulants", "moments", legacy=("harmonics", "zero_mean", "n0"))
+def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), *,
                      harmonics: int = 3, zero_mean: bool = True, n0: int = 0) -> dict:
     """Zero-lag cyclic cumulants C_x^α(n,m) at α = (n−2m)f₀ + h·rate, |h| ≤ harmonics.
 

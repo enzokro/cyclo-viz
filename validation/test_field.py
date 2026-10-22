@@ -40,15 +40,15 @@ def test_calibration():
 
 def test_placement():
     """Every full-plane estimator here puts each feature on its own α line, on and off the grid,
-    within 0.15 dB on it and 0.3 dB off it (the SSCA without padding: its window's scalloping,
-    −0.3 to −0.9 dB). libcsp's FAM books every cycle frequency one line high (two, off the grid:
-    its strips keep ±1/N′, twice the standard, and its α axis uses the padded length)."""
+    within 0.15 dB on it and 0.3 dB off it (the SSCA without padding, pad = 1: its window's
+    scalloping, −0.3 to −0.9 dB). libcsp's FAM books every cycle frequency one line high (two, off
+    the grid: its strips keep ±1/N′, twice the standard, and its α axis uses the padded length)."""
     for grid, conj, who, est, off, lev in field.placement():
         if who == "cyclo":
             assert off == 0, (grid, conj, est)
             if grid == "on grid":
                 assert abs(lev) <= 0.15, (grid, conj, est, lev)
-            elif est == "SSCA (N′ = 64)":
+            elif est == "SSCA (N′ = 64, pad 1)":
                 assert -0.9 <= lev <= -0.3, (grid, conj, est, lev)
             else:
                 assert abs(lev) <= 0.3, (grid, conj, est, lev)
@@ -72,15 +72,21 @@ def test_single_alpha_estimators():
 
 def test_coherence():
     """A coherence is at most 1: on noise every estimator's is, except PySDR's COH (thousands — it
-    divides by √(X(f+α/2)·X(f−α/2)), the raw transform, not the PSDs). In the band of rect BPSK
-    our FSM and TSM match the theory's coherence within 0.02 on and off the grid, our SSCA on it."""
-    for grid, who, est, mx, med, th in field.coherence():
+    divides by √(X(f+α/2)·X(f−α/2)), the raw transform, not the PSDs). In the band of rect BPSK our
+    FSM and TSM match the theory's coherence within 0.02 on and off the grid; our TSM and SSCA match
+    what their own kernels converge to (`theory.expected_coherence`) within 0.02, the SSCA's
+    distance from the pointwise theory beyond that being its resolution (N′ = 64). (Unpadded, off
+    the grid, the SSCA's α line is also scalloped by its time window: 0.75 against 0.85, which is
+    why pad = 2 is the default.)"""
+    for grid, who, est, mx, med, th, res in field.coherence():
         if who == "PySDR":
             assert mx > 100, (grid, mx)
             continue
         assert mx <= 1.0, (grid, who, est, mx)
-        if who == "cyclo" and (not est.startswith("SSCA") or grid == "on grid"):
+        if who == "cyclo" and not est.startswith("SSCA"):
             assert abs(med - th) <= 0.02, (grid, est, med, th)
+        if res is not None and not (est.endswith("pad 1)") and grid == "off grid"):
+            assert abs(med - res) <= 0.02, (grid, est, med, res)
 
 
 def test_white_noise_reports():

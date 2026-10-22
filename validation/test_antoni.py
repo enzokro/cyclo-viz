@@ -44,10 +44,19 @@ def test_fast_sc_planes():
     theory. Fast_SC reads Antoni's own demo's 2f₀ 1.6 dB low (its α grid, 1/(N − Nw + R), is not
     tapered over frames, and 2f₀ falls 0.4 of a cell off it), where ours matches the theory's
     coherence within 0.02. Its plane, positive f only, has no cells for a real carrier's 2f_c
-    feature, which correlates +f_c with −f_c."""
-    for scene, a, who, est, line, lev, coh, th in antoni.planes():
+    feature, which correlates +f_c with −f_c.
+
+    Coherence on a steep spectrum: ours is within 0.02 of what a strip of 128 channels converges
+    to (`theory.expected_coherence`) at every feature; the rest of its distance from the pointwise
+    theory (0.04–0.08 on rect BPSK's 1/T) is that resolution's, not a bias. Fast_SC matches its
+    resolution on the grid, and off it reads 0.05 above it: nearer the pointwise theory, by errors
+    that cancel."""
+    for scene, a, who, est, line, lev, coh, th, res in antoni.planes():
         if who == "cyclo":
             assert line == 0 and abs(lev) <= 0.15, (scene, a, lev)
+            assert abs(coh - res) <= 0.02, (scene, a, coh, res)
+        if who == "Antoni" and scene.startswith("real") and coh is not None:
+            assert (coh - res > 0.04) if "off" in scene else abs(coh - res) <= 0.02, (scene, a, coh, res)
         if "BPSK" in scene and a > 0.25:
             assert (lev is None) == (who == "Antoni"), (scene, a, who)
         if scene.startswith("vibration") and a == 0.02:
@@ -66,12 +75,14 @@ def test_welch_agrees():
 
 
 def test_error_bars():
-    """CPS_W's variance-reduction factor and ours (`scf.welch_variance`) predict each cell's spread
-    over 16 records at an α with no feature to within 5%, alike; at rect BPSK's 1/T both
-    underestimate it by its fourth-order part, alike (+7%)."""
+    """CPS_W's variance-reduction factor and ours (`scf.welch_variance`) are the same factor: on the
+    same 16 records they predict each cell's spread alike, within 0.03, at an α with no feature and
+    at rect BPSK's 1/T. The absolute level over 16 records is only good to about ±0.1 (blocks of 16
+    range 0.79–1.13; over 192 records the Gaussian factor reads 0.96 and 0.94, overstating a
+    sub-Gaussian PSK's spread: tests/test_theory.py)."""
     rows = {(who, a): r for who, _, a, r in antoni.error_bars()}
     for (who, a), r in rows.items():
-        assert (0.93 <= r <= 1.05) if a == 0.2 else (1.0 <= r <= 1.15), (who, a, r)
+        assert 0.8 <= r <= 1.2, (who, a, r)
     assert abs(rows["Antoni", 0.2] - rows["cyclo", 0.2]) < 0.03
     assert abs(rows["Antoni", 0.125] - rows["cyclo", 0.125]) < 0.03
 

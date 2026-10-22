@@ -88,7 +88,8 @@ class Walk:
     are i.i.d. fair ±1 and any window is consistent with every other. W must be ≥ 3."""
 
     def __init__(self, W: int, seed: int, key: int, D: int = 48):
-        assert W >= 3
+        if W < 3:
+            raise ValueError(f"the walk's modulus must be at least 3, not {W}")
         self.W, self.seed, self.key, self.D = W, seed, key, D
         j = torch.arange(W, dtype=torch.float64)
         v = torch.arange(W, dtype=torch.float64)
@@ -100,7 +101,7 @@ class Walk:
             return (cn[:, None] * E).sum(0).real.clamp(min=0) / W
         self._cdf = {}
         for lvl in range(1, D + 1):
-            Ph, P = law(1 << (lvl - 1)), law(1 << lvl)
+            Ph = law(1 << (lvl - 1))
             V, U = v.long()[:, None], v.long()[None, :]                       # rows: parent, cols: left
             joint = Ph[U] * Ph[(V - U) % W]                                   # P_n(u)·P_n(v − u)
             cond = joint / joint.sum(1, keepdim=True).clamp(min=1e-300)

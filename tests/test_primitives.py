@@ -121,3 +121,34 @@ def test_numeric_spectra_match_closed_forms():
         f = torch.linspace(-0.9 * 32 / T, 0.9 * 32 / T, 4001, dtype=torch.float64)
         ex = p.freq(f)
         assert float((numeric_ft(p)(f) - ex).abs().max() / ex.abs().max()) < 1e-4, T
+
+
+def test_frequency_smoothing_matches_theory():
+    """scf_fsm, the cyclic periodogram smoothed over Δf: unit white noise reads 1 within 2%, and
+    rect BPSK's 1/T feature reads the theory within 0.3 dB in its band (Δf = 1/256 is far finer
+    than the feature's sinc² shape), its coherence never above 1."""
+    g = torch.Generator().manual_seed(4)
+    w = torch.complex(torch.randn(1 << 16, generator=g), torch.randn(1 << 16, generator=g)) / math.sqrt(2)
+    f, S, C = cyclo.scf_fsm(w, 0.0, df=1 / 256)
+    assert abs(float(S.real.median()) - 1) < 0.02
+    x = cyclo.build({"seed": 2, "noise_db": -10, "sources": [{"type": "linear", "constellation": "bpsk",
+                                                               "rate": 0.1, "carrier": 0.05, "pulse": "rect"}]})
+    f, S, C = cyclo.scf_fsm(x.render(1 << 16), 0.1, df=1 / 256)
+    th = cyclo.theory.features(x, f.double(), False, (0.1 - 1e-9, 0.1 + 1e-9), min_strength=0)[0].S.abs()
+    band = th > 0.5 * th.max()
+    assert abs(10 * math.log10(float((S.abs()[band] / th[band]).median()))) < 0.3
+    assert float(C.abs().max()) <= 1.0 + 1e-6
+
+
+def test_time_varying_autocorrelation_is_synthesised_from_the_cyclic_one():
+    """tv_autocorr is the Fourier series R(t, τ) = Σ_α R^α(τ)·e^{i2παt}. For x = a(t)·cos(2πf₀t)
+    with white a, R(t, 0) = cos²(2πf₀t): cycle frequencies 0 and ±2f₀ (1/2, 1/4, 1/4)."""
+    g = torch.Generator().manual_seed(5)
+    n = 1 << 17
+    t = torch.arange(n, dtype=torch.float64)
+    x = (torch.randn(n, generator=g, dtype=torch.float64) * torch.cos(2 * math.pi * 0.05 * t)).to(torch.complex64)
+    alphas = [-0.1, 0.0, 0.1]
+    R = cyclo.cyclic_autocorrelation(x, alphas, torch.tensor([0]))
+    tt = torch.arange(40, dtype=torch.float64)
+    synth = cyclo.tv_autocorr(R, alphas, torch.tensor([0]), tt)[:, 0].real
+    assert torch.allclose(synth.double(), torch.cos(2 * math.pi * 0.05 * tt) ** 2, atol=0.02)

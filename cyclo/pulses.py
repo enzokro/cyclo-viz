@@ -12,11 +12,7 @@ import math
 
 import torch
 
-from ._util import TAU
-
-
-def _f64(t):
-    return torch.as_tensor(t, dtype=torch.float64)
+from ._util import TAU, f64 as _f64
 
 
 def _taper(x: torch.Tensor, span: float, frac: float = 0.3) -> torch.Tensor:

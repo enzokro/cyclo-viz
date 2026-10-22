@@ -17,7 +17,8 @@ def test_standardised_statistic_is_exp1_under_h0(kind, conj):
     else:
         s = cyclo.build({"seed": 1, "noise_db": -20, "sources": [{"type": "noise_band", "center": 0.1, "bandwidth": 0.3}]}).render(1 << 16)
     pl = cyclo.ssca(s, 64, conj=conj)
-    V = null_variance(s, 64, pl.S.shape[0], conj)
+    N = round(pl.dt)
+    V = null_variance(s, 64, N, conj, pad=pl.S.shape[0] // N)
     T = (pl.S.abs() ** 2 / V.clamp(min=1e-6 * float(V.max())))
     m = (pl.alpha.abs() > 0.002) & (pl.alpha.abs() < 0.97)
     T = T[m]
@@ -133,3 +134,54 @@ def test_no_copies_from_the_nyquist_edge():
                                                                "rate": 0.125, "carrier": 0.4, "rolloff": 0.5}]})
     dets, *_ = cyclo.search(x.render((1 << 16) + 256), 64, conj=True)
     assert sorted(round(d.alpha, 4) for d in dets) == [0.675, 0.8, 0.925]
+
+
+def test_every_feature_over_the_threshold_is_reported():
+    """Two overlapping rect BPSK (April, 1991; Markowski's mksig demo) have some 60 conjugate cycle
+    frequencies over the threshold. A cap of 24 once kept the most coherent and dropped 2f₂ − 1/T₂,
+    theory's third strongest (coherence 0.69: the other signal's PSD overlaps it). All are reported,
+    all are true, and confirming them at p_fa over the peaks keeps the heavy-tailed scenes clean."""
+    x = cyclo.build({"seed": 0, "noise_db": -7, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 1 / 16, "carrier": 3.3 / 32, "pulse": "rect"},
+        {"type": "linear", "constellation": "bpsk", "rate": 1 / 32, "carrier": 4 / 32, "pulse": "rect"}]}).render(64000)
+    dets, *_ = cyclo.search(x, conj=True)
+    tol = 3 / (1 << 15)
+    wrap = lambda v: (v + 0.5) % 1 - 0.5
+    true = lambda a: any(abs(wrap((a - 2 * fc) / r - round((a - 2 * fc) / r))) * r < tol
+                         for r, fc in ((1 / 16, 3.3 / 32), (1 / 32, 4 / 32)))
+    assert len(dets) > 40 and all(true(d.alpha) for d in dets)
+    assert any(abs(d.alpha - 0.21875) < tol for d in dets)
+
+
+def test_detection_f_is_where_the_feature_is_strongest():
+    """A sampled signal's S^α(f) repeats on the lines α ± 1 (S^(α±1)(g) = S^α(g ± ½)), and an α line
+    covers only an arc 1 − |α| of f: at α = 0.9 rect BPSK's is all sinc² tail. Each detection's f
+    is the strongest significant cell on its line and its aliases, so theory's |S^α| there is
+    within 10% of its peak over f, for every feature, both planes (it was 1–2% at high |α|)."""
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05, "pulse": "rect"}]})
+    s = x.render(1 << 16)
+    f = torch.linspace(-0.5, 0.5, 4097, dtype=torch.float64)[:-1]
+    for conj in (False, True):
+        dets, *_ = cyclo.search(s, conj=conj)
+        assert len(dets) >= 8
+        for d in dets:
+            ft = theory.features(x, f, conj, (d.alpha - 4 / 65536, d.alpha + 4 / 65536), min_strength=0)[0]
+            S = ft.S.abs()
+            assert float(S[int(round((d.f + 0.5) * len(f))) % len(f)]) >= 0.9 * float(S.max()), (conj, d)
+
+
+def test_lag_search_sees_past_a_spectral_line():
+    """A tone keeps R⁰(τ) from decaying, so no lag was past the main lobe and OFDM's prefix went
+    unseen (DVB-T's continual pilots would hide it). The signal's own sine waves are subtracted
+    first, as first-order moments are before a cumulant: τ = T_u and its lines k/(T_u + T_cp) come
+    back at any tone level, and a tone alone still reports nothing."""
+    for lvl in (-10, 0):
+        s = cyclo.build({"seed": 2, "noise_db": -10, "sources": [
+            {"type": "ofdm", "subcarriers": 32, "spacing": 1 / 64, "cp": 0.25},
+            {"type": "tone", "freq": 0.21, "power_db": lvl}]}).render(1 << 16)
+        found = cyclo.detect.lag_search(s)
+        assert found and all(t == 64 for t, _ in found)
+        assert all(abs(abs(l.freq) * 80 - round(abs(l.freq) * 80)) < 0.01 for _, l in found)
+    tone = cyclo.build({"seed": 3, "noise_db": -10, "sources": [{"type": "tone", "freq": 0.21, "power_db": 0}]})
+    assert cyclo.detect.lag_search(tone.render(1 << 16)) == []

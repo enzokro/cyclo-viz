@@ -221,9 +221,10 @@ def test_fam_guide_is_calibrated(conj):
     rng = (-0.5, 0.5) if conj else (0.0, 0.5)
     for seed in range(4):
         x = cyclo.build({"seed": seed, "noise_db": -20, "sources": [{"type": "noise_band", "center": 0.1, "bandwidth": 0.3}]})
-        img = cyclo.scf.fam_image(x.render(1 << 16), 128, conj, 256, 128, rng)
+        img = cyclo.scf.fam_image(x.render(1 << 16), 128, conj=conj, rows=256, cols=128, alpha_range=rng)
         a = img["profile_alpha"]
         top = float(img["profile"][(a.abs() > 4e-4).to(img["profile"].device)].max())
         assert 0.6 < top / cyclo.scf.fam_guide(img, 1e-3) < 1.0, (seed, top / cyclo.scf.fam_guide(img, 1e-3))
-    img = cyclo.scf.fam_image(cyclo.build(scene("bpsk-rrc")).render(1 << 16), 128, conj, 256, 128, rng)
+    img = cyclo.scf.fam_image(cyclo.build(scene("bpsk-rrc")).render(1 << 16), 128, conj=conj, rows=256, cols=128,
+                                  alpha_range=rng)
     assert float(img["profile"].max()) > 2 * cyclo.scf.fam_guide(img, 1e-3)

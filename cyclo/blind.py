@@ -32,14 +32,11 @@ import math
 import numpy as np
 import torch
 
-from ._util import ramp
-from .caf import caf, find_lines
+from ._util import as_signal, ramp
+from .caf import caf, find_lines, ml_frequency
 from .detect import lag_search, search
 from .hos import cyclic_cumulants
 from .spectral import psd
-
-GOLD = (math.sqrt(5) - 1) / 2
-
 
 def band(x: torch.Tensor, nfft: int = 256, above_db: float = 3.0):
     """The occupied band: Welch PSD bins more than `above_db` over the noise floor (the mean of
@@ -67,35 +64,6 @@ def bandpass(x: torch.Tensor, f: torch.Tensor, mask: torch.Tensor, centre: float
     at = lambda g: mask[torch.round((g + 0.5) * n).long() % n]
     keep = at(fb) if centre is None else at(fb) | at(2 * centre - fb)
     return torch.fft.ifft(torch.fft.fft(x) * keep.to(x.device))
-
-
-def ml_frequency(z: torch.Tensor, f0: float, half_width: float, tol: float = 1e-4):
-    """argmax_f Σ_rows |Σ_t z[row, t]·e^{−i2πft}|² on [f0 − w, f0 + w]: a grid at a quarter of
-    the 1/N main-lobe width, then golden-section inside the best cell. Rows (several lag
-    products) add incoherently; their common frequency is the one being estimated."""
-    Z = np.atleast_2d(z.detach().cpu().numpy().astype(np.complex128))
-    N = Z.shape[-1]
-    t = np.arange(N, dtype=np.float64)
-
-    def power(fr):
-        e = np.exp(-2j * np.pi * np.mod(fr * t, 1.0))
-        return float((np.abs(Z @ e) ** 2).sum())
-    step = 0.25 / N
-    grid = f0 + step * np.arange(-math.ceil(half_width / step), math.ceil(half_width / step) + 1)
-    best = grid[int(np.argmax([power(g) for g in grid]))]
-    a, b = best - step, best + step
-    c, d = b - GOLD * (b - a), a + GOLD * (b - a)
-    pc, pd = power(c), power(d)
-    while b - a > tol / N:
-        if pc > pd:
-            b, d, pd = d, c, pc
-            c = b - GOLD * (b - a)
-            pc = power(c)
-        else:
-            a, c, pc = c, d, pd
-            d = a + GOLD * (b - a)
-            pd = power(d)
-    return float(a + b) / 2
 
 
 def _prepared(x, filtered):
@@ -211,7 +179,9 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
       non-conjugate  the cycle frequencies themselves, read through the band (`unaliased`). A
                      family's fundamental is the smallest detection its strongest member is a
                      multiple of (≤ 12: read up to α = 1, a rect pulse at 1/T = 0.1 shows nine
-                     harmonics of nearly equal coherence) — or, for a waveform that repeats whole
+                     harmonics of nearly equal coherence), if at least half of that comb's
+                     multiples are detections (with every peak over the threshold reported, GSM's
+                     TDMA lines include one at its symbol rate / 12) — or, for a waveform that repeats whole
                      (identical pulses: every harmonic is there, all of coherence ≈ 1, so the
                      strongest may be any, Spooner's chirp train's 573rd), its repetition rate in
                      the lag domain (`lag_period`), when the strongest is a multiple of it and the
@@ -225,16 +195,22 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
                      OFDM's cyclic prefix, spread too thin over the (f, α) plane."""
     xb, _, cut = _prepared(x, filtered)
     seg = xb[: min(coarse, len(xb))]
+    raw = as_signal(x)[: len(seg)]       # the lag domain takes the record unfiltered: an LTI filter moves
+                                         # no cycle frequency, and an FFT mask a few bins wide (a tone's
+                                         # band) leaves a sliver of noise and numerical dust whose lag
+                                         # products read as lines once the tone itself is subtracted
     tol = 3 / len(seg)
     dets, alpha, prof, th = search(seg, nchan, conj=False, pfa=pfa)
     nc = [a for a, _ in sorted(((unaliased(d.alpha, d.f, False, cut), d.strength) for d in dets),
                                key=lambda ad: -ad[1]) if a > tol]
     out, fund = [], []
-    R = lag_period(lag_search(seg, pfa=pfa), tol) if nc else None
+    R = lag_period(lag_search(raw, pfa=pfa), tol) if nc else None
     for top in nc:
         if any(abs(top / F - round(top / F)) * F < round(top / F) * tol for F in fund):
             continue                                 # a harmonic of a family already found
-        m = max([k for a in nc for k in [round(top / a)] if 1 < k <= 12 and abs(top - k * a) < k * tol], default=1)
+        comb = lambda R, K: sum(any(abs(a - j * R) < j * tol for a in nc) for j in range(1, K + 1)) >= K / 2
+        m = max([k for a in nc for k in [round(top / a)] if 1 < k <= 12 and abs(top - k * a) < k * tol
+                 and comb(top / k, k)], default=1)          # a fundamental has its comb, not one line
         if R:                                        # a repetition rate it is a multiple of, and m is too
             a = _refine(xb, top, False, len(seg), lags, 1 / top)
             K = round(a / R)
@@ -254,7 +230,7 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
         if abs(a2 - a1) > tol:
             r1, r2 = (_refine(xb, a, True, len(seg), lags, 1 / abs(a2 - a1)) for a in (a1, a2))
             return [abs(r2 - r1)]
-    found = lag_search(seg, pfa=pfa)
+    found = lag_search(raw, pfa=pfa)
     if not found:
         return []
     tau, top = found[0]
@@ -501,6 +477,109 @@ def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int =
     s = signals[0]
     return dict(rate=s["rate"], f0=s["f0"], order=s["order"], rates=rates, carrier_stat=s["carrier_stat"],
                 signals=signals)
+
+
+def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: float = 1e-3, most: int = 4) -> list:
+    """Further signals the data suggest beyond `estimates`' (which lists only what it can prove: one
+    signal, or a proven mixture of two of one order): hypotheses with their evidence, never used to
+    name a detection. [dict(f0, order, rate, carrier_stat, why)].
+
+    A candidate is a significant line of some xⁿ that no listed signal explains: not on any one's
+    lattice (its n/m-th harmonic, (n/m)·c + kR/2, or n·f₀ + kR/2) nor a cross term p·c_s + q·c_t of
+    two. It is a new signal's own line at order n (`why` 'own'), or the cross term of a listed
+    signal's line with a new one's at a lower order k (BPSK beside QPSK: QPSK's x⁴ line is buried
+    in BPSK's x⁴ self-noise, but x⁸ holds C(8,4)·x_b⁴x_q⁴ at their sum; then the new signal's own
+    line must show at x^k at the single-bin level). Either way it needs its own rate lattice: a
+    line of x^k, or at k = 2 a conjugate feature, at c' ± R′ or ± 3R′ for an R′ = m·R (R a family,
+    m ≤ 4) that is neither a listed signal's rate nor in integer ratio with one. It is centred on
+    the strongest line of its lattice within ±2.5R′ by power (a PAM's |∫pⁿe^{−i2πkt/T}| peaks at
+    k = 0), or between two equal ones R′ apart (the offset family).
+
+    Measured: a second BPSK or QPSK 3 or 6 dB down, and QPSK beside BPSK, are found with their
+    carriers and rates; 42 of Spooner's 43 signals and captures get none. GSM's capture gets two
+    (x² lines at 0.0256 and −0.0551, claiming the families 0.0022 and 0.0455): its TDMA framing makes
+    lines of other periodicities on combs of their own, and no test on lines alone tells them
+    from a weaker signal's. So these are candidates, to be looked at."""
+    est = est or estimates(x, nchan, pfa)
+    rates = est["rates"]
+    sig = [dict(s) for s in est["signals"]]
+    if not sig or not rates:
+        return []
+    cars, lines = _carriers(x, rates, (2, 4, 8), 1e-4, True, 1e-6, None)
+    _, centre, strong, N = _order_lines(x, (2, 4, 8), 1e-4, True, 1e-6, None)
+    tol = 4 / N
+    for s, (_, m, _, c) in zip(sig, cars):
+        s["c"], s["m"] = c, m
+    xb, _, cut = _prepared(x, True)
+    seg = xb[: min(1 << 15, len(xb))]
+    conj = [unaliased(d.alpha, d.f, True, cut) for d in search(seg, nchan, conj=True, pfa=pfa)[0]]
+    ctol = max(tol, 3 / len(seg))
+    n_listed = len(sig)
+
+    def own_rate(at, c):
+        "The finest R′ = m·R, apart from every listed signal's rate, with a line at c ± R′ or c ± 3R′."
+        taken = [s["rate"] for s in sig if s.get("rate")]
+
+        def commensurate(r, t):
+            q = max(r, t) / min(r, t)
+            return abs(q - round(q)) * min(r, t) < max(ctol, min(r, t) / 40)
+        for r in sorted({k * R for R in rates for k in range(1, 5)}):
+            if any(commensurate(r, t) for t in taken):
+                continue
+            if any(abs(_wrap(a - c - sg * kk * r)) < ctol for a in at for sg in (1, -1) for kk in (1, 3)):
+                return r
+        return None
+
+    def explained(f, n):
+        for s in sig:
+            base = (n // s["m"]) * s["c"] if n % s["m"] == 0 else n * s["f0"]
+            if not _apart(f, base, rates, tol) or not _apart(f, n * s["f0"], rates, tol):
+                return True
+        for s, t in itertools.combinations(sig, 2):
+            for p in range(1, n // s["m"] + 1):
+                for q in range(1, n // t["m"] + 1):
+                    if p * s["m"] + q * t["m"] == n and not _apart(f, p * s["c"] + q * t["c"], rates, tol):
+                        return True
+        return False
+
+    for n in sorted(lines):
+        _, ls = lines[n]
+        for l in [l for l in ls if l.stat > strong]:
+            if len(sig) >= most or explained(l.freq, n):
+                continue
+            hyps = [(l.freq, n, "own")]
+            for i, s in enumerate(sig):
+                for p in range(1, n // s["m"]):
+                    k = n - p * s["m"]
+                    if k in (2, 4, 8):
+                        hyps.append((_wrap(l.freq - p * s["c"]), k, f"cross term with #{i + 1}"))
+            got = None
+            for c, k, why in sorted(hyps, key=lambda h: h[1]):          # the lowest order first
+                own = [a.freq for a in lines[k][1]] if k in lines else []
+                at = own + (conj if k == 2 else [])
+                if why != "own":
+                    if not any(abs(_wrap(a - c)) < ctol for a in own):
+                        continue                                       # its own line must show at x^k
+                    at = at + [_wrap(a.freq - l.freq + c) for a in ls]  # and its sidebands ride on l
+                r = own_rate(at, c)
+                if r:
+                    got = (c, k, r, why)
+                    break
+            if not got:
+                continue
+            c, k, r, why = got
+            if k in lines:                                             # centre it on its own lattice
+                group = [a for a in lines[k][1] if not _apart(a.freq, c, [r], tol) and not explained(a.freq, k)
+                         and abs(_wrap(a.freq - c)) <= 2.5 * r]
+                if group:
+                    g = sorted(group, key=lambda a: -abs(a.amp) ** 2)
+                    c = g[0].freq
+                    if len(g) > 1 and abs(g[1].amp) ** 2 > abs(g[0].amp) ** 2 / 2 \
+                            and abs(abs(_wrap(g[1].freq - c)) - r) < max(ctol, r / 40):
+                        c = _wrap(c + _wrap(g[1].freq - c) / 2)
+            f0 = min((_wrap((c + j) / k) for j in range(k)), key=lambda v: abs(_wrap(v - centre)))
+            sig.append(dict(f0=f0, order=k, rate=r, carrier_stat=l.stat, c=c, m=k, why=why))
+    return [{k: v for k, v in s.items() if k not in ("c", "m")} for s in sig[n_listed:]]
 
 
 def blind_cumulants(x: torch.Tensor, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), harmonics: int = 2,

@@ -6,6 +6,7 @@
   verification()  his theory and FSM estimates for rect BPSK (T₀ = 10, f_c = 0.05) against our
                   theory of the sampled signal and the continuous-time formula
   our_fsm()       our FSM with his settings on our rendering of his signal: the level offset per α
+  fsm_mechanism() his FSM as his post describes it, on our rendering: it reproduces his α-dependence
   gallery()       blind rate and carrier for the 36 textbook signals, against what is stated
   captures()      blind rates of the 7 captured signals, against their standards' published rates
 
@@ -110,6 +111,56 @@ def our_fsm(seeds: int = 4):
             for k, v in out.items()}
 
 
+def his_fsm(x, alpha: float, conj: bool = False, width: float = WIDTH):
+    """His FSM as his post on it describes it (CSP Blog, "CSP Estimators: The Frequency-Smoothing
+    Method", 2015): the record zero-padded "by a factor of two" and transformed; X(f + α/2) and
+    X(f − α/2) (conjugate: X(α/2 − f)) taken by whole bins of 1/(2N), "only by multiples of the
+    discrete frequency", their separation α·2N rounded down; the cyclic periodogram over N; a
+    unit-area rectangle of width `width`. Returns (f, Ŝ) on f = −½ … ½ − 1/(2N)."""
+    x = np.asarray(x, dtype=complex)
+    N = len(x)
+    M = 2 * N
+    X = np.fft.fft(x, M)
+    k = np.arange(M)
+    tot = int(np.floor(alpha * M))
+    a1, a2 = tot // 2, tot - tot // 2
+    I = np.fft.fftshift(X[(k + a1) % M] * (X[(a2 - k) % M] if conj else np.conj(X[(k - a2) % M])) / N)
+    W = int(round(width * M))
+    return (k - M // 2) / M, _smooth(I.real, W) + 1j * _smooth(I.imag, W)
+
+
+@functools.cache
+def fsm_mechanism(seeds: int = 3):
+    """{feature: (his published loss, his FSM as described run on our rendering, the same with exact
+    shifts)}: dB against our smoothed sampled theory, by `verification`'s metric, the first two as
+    losses from each one's own baseline (his published PSD offset; the exact-shift estimate on our
+    rendering of his signal). His FSM
+    evaluates each feature at the whole-bin separation (a₁ + a₂)/(2N), up to one bin short of α,
+    attenuating it by sinc(N·miss); at N = 2^16 and α = 0.1k that miss is 0.1k bins of 1/N, which
+    looks like a level growing as α²."""
+    pub = {name: fits["ours, sampled"][0] for name, fits in verification()}
+    N = 65536
+    f = torch.tensor((np.arange(2 * N) - N) / (2 * N), dtype=torch.float64)
+    W = int(round(WIDTH * 2 * N))
+    x0 = cyclo.build(SIGNAL)
+    out = {}
+    for name, a, conj, *_ in FEATURES[1:]:
+        th = _db(_smooth(_ours(x0, f, a, conj, 1), W))
+        dom = np.abs(f.numpy()) + abs(a) / 2 <= 0.45
+        sims = {"his": [], "exact": []}
+        for seed in range(seeds):
+            s = cyclo.build({**SIGNAL, "seed": seed}).render(N).numpy().astype(complex)
+            _, his = his_fsm(s, a, conj)
+            sims["his"].append(_fit(th[dom], _db(np.abs(his))[dom])[0])
+            g, S, _ = cyclo.scf_fsm(torch.tensor(s, dtype=torch.complex64), a, df=WIDTH, conj=conj, window="rect",
+                                    points=2 * N)
+            ex = np.interp(f.numpy(), g.numpy(), np.abs(S.numpy()), period=1.0)
+            sims["exact"].append(_fit(th[dom], _db(ex)[dom])[0])
+        ex = float(np.mean(sims["exact"]))
+        out[name] = (pub[name] - pub["PSD"], float(np.mean(sims["his"])) - ex, ex)
+    return out
+
+
 # --- the gallery: what is stated, translated into this toolbox's conventions ------------------
 DIGITAL = ["16qam", "16qamrect", "2fsk", "4fsk", "8psk", "8pskrect", "bpsk", "bpsk_man", "bpsk_man_bl", "bpskrect",
            "cpm", "dqpsk", "dqpskrect", "gmsk", "msk", "ook", "ookrect", "qpsk", "qpsk_man", "qpsk_man_bl", "qpskrect"]
@@ -194,6 +245,12 @@ def main():
     print("|---|---|---|")
     for name, (off, sd, shape) in our_fsm().items():
         print(f"| {name} | {off:+.3f} ± {sd:.3f} | {shape:.3f} |")
+    print("\n## Why his FSM's level grows with α: his estimator as his post describes it, on our rendering (dB)\n")
+    print("Whole-bin shifts of a 2×-padded transform, the separation α·2N rounded down; losses from each one's α = 0.\n")
+    print("| feature | his published loss | his FSM, simulated | the same with exact shifts |")
+    print("|---|---|---|---|")
+    for name, (his, sim, exact) in fsm_mechanism().items():
+        print(f"| {name} | {his:+.3f} | {sim:+.3f} | {exact:+.3f} |")
     print("\n## Gallery, textbook signals: blind estimates vs what is stated (f_c = 0.05)\n")
     print("| signal | rate | expected | carrier (order) | note |")
     print("|---|---|---|---|---|")
