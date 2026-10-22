@@ -24,6 +24,13 @@ def get_device(device=None) -> torch.device:
     return torch.device("cpu")
 
 
+def as_signal(x) -> torch.Tensor:
+    """x as the convention above has it: a 1-D complex64 tensor (a real one, or complex128 — what
+    `read_tim` and NumPy hand over — is converted; the device is kept)."""
+    x = torch.as_tensor(x)
+    return x if x.dtype == torch.complex64 else x.to(torch.complex64)
+
+
 def cis(phase: torch.Tensor) -> torch.Tensor:
     "e^{i·phase}"
     return torch.polar(torch.ones_like(phase), phase)

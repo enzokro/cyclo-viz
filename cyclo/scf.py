@@ -202,7 +202,6 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
     floor = 1e-4 * S0.max()
     Xg = X * g[:, None]
     meta = dict(P=P, L=L, n_rows=n_rows)
-    blocks = []
     # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/P channels off the centres:
     # the coherence divides by the PSD there, linearly interpolated between channels (periodic in f)
     off = (2 * q.double() / P).to(torch.float32).to(x.device)[:, None]
@@ -213,14 +212,15 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block):
         t = u - i
         i = i.long()
         return S0[i % Np] * (1 - t) + S0[(i + 1) % Np] * t
-    for b in range(0, len(k), block):
-        kb, lb = k[b:b + block], l[b:b + block]
-        Y = Xg[:, kb] * (X[:, lb] if conj else X[:, lb].conj())
-        Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0)[P // 4: 3 * P // 4] * ref
-        Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
-        rb, okb = rows[:, b:b + block], ok[:, b:b + block]
-        blocks.append((Z, Cz, [(rb * (2 * Np) + col[b:b + block][None, :]) for col in cols], okb))
-    return meta, blocks
+    def blocks():                    # a generator: only one block of channel pairs is alive at a time
+        for b in range(0, len(k), block):
+            kb, lb = k[b:b + block], l[b:b + block]
+            Y = Xg[:, kb] * (X[:, lb] if conj else X[:, lb].conj())
+            Z = torch.fft.fftshift(torch.fft.fft(Y, dim=0), dim=0)[P // 4: 3 * P // 4] * ref
+            Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
+            rb, okb = rows[:, b:b + block], ok[:, b:b + block]
+            yield Z, Cz, [(rb * (2 * Np) + col[b:b + block][None, :]) for col in cols], okb
+    return meta, blocks()
 
 
 def _fam_axes(Np, P, L, n_rows, conj):

@@ -8,7 +8,8 @@ shows us we lack. Last swept: 2026-10.
 Two rules. **Nobody is the answer key**, Spooner included: where we disagree with a published
 result, the disagreement is settled on first principles and recorded here, in both directions.
 **Nothing is redistributed**: external data are fetched on demand by `validation/` and never
-committed.
+committed. [`errata.md`](errata.md) lists every erratum and every credit, resource by resource,
+each cited to the line of the version compared and to the test that holds it.
 
 ## External validation: the numbers
 

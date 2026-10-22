@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 import torch
 
-from ._util import cis_cycles
+from ._util import as_signal, cis_cycles
 
 
 def _exp_matrix(alphas, N, n0, device):
@@ -27,12 +27,14 @@ def _exp_matrix(alphas, N, n0, device):
 
 def cyclic_mean(x: torch.Tensor, alphas, n0: int = 0) -> torch.Tensor:
     "First-order cyclic moments M^α = ⟨x(t)·e^{−i2παt}⟩."
+    x = as_signal(x)
     return _exp_matrix(alphas, len(x), n0, x.device) @ x / len(x)
 
 
 def caf(x: torch.Tensor, alphas, taus, conj: bool = False, n0: int = 0, block: int = 64) -> torch.Tensor:
     """Cyclic autocorrelation R^α(τ) (symmetric convention) for each α in `alphas` and integer
     lag in `taus`: ⟨x(t+τ/2)·x^(*)(t−τ/2)·e^{−i2παt}⟩. Returns (len(alphas), len(taus)) complex."""
+    x = as_signal(x)
     N = len(x)
     alphas = torch.as_tensor(alphas, dtype=torch.float64)
     taus = torch.as_tensor(taus, dtype=torch.long)

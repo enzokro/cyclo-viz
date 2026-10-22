@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 260 checks against theory, the literature and the null
+pytest                                        # 261 checks against theory, the literature and the null
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -305,6 +305,8 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
 
 [`docs/landscape.md`](docs/landscape.md) tracks every public implementation, dataset and theory
 source found, what we take from each, and where we stand against it.
+[`docs/errata.md`](docs/errata.md) is the ledger: each erratum and each credit, resource by
+resource (ours included), cited to the line of the version compared and to the test that holds it.
 
 ## Continuous integration and releases
 

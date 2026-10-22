@@ -23,3 +23,20 @@ def test_accelerator_matches_cpu(dev):
     d0, *_ = cyclo.search(s, 32)
     d1, *_ = cyclo.search(s.to(dev), 32)
     assert [round(d.alpha, 4) for d in d0] == [round(d.alpha, 4) for d in d1]
+
+
+def test_inputs_of_any_dtype_give_the_complex64_answer():
+    """Signals are complex64 by convention, but the public estimators take what callers hand them:
+    a real float32 record (what `read_tim` returns for a real file), complex128, or a NumPy array.
+    The cyclic moments once failed on all three ("expected m1 and m2 to have the same dtype")."""
+    g = torch.Generator().manual_seed(2)
+    xr = torch.randn(4096, generator=g)
+    taus = torch.arange(-8, 9)
+    ref = {"caf": cyclo.cyclic_autocorrelation(xr.to(torch.complex64), [0.0, 0.1], taus),
+           "mean": cyclo.cyclic_mean(xr.to(torch.complex64), [0.0, 0.1]),
+           "fam": cyclo.fam(xr.to(torch.complex64), 16).S, "slice": cyclo.scf_slice(xr.to(torch.complex64), 0.1, 64)[1]}
+    for x in (xr, xr.to(torch.complex128), xr.numpy()):
+        got = {"caf": cyclo.cyclic_autocorrelation(x, [0.0, 0.1], taus), "mean": cyclo.cyclic_mean(x, [0.0, 0.1]),
+               "fam": cyclo.fam(torch.as_tensor(x), 16).S, "slice": cyclo.scf_slice(torch.as_tensor(x), 0.1, 64)[1]}
+        for k in ref:
+            assert torch.allclose(got[k].to(ref[k].dtype), ref[k], atol=1e-5, rtol=1e-4), (type(x), k)

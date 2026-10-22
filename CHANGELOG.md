@@ -9,6 +9,8 @@ heading matches the tag.
 
 ### Added
 
+- `docs/errata.md`: every erratum and credit, resource by resource, cited to the pinned line and
+  the test that holds it.
 - `blind.carriers`: the carriers of several signals, where one signal assumed names neither. Two
   BPSK's x⁴ is strongest at their mixing product, and two equal signals' lines read as one's
   mirror pair; the rate families tell one signal's lines (on its lattice nf₀ + k/(2T)) from
@@ -58,6 +60,12 @@ heading matches the tag.
 
 ### Fixed
 
+- `fam_image` held every block of channel pairs at once, though it was documented as streaming
+  them: `_fam_blocks` is now a generator. Peak memory at the visualizer's largest FAM (N = 2^18,
+  256 channels) falls from 1.83 to 1.06 GB.
+- `cyclic_autocorrelation` and `cyclic_mean` failed on real float32 input (what `read_tim`
+  returns for a real file) and on complex128; inputs are now converted at the boundary
+  (`_util.as_signal`).
 - `detect.lag_search` on MPS (its PSD was taken in float64 on the device). It had only ever run
   on the CPU before.
 

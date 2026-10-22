@@ -151,3 +151,13 @@ def test_aprils_two_bpsk():
     got = sorted((s["f0"], s["rate"]) for s in est["signals"])
     want = sorted((fc, r) for r, fc in field.APRIL)
     assert len(got) == 2 and all(abs(a - b) < 1e-5 and abs(c - d) < 1e-5 for (a, c), (b, d) in zip(got, want)), got
+
+
+def test_power_of_two_frame_counts():
+    """phwl's and PySDR's FAMs round their frame count down to a power of two, so half the record
+    goes unused whenever it falls just short: phwl's uses 2^15 of our 2^16 samples (its α axis
+    is a/2^15 − 1), PySDR's 2^13 of its own 2^14. Da Costa's AUTOFAM, their ancestor, rounds up
+    with nextpow2 and zero-pads instead."""
+    Sx = field.phwl().scd_fam(field.noise(field.N), 64, 16)
+    assert Sx.shape[1] // 2 == field.N // 2
+    assert field.pysdr("fam", field.noise(1 << 14))["N"] == 1 << 13
