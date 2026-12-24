@@ -152,3 +152,63 @@ def test_time_varying_autocorrelation_is_synthesised_from_the_cyclic_one():
     tt = torch.arange(40, dtype=torch.float64)
     synth = cyclo.tv_autocorr(R, alphas, torch.tensor([0]), tt)[:, 0].real
     assert torch.allclose(synth.double(), torch.cos(2 * math.pi * 0.05 * tt) ** 2, atol=0.02)
+
+
+def test_streaming_probe_and_caf_match_batch():
+    "ProbeStream and CAFStream match batch subband_probe and interior CAF across irregular chunks."
+    x = cyclo.build({"seed": 3, "noise_db": -10, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}]}).render(1 << 14, n0=4096)
+    chunks = (100, 333, 1024, 2500, 4096, len(x))
+    for conj, f1, f2 in ((False, 0.1, 0.0), (True, 0.1, 0.0)):
+        zb, mb = cyclo.subband_probe(x, f1, f2, nchan=128, hop=64, conj=conj, n0=4096)
+        ps = cyclo.ProbeStream(f1, f2, nchan=128, hop=64, conj=conj)
+        pos, last = 0, None
+        for sz in chunks:
+            if pos >= len(x):
+                break
+            res = ps.push(x[pos:pos + sz], 4096 + pos)
+            if res is not None:
+                last = res
+            pos += sz
+        assert last is not None and last[2] == len(zb) and abs(last[1] - complex(mb[-1])) < 1e-5
+    taus = torch.arange(-8, 9)
+    alphas = [-0.1, 0.0, 0.1]
+    for conj in (False, True):
+        cs = cyclo.CAFStream(alphas, taus, conj=conj)
+        pos, last = 0, None
+        for sz in (12, 55, 777, 3000, 5000, len(x)):
+            if pos >= len(x):
+                break
+            res = cs.push(x[pos:pos + sz], 4096 + pos)
+            if res is not None:
+                last = res
+            pos += sz
+        assert last is not None
+        R_s, cnt = last
+        tmax = 8
+        n = len(x) - 2 * tmax
+        assert cnt == n
+        E = cyclo.caf.exp_matrix(alphas, n, 4096 + tmax, x.device)
+        y = x[tmax:tmax + n] if conj else x[tmax:tmax + n].conj()
+        Z = torch.stack([x[tmax + int(t):tmax + n + int(t)] * y for t in taus.tolist()], 1)
+        sym = cyclo._util.cis_cycles(-torch.tensor(alphas, dtype=torch.float64)[:, None] * taus.double()[None, :] / 2)
+        R_ref = (E @ Z) * sym.to(torch.complex64) / n
+        assert torch.allclose(R_s, R_ref, atol=1e-5, rtol=1e-4), conj
+
+
+def test_defensive_limits_and_short_records():
+    "Invalid parameters raise ValueError; short records and precomputed planes work without crashing."
+    p = cyclo.build({"seed": 0, "sources": [{"type": "linear", "rate": 0.1}]})
+    with pytest.raises(ValueError, match="positive"):
+        p.timescale(-1.0)
+    with pytest.raises(ValueError, match="positive"):
+        p.vibrate(0.1, 0.0)
+    short = torch.randn(256, dtype=torch.complex64, generator=torch.Generator().manual_seed(0))
+    with pytest.raises(ValueError, match="multiple of 4"):
+        cyclo.fam(short, 6)
+    with pytest.raises(ValueError, match="strictly less"):
+        cyclo.cyclic_autocorrelation(short, [0.0], [256])
+    pl = cyclo.ssca(short, 32)
+    dets, *_ = cyclo.search(short, 64, plane=pl)       # derives nchan=32 from plane
+    assert isinstance(dets, list)
+    assert isinstance(cyclo.find_lines(short[:64]), list)

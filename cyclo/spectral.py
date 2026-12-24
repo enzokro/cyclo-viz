@@ -16,7 +16,7 @@ import torch
 from ._util import as_signal, centered_freqs, cumsum, ramp, window, window as make_window
 from .registry import estimator
 
-__all__ = ["Spectrum", "cumsum", "demod", "frames", "psd", "ramp", "spectrogram", "stft", "window"]
+__all__ = ["Spectrum", "cumsum", "demod", "demodulate", "frames", "psd", "ramp", "spectrogram", "stft", "window"]
 
 
 class Spectrum(NamedTuple):
@@ -38,6 +38,16 @@ def demod(nfft: int, starts: torch.Tensor, device=None) -> torch.Tensor:
     idx = (k[None, :] * starts.long()[:, None]) % nfft
     ph = idx.to(torch.float32) * (-2 * torch.pi / nfft)
     return torch.polar(torch.ones_like(ph), ph).to(device)
+
+
+def demodulate(x: torch.Tensor, fc: float, nchan: int, *, hop: int | None = None, window: str = "hann",
+               n0: int = 0) -> torch.Tensor:
+    "Complex demodulate of the sub-band at arbitrary frequency `fc`: Σ_n w[n − n_m]·x[n]·e^{−i2πf_c·n}."
+    x = as_signal(x)
+    hop = hop or max(1, nchan // 2)
+    w = make_window(window, nchan, x.device).to(torch.complex64)
+    u = x * ramp(-fc, len(x), n0, x.device)
+    return frames(u, nchan, hop) @ w
 
 
 def stft(x: torch.Tensor, nfft: int, hop: int | None = None, window: str = "hann", n0: int = 0,

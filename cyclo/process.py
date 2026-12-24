@@ -15,7 +15,7 @@ theory and waveform can never drift apart. Operators that leave the almost-cyclo
 import cmath
 import math
 from dataclasses import dataclass, replace
-from typing import Callable
+from typing import Any, Callable
 
 import torch
 
@@ -23,6 +23,29 @@ from ._util import TAU, bessel_j, cis_cycles
 from .alphabets import Alphabet
 from .pulses import Pulse
 from .rng import Stream, Wiener, seed_of
+
+
+def _pn_push(pn: tuple, pre, base, pid: int, linewidth: float) -> dict:
+    "Append a phase-noise oscillator to a component's stage list (shared by Atom and Tone)."
+    if not pn:
+        return dict(pre=base, pn=((((pid, 1, linewidth),), None),))
+    *head, (noises, post) = pn
+    if post is not None:
+        return dict(pn=(*pn, (((pid, 1, linewidth),), None)))
+    d = {k: [e, w] for k, e, w in noises}
+    d.setdefault(pid, [0, linewidth])[0] += 1
+    return dict(pn=(*head, (tuple((k, e, w) for k, (e, w) in d.items()), None)))
+
+
+def _pn_map(pn: tuple, fn, exp: int = 1, beta: float = 1.0) -> tuple:
+    "Transform every phase-noise stage's post-filter, exponents, and linewidths (shared by Atom and Tone)."
+    return tuple((tuple((k, exp * e, beta * w) for k, e, w in noises), None if post is None else fn(post))
+                 for noises, post in pn)
+
+
+def _rf_response(taps, offset: float = 0.0):
+    "Frequency response Σ_i h_i·e^{−i2π(ν + offset)d_i} of an LTI tap list."
+    return lambda nu: sum(h * torch.exp(-1j * TAU * (nu + offset) * d) for d, h in taps)
 
 
 # ---------------------------------------------------------------------------- atoms & tones
@@ -62,9 +85,7 @@ class Atom:
         "Apply a spectral change of variable to pre and every post; scale exponents and linewidths."
         if not self.pn:
             return {}
-        return dict(pre=fn(self.pre),
-                    pn=tuple((tuple((k, exp * e, beta * w) for k, e, w in noises), None if post is None else fn(post))
-                             for noises, post in self.pn))
+        return dict(pre=fn(self.pre), pn=_pn_map(self.pn, fn, exp, beta))
 
     def mix(self, f, phase=0.0):
         return replace(self, f0=self.f0 + f, g=self.g * cmath.exp(1j * phase))
@@ -82,7 +103,7 @@ class Atom:
     def filter(self, taps):
         "Pass through Σ_i h_i·δ(t − d_i) (applied at RF, i.e. with this atom's carrier)."
         tf, f0 = self.tf, self.f0
-        H = lambda nu: sum(h * torch.exp(-1j * TAU * (nu + f0) * d) for d, h in taps)
+        H = _rf_response(taps, f0)
         ds = [d for d, _ in taps]
         return replace(self, **self._then(H),
                        tf=None if tf is None else
@@ -110,14 +131,7 @@ class Atom:
 
     def phase_noise(self, pid, linewidth):
         "Multiply by e^{iφ}: a new stage, or — with no filter since the last one — the same stage."
-        if not self.pn:
-            return replace(self, pre=self.ft, pn=((((pid, 1, linewidth),), None),))
-        *head, (noises, post) = self.pn
-        if post is not None:
-            return replace(self, pn=(*self.pn, (((pid, 1, linewidth),), None)))
-        d = {k: [e, w] for k, e, w in noises}
-        d.setdefault(pid, [0, linewidth])[0] += 1
-        return replace(self, pn=(*head, (tuple((k, e, w) for k, (e, w) in d.items()), None)))
+        return replace(self, **_pn_push(self.pn, self.pre, self.ft, pid, linewidth))
 
     def branch(self, m, eps, period, phase=0.0, bank=None, share=1.0):
         "Branch m of the warp t ↦ t + ε·sin(2πt/P + φ): the filter J_m(2π(f₀+ν)ε), then a shift by m/P."
@@ -158,27 +172,18 @@ class Tone:
         return replace(self, **self._then(lambda r: torch.exp(-1j * TAU * r * d)))
 
     def filter(self, taps):
-        return replace(self, **self._then(lambda r: sum(h * torch.exp(-1j * TAU * r * d) for d, h in taps)))
+        return replace(self, **self._then(_rf_response(taps)))
 
     def conjugate(self):
         flip = lambda h: (lambda d: h(-d).conj())
         return replace(self, f=-self.f, A=self.A.conjugate(), pre=None if self.pre is None else self.pre.conjugate(),
-                       pn=tuple((tuple((k, -e, w) for k, e, w in n), None if p is None else flip(p)) for n, p in self.pn))
+                       pn=_pn_map(self.pn, flip, exp=-1))
 
     def timescale(self, a):
-        return replace(self, f=self.f * a,
-                       pn=tuple((tuple((k, e, a * w) for k, e, w in n), None if p is None else (lambda d, p=p: p(d / a)))
-                                for n, p in self.pn))
+        return replace(self, f=self.f * a, pn=_pn_map(self.pn, lambda p: (lambda d, p=p: p(d / a)), beta=a))
 
     def phase_noise(self, pid, linewidth):
-        if not self.pn:
-            return replace(self, pre=self.A, pn=((((pid, 1, linewidth),), None),))
-        *head, (noises, post) = self.pn
-        if post is not None:
-            return replace(self, pn=(*self.pn, (((pid, 1, linewidth),), None)))
-        d = {k: [e, w] for k, e, w in noises}
-        d.setdefault(pid, [0, linewidth])[0] += 1
-        return replace(self, pn=(*head, (tuple((k, e, w) for k, (e, w) in d.items()), None)))
+        return replace(self, **_pn_push(self.pn, self.pre, self.A, pid, linewidth))
 
     def branch(self, m, eps, period, phase=0.0):
         J = float(bessel_j(abs(m), TAU * self.f * eps)[abs(m)]) * (-1 if m < 0 and m % 2 else 1)
@@ -195,7 +200,7 @@ class Process:
 
     def __init__(self, fn, atoms=(), sources=None, tones=(), noise=0.0, exact=True, real=False, name=""):
         self.fn, self.atoms, self.tones = fn, tuple(atoms), tuple(tones)
-        self.sources: dict[int, Alphabet] = dict(sources or {})
+        self.sources: dict[int, Any] = dict(sources or {})
         self.noise, self.exact, self.real, self.name = float(noise), exact, real, name
 
     def __call__(self, t: torch.Tensor) -> torch.Tensor:
@@ -257,7 +262,9 @@ class Process:
         return self._derive(lambda t: self(t).conj(), ("conjugate",))
 
     def timescale(self, a: float):
-        "x(a·t): a constant Doppler compression (a > 1) or dilation (a < 1)."
+        "x(a·t): a constant Doppler compression (a > 1) or dilation (0 < a < 1)."
+        if a <= 0 or not math.isfinite(a):
+            raise ValueError(f"timescale factor must be positive and finite, not {a}")
         if a == 1:
             return self
         return self._derive(lambda t: self(a * t), ("timescale", a), exact=self.exact and self.noise == 0)
@@ -276,6 +283,8 @@ class Process:
         α + n/P and the theory stays exact. If a branch bank of `max_order` cannot hold the warp
         (slow and deep: sidebands finer than any window) it is the plain warp, `exact=False`."""
         P = float(period)
+        if P <= 0 or not math.isfinite(P):
+            raise ValueError(f"vibration period must be positive and finite, not {period}")
         fn = lambda t: self(t + eps * torch.sin(TAU * torch.frac(t / P) + phase))
         if any(z.pn for z in self.atoms + self.tones):               # a warped Wiener phase: no longer Lorentzian
             return self._derive(fn, exact=False)
@@ -346,7 +355,11 @@ class BesselBank:
     def __init__(self, M: int, f0: float, eps: float, hc: float = 4e-3, budget: int = 1 << 22):
         self.M, self.f0, self.c = M, f0, TAU * eps
         self.h = hc / max(abs(self.c), 1e-9)
-        self.budget, self.lo, self.J = budget, None, None
+        self.budget = budget
+        self.lo: float = 0.0
+        self.hi: float = 0.0
+        self.J: torch.Tensor | None = None
+        self.dJ: torch.Tensor | None = None
 
     def _cover(self, lo, hi):
         if self.J is not None and self.lo <= lo and hi <= self.hi:
@@ -366,6 +379,7 @@ class BesselBank:
     def __call__(self, m: int, nu: torch.Tensor) -> torch.Tensor:
         nu = torch.as_tensor(nu, dtype=torch.float64)
         self._cover(float(nu.min()), float(nu.max()))
+        assert self.J is not None and self.dJ is not None
         M = abs(m)
         x = (nu - self.lo) / self.h
         i = x.floor().long().clamp(0, self.J.shape[1] - 2)

@@ -410,7 +410,7 @@ export class Hero {
       const q = mat4.apply(mvp, [x, y, z]);
       if (q[3] <= 0) return null;
       const px = (q[0] * 0.5 + 0.5) * r.width, py = (0.5 - q[1] * 0.5) * r.height;
-      return px < 8 || px > r.width - 8 || py < 8 || py > r.height - 8 ? null : [px, py];
+      return px < 22 || px > r.width - 22 || py < 12 || py > r.height - 12 ? null : [px, py];
     };
     ctx.font = `10.5px ${MONO}`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -522,9 +522,10 @@ export class Hero {
       <div class="dim">pair ${fmtF(f1)} ${v.conj ? "·" : "×"} ${fmtF(f2)}${v.conj ? "" : "*"}</div>
       ${near && Math.abs(near.alpha - h.alpha) < tol ? `<div class="th">theory: ${near.label}</div>` : ""}`;
     const [px, py] = this.hoverPx;
-    const rw = this.ovl.getBoundingClientRect().width;
-    t.style.left = `${Math.min(px + 14, rw - 190)}px`;
-    t.style.top = `${py + 14}px`;
+    const rect = this.ovl.getBoundingClientRect();
+    const tw = t.offsetWidth || 190, th = t.offsetHeight || 60;
+    t.style.left = `${px + 14 + tw > rect.width - 8 ? Math.max(8, px - tw - 14) : px + 14}px`;
+    t.style.top = `${py + 14 + th > rect.height - 8 ? Math.max(8, py - th - 14) : py + 14}px`;
     t.style.opacity = 1;
   }
 }

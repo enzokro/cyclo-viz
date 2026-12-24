@@ -20,12 +20,12 @@ import torch
 
 import cyclo
 from cyclo import theory
-from cyclo.caf import exp_matrix
+from cyclo.caf import CAFStream
 from cyclo.detect import match
 from cyclo.registry import ESTIMATORS
-from cyclo.scf import scf_slice
+from cyclo.scf import ProbeStream, scf_slice, smooth_len, subband_probe
 from cyclo.spec import Param, build
-from cyclo.spectral import cumsum, frames, psd, ramp, spectrogram, window as make_window
+from cyclo.spectral import psd, spectrogram
 
 from .presets import DEFAULT
 from .recording import STORE, Recording
@@ -58,13 +58,6 @@ def _db(x, floor=1e-12):
 
 def _ms(t0):
     return round((time.perf_counter() - t0) * 1000, 1)
-
-
-def _demodulate(x, fc, nfft, hop, n0):
-    "Complex demodulate of the sub-band at fc (any frequency): Σ_n w[n − n_m]·x[n]·e^{−i2πf_c·n}."
-    w = make_window("hann", nfft, x.device).to(torch.complex64)
-    u = x * ramp(-fc, len(x), n0, x.device)
-    return frames(u, nfft, hop) @ w
 
 
 class Session:
@@ -102,7 +95,7 @@ class Session:
 
     def _reset_live(self, keep_stream=False):
         self.live = dict(buf=None if not keep_stream else (self.live or {}).get("buf"),
-                         probe=None, caf=None, psd=None, ticks=0, started=time.perf_counter())
+                         probe=None, caf={False: None, True: None}, psd=None, ticks=0, started=time.perf_counter())
 
     # ------------------------------------------------------------------ snapshot
     def snapshot(self, from_stream=False, draft=False):
@@ -188,7 +181,7 @@ class Session:
                 label = d.label
                 i = int((d.alpha - lo) / (hi - lo) * bins)
                 height = float(prof[max(i - 2, 0): i + 3].max())
-                out.append(dict(alpha=d.alpha, strength=height, coherence=d.strength, score=d.score, label=label))
+                out.append(dict(alpha=d.alpha, f=d.f, strength=height, coherence=d.strength, score=d.score, label=label))
             meta[f"{key}_detections"] = out
             dets_all[conj] = dets
             tm[f"search_{key}"] = _ms(t0)
@@ -255,7 +248,8 @@ class Session:
             d = meta.get(f"{key}_detections")
             if d:
                 best = max(d, key=lambda v: v["strength"])
-                return dict(alpha=best["alpha"], f=self._peak_f(best["alpha"], conj), conj=conj)
+                f_sel = best["f"] if (not conj or abs(best.get("f", 0.0)) >= 4 / 256) and "f" in best else self._peak_f(best["alpha"], conj)
+                return dict(alpha=best["alpha"], f=f_sel, conj=conj)
         return dict(alpha=0.1, f=0.0, conj=False)
 
     def _peak_f(self, alpha, conj):
@@ -302,11 +296,15 @@ class Session:
         if self.block is None:
             self.snapshot()
         x, n0 = self.block
+        xc = x.cpu()
         t0 = time.perf_counter()
-        est = cyclo.blind.estimates(x.cpu())             # many small steps: ~7× faster on the CPU than MPS
-        out = self._hos(x.cpu(), n0, est)
+        est = cyclo.blind.estimates(xc)                  # many small steps: ~7× faster on the CPU than MPS
+        cands = cyclo.blind.candidates(xc, est) if est["signals"] else []
+        out = self._hos(xc, n0, est)
         if out is not None and len(est["signals"]) > 1:  # the fingerprint is the first signal's; name the rest
             out["others"] = [dict(f0=s["f0"], rate=s["rate"], order=s["order"]) for s in est["signals"][1:]]
+        if out is not None and cands:
+            out["candidates"] = cands
         tol = 4 / len(x)
         sigs = est["signals"] or [dict(f0=est["f0"], rate=est["rate"])]
 
@@ -318,8 +316,11 @@ class Session:
             return ""
         labels = [dict(alpha=d.alpha, conj=conj, label=name(d.alpha, conj))
                   for conj, dets in getattr(self, "dets", {}).items() for d in dets]
-        blind = dict(rate=est["rate"], f0=est["f0"], order=est["order"], labels=[l for l in labels if l["label"]],
-                     signals=[dict(f0=s["f0"], rate=s["rate"], order=s["order"]) for s in est["signals"]])
+        blind = dict(rate=est["rate"], f0=est["f0"], order=est["order"], carrier_stat=est["carrier_stat"],
+                     rates=est["rates"], labels=[l for l in labels if l["label"]],
+                     signals=[dict(f0=s["f0"], rate=s["rate"], order=s["order"], carrier_stat=s["carrier_stat"])
+                              for s in est["signals"]],
+                     candidates=cands)
         return dict(version=self.version, hos=out, blind=blind, ms=_ms(t0)), {}
 
     def _truth(self, f0, rate):
@@ -335,22 +336,25 @@ class Session:
     def _hos(self, x, n0, est=None):
         orders = [(2, 0), (2, 1), (4, 0), (4, 1), (4, 2), (6, 0), (6, 1), (6, 2), (6, 3)]
         H = 2
-        b = cyclo.blind_cumulants(x, orders, harmonics=H, n0=n0, est=est)
-        lam = (est or {}).get("carrier_stat")            # (est is reused for the cumulants below)
-        if b is None:
+        est = est or cyclo.blind.estimates(x)
+        if est["rate"] is None or est["f0"] is None:
             return None
-        est, a = b["cumulants"], self._truth(b["f0"], b["rate"])
+        zm = not bool(cyclo.find_lines(x))
+        b = dict(f0=est["f0"], rate=est["rate"], order=est["order"],
+                 cumulants=cyclo.cyclic_cumulants(x, est["f0"], est["rate"], orders, harmonics=H, zero_mean=zm, n0=n0))
+        lam = est.get("carrier_stat")
+        cums, a = b["cumulants"], self._truth(b["f0"], b["rate"])
         P_ref = theory.cyclic_cumulant(self.proc, 2, 1, 0.0) if a is not None else None
         noise = self.proc.noise
         if P_ref is None or abs(P_ref) < 1e-9:
-            P_ref = abs(complex(est[2, 1][1][H])) - noise
+            P_ref = abs(complex(cums[2, 1][1][H])) - noise
         P_ref = max(abs(P_ref), 1e-9)
         rows = []
         B, L = 8, len(x) // 8                # standard errors by batch means: the same f₀ and 1/T on
         parts = [cyclo.cyclic_cumulants(x[i * L:(i + 1) * L], b["f0"], b["rate"], orders,   # 8 blocks,
-                                        harmonics=H, n0=n0 + i * L) for i in range(B)]       # sd/√B
+                                        harmonics=H, zero_mean=zm, n0=n0 + i * L) for i in range(B)]   # sd/√B
         for (n, m) in orders:
-            A, V = est[n, m]
+            A, V = cums[n, m]
             spread = torch.stack([p[n, m][1] for p in parts]).to(torch.complex128)
             ses = ((spread - spread.mean(0)).abs() ** 2).sum(0).div(B - 1).sqrt() / math.sqrt(B)
             for i, k in enumerate(range(-H, H + 1)):
@@ -382,8 +386,8 @@ class Session:
         pow2 = lambda v, lo, hi: int(min(hi, max(lo, 2 ** math.ceil(math.log2(max(v, 1))))))
         sep = abs(alpha) if not conj else abs(2 * f)                # spacing of the two components
         nfft_slice = pow2(4 / max(abs(alpha), 1e-9), 256, 2048)       # resolve the slice's structure
-        fs, S, C = scf_slice(x, alpha, nfft_slice, conj=conj, n0=n0)
-        arrays = {"slice_f": fs, "slice_S": S, "slice_C": C}
+        fs, S, C, E = scf_slice(x, alpha, nfft_slice, conj=conj, n0=n0, err=True)
+        arrays = {"slice_f": fs, "slice_S": S, "slice_C": C, "slice_E": E}
         meta = dict(self.sel)
         feats = self._theory(theory.features, self.proc, fs, conj, (alpha - 1e-7, alpha + 1e-7)) or []
         if feats:
@@ -399,11 +403,7 @@ class Session:
         return meta, arrays
 
     def _probe(self, x, n0, f1, f2, conj, nfft):
-        X1 = _demodulate(x, f1, nfft, nfft // 2, n0)
-        X2 = _demodulate(x, f2, nfft, nfft // 2, n0)
-        p = torch.sqrt((X1.abs() ** 2).mean() * (X2.abs() ** 2).mean()).clamp(min=1e-20)
-        z = X1 * (X2 if conj else X2.conj()) / p
-        mean = cumsum(z, 0) / torch.arange(1, len(z) + 1, device=z.device)
+        z, mean = subband_probe(x, f1, f2, nchan=nfft, hop=nfft // 2, conj=conj, n0=n0)
         stride = max(1, len(z) // 2048)
         return z[::stride], mean[::stride], len(z)
 
@@ -429,11 +429,11 @@ class Session:
         L["psd"] = ema if L["psd"] is None else 0.9 * L["psd"] + 0.1 * ema
         arrays["psd"] = _db(L["psd"])
 
-        # sliding-window FAM (integration grows until the window is full)
+        # sliding-window FAM (uses the whole window via smooth_len, not a power-of-two floor)
         amax = A["alpha_max"]
         frames_avail = (len(buf) - LIVE_NCHAN) // Lh + 1
-        Pf = 2 ** int(math.floor(math.log2(max(frames_avail, 16))))
-        if frames_avail >= 16:
+        Pf = smooth_len(frames_avail, 4) if frames_avail >= 16 else 0
+        if Pf >= 16:
             seg = buf[-((Pf - 1) * Lh + LIVE_NCHAN):]
             seg_n0 = self.cursor - len(seg)
             for conj in (False, True):
@@ -446,12 +446,15 @@ class Session:
                 meta[f"{key}_threshold"] = E.guide(img, A["pfa"])      # this frame's own H₀ level
             meta["resolution"] = dict(df=1 / LIVE_NCHAN, dalpha=1 / (Pf * Lh), dt=Pf * Lh, K=Pf / 4)
 
-        # probe and cyclic autocorrelations, accumulated since the last reset
+        # probe and cyclic autocorrelations, accumulated via cyclo's streaming primitives
         if self.sel is not None:
             arrays.update(self._live_probe(x_new, n_new0))
-        caf = self._live_caf(x_new, n_new0)
-        if caf is not None:
-            arrays["nc_caf"], meta["caf_count"] = caf
+        for conj, key in ((False, "nc"), (True, "c")):
+            caf_res = self._live_caf(x_new, n_new0, conj)
+            if caf_res is not None:
+                arrays[f"{key}_caf"], meta[f"{key}_caf_count"] = caf_res
+                if not conj:
+                    meta["caf_count"] = caf_res[1]
         L["ticks"] += 1
         meta.update(dict(version=self.version, cursor=self.cursor, chunk=chunk, compute_ms=_ms(t0),
                          ticks=L["ticks"]))
@@ -461,61 +464,29 @@ class Session:
         s = self.sel
         sep = abs(s["alpha"]) if not s["conj"] else abs(2 * s["f"])
         nfft = int(min(1024, max(min(self.analysis["nchan"], 128), 2 ** math.ceil(math.log2(max(2 / max(sep, 1e-9), 1))))))
-        hop = nfft // 2
         f1 = s["f"] + s["alpha"] / 2
         f2 = (s["alpha"] / 2 - s["f"]) if s["conj"] else (s["f"] - s["alpha"] / 2)
+        key = (f1, f2, s["conj"], nfft)
         st = self.live["probe"]
-        if st is None or st["key"] != (f1, f2, s["conj"]):
-            st = self.live["probe"] = dict(key=(f1, f2, s["conj"]), tail=None, tail_n0=n_new0,
-                                           sum=0j, p1=0.0, p2=0.0, k=0)
-        seg = x_new if st["tail"] is None else torch.cat([st["tail"], x_new])
-        seg_n0 = n_new0 if st["tail"] is None else st["tail_n0"]
-        M = (len(seg) - nfft) // hop + 1
-        if M < 1:
-            st["tail"], st["tail_n0"] = seg, seg_n0
+        if st is None or st["key"] != key:
+            st = self.live["probe"] = dict(key=key, stream=ProbeStream(f1, f2, nchan=nfft, hop=nfft // 2, conj=s["conj"]))
+        res = st["stream"].push(x_new, n_new0)
+        if res is None:
             return {}
-        X1 = _demodulate(seg, f1, nfft, hop, seg_n0)
-        X2 = _demodulate(seg, f2, nfft, hop, seg_n0)
-        used = M * hop
-        st["tail"], st["tail_n0"] = seg[used:], seg_n0 + used
-        prod = X1 * (X2 if s["conj"] else X2.conj())
-        st["p1"] += float((X1.abs() ** 2).sum())
-        st["p2"] += float((X2.abs() ** 2).sum())
-        st["sum"] += complex(prod.sum())
-        st["k"] += M
-        norm = math.sqrt(max(st["p1"] / st["k"], 1e-30) * max(st["p2"] / st["k"], 1e-30))
-        mean = st["sum"] / st["k"] / norm
-        return {"probe_z": prod / norm, "probe_mean": torch.tensor([mean.real, mean.imag]),
-                "probe_count": torch.tensor([float(st["k"])])}
+        prod, mean, count = res
+        return {"probe_z": prod, "probe_mean": torch.tensor([mean.real, mean.imag]),
+                "probe_count": torch.tensor([float(count)])}
 
-    def _live_caf(self, x_new, n_new0):
-        alphas = self.cycles[False]
+    def _live_caf(self, x_new, n_new0, conj=False):
+        alphas = self.cycles[conj]
         if not alphas:
             return None
         taus = self.taus
-        tmax = int(taus[-1])
-        st = self.live["caf"]
-        if st is None or st["alphas"] != alphas or st["tmax"] != tmax:
-            st = self.live["caf"] = dict(alphas=alphas, tmax=tmax, hist=None, hist_n0=n_new0,
-                                         sum=torch.zeros(len(alphas), len(taus), dtype=torch.complex64,
-                                                         device=x_new.device), count=0)
-        seg = x_new if st["hist"] is None else torch.cat([st["hist"], x_new])
-        seg_n0 = n_new0 if st["hist"] is None else st["hist_n0"]
-        # settled region: lag products need tmax samples either side
-        lo, hi = tmax, len(seg) - tmax
-        if hi <= lo:
-            st["hist"], st["hist_n0"] = seg, seg_n0
-            return None
-        n = hi - lo
-        E = exp_matrix(alphas, n, seg_n0 + lo, seg.device)
-        y = seg[lo:hi].conj()
-        Z = torch.stack([seg[lo + int(t): hi + int(t)] * y for t in taus.tolist()], 1)
-        sym = torch.exp(-1j * math.pi * torch.tensor(alphas, dtype=torch.float64)[:, None]
-                        * taus.double()[None, :]).to(torch.complex64).to(seg.device)
-        st["sum"] += (E @ Z) * sym
-        st["count"] += n
-        st["hist"], st["hist_n0"] = seg[hi - tmax:], seg_n0 + hi - tmax
-        return st["sum"] / st["count"], st["count"]
+        key = (tuple(alphas), int(taus[-1]), conj)
+        st = self.live["caf"][conj]
+        if st is None or st["key"] != key:
+            st = self.live["caf"][conj] = dict(key=key, stream=CAFStream(alphas, taus, conj=conj))
+        return st["stream"].push(x_new, n_new0)
 
 
 def _first_atoms(P):

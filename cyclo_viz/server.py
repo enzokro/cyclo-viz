@@ -23,9 +23,16 @@ from .presets import PRESETS
 from .recording import MAX_BYTES, STORE
 from .wire import pack
 
+class _NoStoreStatic(StaticFiles):
+    async def get_response(self, path: str, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="cyclo · viz")
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", _NoStoreStatic(directory=STATIC), name="static")
 DEVICE = None          # set by __main__
 LIVE_FPS = 24
 # All torch work — computing *and* moving results off the accelerator — happens on one thread:
@@ -98,6 +105,7 @@ async def ws(sock: WebSocket):
                 try:
                     if op in ("configure", "snapshot"):
                         if op == "configure":
+                            pending.pop("hos", None)
                             await run(sess.configure, msg.get("spec"), msg.get("analysis"),
                                       msg.get("keep_selection", True))
                         draft = bool(msg.get("draft"))

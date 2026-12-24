@@ -107,3 +107,19 @@ def test_what_the_theory_does_not_claim():
     assert not y.exact
     z = cyclo.build({"seed": 0, "sources": SIG[:1]}).phase_noise(1e-2, seed=0).phase_noise(1e-3, seed=0)
     assert not z.exact
+
+
+def test_phase_noise_cyclic_cumulants_and_alias_zero():
+    """Phase noise erases every non-conjugate-balanced cumulant (n ≠ 2m) in the infinite-time limit,
+    leaves zero-lag C(n, n/2) invariant when no filter follows, and returns None after a post-filter
+    or at non-zero lags. Also `alias=0` omits the discrete-time Lorentzian tail aliases."""
+    x = cyclo.build({"seed": 3, "sources": SIG[:1], "channel": [PN]})
+    clean = cyclo.build({"seed": 3, "sources": SIG[:1]})
+    assert theory.cyclic_cumulant(x, 4, 0, 0.2) == 0j
+    assert theory.cyclic_cumulant(x, 2, 0, 0.1) == 0j
+    assert theory.cyclic_cumulant(x, 4, 2, 0.0) == pytest.approx(theory.cyclic_cumulant(clean, 4, 2, 0.0))
+    assert theory.cyclic_cumulant(x, 4, 2, 0.0, taus=(0, 1, 0, -1)) is None
+    with_echo = cyclo.build({"seed": 3, "sources": SIG[:1], "channel": [PN, ECHO]})
+    assert theory.cyclic_cumulant(with_echo, 4, 2, 0.0) is None
+    f = torch.linspace(-0.5, 0.5, 129, dtype=torch.float64)[:-1]
+    assert float((theory.psd(x, f, alias=1) - theory.psd(x, f, alias=0)).min()) > 0.0

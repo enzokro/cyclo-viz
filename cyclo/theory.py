@@ -41,6 +41,7 @@ import math
 import time
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import Any
 
 import torch
 
@@ -53,7 +54,7 @@ class TheoryTimeout(RuntimeError):
     "The theory of this process would take longer than the time allowed (see `budget`)."
 
 
-_DEADLINE = contextvars.ContextVar("theory_deadline", default=None)
+_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("theory_deadline", default=None)
 
 
 @contextlib.contextmanager
@@ -245,8 +246,13 @@ def _smooth(X0, w, post, nus, reach, cap=1 << 20):
     c = float((wt * grid).sum() / wt.sum().clamp(min=1e-300))
     M = torch.stack([(X * (grid - c) ** m).sum(1) * h for m in range(5)], 1)
     k = torch.fft.fftfreq(n, d=1.0 / n, dtype=torch.float64)
-    X = torch.fft.ifft(torch.fft.fft(X) * torch.exp(-math.pi * w * (k / (n * h)).abs())) * post(grid[None, :])
-    dX = torch.fft.ifft(torch.fft.fft(X) * (2j * math.pi * k / n))
+    FX = torch.fft.fft(X) * torch.exp(-math.pi * w * (k / (n * h)).abs())
+    X = torch.fft.ifft(FX)
+    if post is None:
+        dX = torch.fft.ifft(FX * (2j * math.pi * k / n))
+    else:
+        X = X * post(grid[None, :])
+        dX = torch.fft.ifft(torch.fft.fft(X) * (2j * math.pi * k / n))
     out = []
     for nu in nus:
         u = (nu - lo) / h
@@ -519,17 +525,23 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
 
             if stages:                                                    # one phase-noise stage
                 (w, pi, pj), = stages
+                has_post = pi is not None or pj is not None
 
                 def post(nu):
                     u1, u2 = _args(ai, aj, conj, beta, nu)
                     a = 1.0 if pi is None else pi(u1)
                     b = 1.0 if pj is None else (pj(u2) if conj else pj(u2).conj())
                     return a * b
-                Qn = max(3, math.ceil(max(map(abs, bi + bj))))           # near: around ν = f + q − r/2 ≈ 0
-                q_lo, q_hi = math.floor(r / 2) - Qn, math.ceil(r / 2) + Qn
-                near, c, M = _smooth(X, w, post, [(f + q - r / 2)[None, :] for q in range(q_lo, q_hi + 1)],
-                                     _lag_reach(ai, aj, lags, T))
-                S = sum(near) + _far(c, M, w, post, f, r, q_lo, q_hi)
+                post_fn = post if has_post else None
+                if alias:
+                    Qn = max(3, math.ceil(max(map(abs, bi + bj))))           # near: around ν = f + q − r/2 ≈ 0
+                    q_lo, q_hi = math.floor(r / 2) - Qn, math.ceil(r / 2) + Qn
+                    near, c, M = _smooth(X, w, post_fn, [(f + q - r / 2)[None, :] for q in range(q_lo, q_hi + 1)],
+                                         _lag_reach(ai, aj, lags, T))
+                    S = sum(near) + _far(c, M, w, post if has_post else (lambda nu: 1.0), f, r, q_lo, q_hi)
+                else:
+                    near, _, _ = _smooth(X, w, post_fn, [f[None, :]], _lag_reach(ai, aj, lags, T))
+                    S = near[0]
             else:                      # all q at once (a leading axis, summed), in blocks of ≤ 2²² values
                 qt = torch.as_tensor(list(qs), dtype=torch.float64)
                 step = max(1, (1 << 22) // (len(hs) * len(f)))
@@ -549,9 +561,18 @@ def _accumulate(proc, conj, lo, hi, f, alias=1, tol=1e-7):
             a_c = li.f + lj.f if conj else li.f - lj.f
             fc = (li.f - lj.f) / 2 if conj else (li.f + lj.f) / 2
             amp = li.A * (lj.A if conj else lj.A.conjugate())
-            for r in range(math.ceil(a_c - hi - 1e-9), math.floor(a_c - lo + 1e-9) + 1):
+            rs = range(math.ceil(a_c - hi - 1e-9), math.floor(a_c - lo + 1e-9) + 1) if alias else \
+                ([0] if lo - 1e-9 <= a_c <= hi + 1e-9 else [])
+            for r in rs:
                 x = f - r / 2 - fc
-                if pi is None and pj is None:                             # Σ_q L_w(x + q), in closed form
+                if not alias:
+                    v = _lorentz(x, w).to(torch.complex128)
+                    if pi is not None:
+                        v = v * pi(x)
+                    if pj is not None:
+                        v = v * (pj(-x) if conj else pj(x).conj())
+                    S = amp * v
+                elif pi is None and pj is None:                           # Σ_q L_w(x + q), in closed form
                     S = amp * math.sinh(math.pi * w) / (math.cosh(math.pi * w) - torch.cos(TAU * x))
                 else:
                     xq = x[None, :] + torch.arange(-512, 513, dtype=torch.float64)[:, None]
@@ -619,7 +640,7 @@ def features(proc: Process, f: torch.Tensor, conj: bool = False, alpha_range=(0.
             S = S + proc.noise
             label = "PSD"
         C = None
-        if coherence:
+        if S0 is not None:
             f1, f2 = f + a / 2, (a / 2 - f) if conj else (f - a / 2)
             den = torch.sqrt(S0(f1) * S0(f2))
             floor = 1e-4 * S0(f).max()
@@ -633,7 +654,7 @@ def features(proc: Process, f: torch.Tensor, conj: bool = False, alpha_range=(0.
 
 def lines(proc: Process, tol: float = 1e-9) -> list[tuple[float, complex, str]]:
     "First-order features: additive sine waves (tones, plus spectral lines of non-zero-mean symbols)."
-    acc = {}
+    acc: dict[int, list[Any]] = {}
 
     def add(fr, A, tag):
         fr = float(_wrap(torch.tensor(fr, dtype=torch.float64)))
@@ -669,7 +690,7 @@ def lines(proc: Process, tol: float = 1e-9) -> list[tuple[float, complex, str]]:
         for h, A in zip(hs.tolist(), amps.tolist()):
             if abs(A) > 1e-9:
                 add(a.f0 + h / (Q * a.T), A, (a.tag + "·" if a.tag else "") + (_harm(h, Q, False) + " line" if h else "DC line"))
-    return [tuple(v) for v in acc.values() if abs(v[1]) > 1e-6]
+    return [(float(v[0]), complex(v[1]), str(v[2])) for v in acc.values() if abs(v[1]) > 1e-6]
 
 
 def _window_response(nchan: int, window: str, v: torch.Tensor) -> torch.Tensor:
@@ -707,9 +728,16 @@ def expected(proc: Process, alpha: float, conj: bool, f: torch.Tensor, nchan: in
         S = psd(proc, F).to(torch.complex128)
         out = (S.reshape(len(f), len(mu)) * K[None, :]).sum(1)
         from ._util import window as make_window
-        sw2 = float((make_window(window, nchan).double() ** 2).sum())
-        for fl, A, _ in lines(proc):                                       # a line, through |W|²/Σw²
-            out = out + abs(A) ** 2 * _window_response(nchan, window, _wrap(f - fl)).abs() ** 2 / sw2
+        w = make_window(window, nchan).double()
+        sw2 = float((w ** 2).sum())
+        for fl, A, _ in lines(proc):                                       # a line, through the estimator's own kernel
+            df = _wrap(f - fl)
+            if kernel == "ssca":
+                lk = _window_response(nchan, window, df) * torch.exp(2j * math.pi * df * (nchan // 2)) / float(w[nchan // 2])
+            else:
+                lk = _window_response(nchan, window, df - delta / 2) * _window_response(nchan, window, df + delta / 2).conj()
+                lk = lk / (complex((w ** 2 * torch.exp(2j * math.pi * delta * torch.arange(nchan, dtype=torch.float64))).sum()) if delta else sw2)
+            out = out + abs(A) ** 2 * lk
         return out
     fe = features(proc, F, conj, (alpha - 1e-9, alpha + 1e-9), coherence=False, min_strength=0)
     S = fe[0].S if fe else torch.zeros_like(F, dtype=torch.complex128)
@@ -746,45 +774,79 @@ def plane(proc: Process, alpha_edges: torch.Tensor, f: torch.Tensor, conj: bool 
     return S_img, C_img, feats
 
 
-def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e-7, steps: int = 64):
-    """Zero-lag cyclic cumulant C_x^α(n,m) of the sampled signal (Spooner): cumulants of independent
-    terms add, so it is Σ over atoms of C_a(n,m)·g^{n−m}·g*^m times the cyclic mean of the pulse
-    power Σ_k p̃^{n−m}·p̃*^m(t − kT) at β = α − (n−2m)f₀. With T a small ratio of samples that mean
-    is the DFT of one period of samples, exactly; otherwise (1/T)∫ p̃^{n−m}·p̃*^m·e^{−i2πkt/T} dt,
-    summed over every k/T ≡ β (mod 1). None outside the model (shared sources, jitter, no pulse)."""
+def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e-7, steps: int = 64, taus=None):
+    """Cyclic cumulant C_x^α(n, m; τ) of the sampled signal (Spooner): cumulants of independent
+    terms add, so it is Σ over atoms of C_a(n, m)·g^{n−m}·g*^m·e^{i2πf₀(Σ_{nc}τ − Σ_cτ)} times the
+    cyclic mean of the pulse product Σ_k Π_{r<n−m} p̃(t + τ_r − kT)·Π_{r≥n−m} p̃*(t + τ_r − kT) at
+    β = α − (n−2m)f₀. `taus` is a length-n lag vector (None: zero lag). With T a small ratio of
+    samples that mean is the DFT of one period of samples, exactly; otherwise (1/T)∫ (pulse product)
+    ·e^{−i2πkt/T} dt, summed over every k/T ≡ β (mod 1). None outside the model (shared sources,
+    jitter, untracked pulse, post-filtered or non-zero-lag phase noise)."""
+    if taus is not None:
+        taus = tuple(float(t) for t in taus)
+        if len(taus) != n:
+            raise ValueError(f"lag vector length {len(taus)} must equal cumulant order {n}")
+        if all(t == 0.0 for t in taus):
+            taus = None
     counts = {}
     for a in proc.atoms:
         counts[a.src] = counts.get(a.src, 0) + 1
     if any(c > 1 for c in counts.values()) or any(a.jitter or a.tf is None for a in proc.atoms) \
-            or any(not isinstance(proc.sources[a.src], Alphabet) for a in proc.atoms):
+            or any(not isinstance(proc.sources[a.src], Alphabet) for a in proc.atoms) \
+            or any(post is not None for a in proc.atoms for _, post in a.pn) \
+            or (taus is not None and any(a.pn for a in proc.atoms)):
         return None
     total = 0j
     for a in proc.atoms:
+        if a.pn and n != 2 * m:          # e^{i(n−2m)φ(t)} wanders without bound: vanishes in the infinite-time limit
+            continue
         alph = proc.sources[a.src]
         ca = alph.cumulant(n, n - m) if a.conj else alph.cumulant(n, m)
         if abs(ca) < 1e-12:
             continue
         beta = alpha - (n - 2 * m) * a.f0
         lo, hi = a.support
+        tmin = min(taus) if taus is not None else 0.0
+        tmax = max(taus) if taus is not None else 0.0
+        lo_eff, hi_eff = lo - tmax, hi - tmin
+        tau_phase = 1.0 + 0j
+        if taus is not None:
+            dtau = sum(taus[: n - m]) - sum(taus[n - m:])
+            tau_phase = complex(torch.exp(1j * TAU * torch.frac(torch.tensor(a.f0 * dtau, dtype=torch.float64))))
         per = _period(a.T, 1) if math.isfinite(lo) and math.isfinite(hi) else None
-        if per is not None:                                # the sampled pulse power, one period
+        if per is not None:                                # the sampled pulse product, one period
             _, L = per
             if abs(beta * L - round(beta * L)) > tol * L:
                 continue
             t = torch.arange(L, dtype=torch.float64)
-            k = torch.arange(math.floor(-hi / a.T) - 1, math.ceil((L - lo) / a.T) + 2).double()
-            p = a.tf(t[:, None] - k[None, :] * a.T).to(torch.complex128)
-            mean = ((p ** (n - m) * p.conj() ** m).sum(1) * torch.exp(-1j * TAU * torch.frac(beta * t))).mean()
+            k = torch.arange(math.floor(-hi_eff / a.T) - 1, math.ceil((L - lo_eff) / a.T) + 2).double()
+            base = t[:, None] - k[None, :] * a.T
+            if taus is None:
+                p = a.tf(base).to(torch.complex128)
+                prod = p ** (n - m) * p.conj() ** m
+            else:
+                prod = torch.ones_like(base, dtype=torch.complex128)
+                for r, tau in enumerate(taus):
+                    pr = a.tf(base + tau).to(torch.complex128)
+                    prod = prod * (pr if r < n - m else pr.conj())
+            mean = (prod.sum(1) * torch.exp(-1j * TAU * torch.frac(beta * t))).mean()
         else:
-            if not (math.isfinite(lo) and math.isfinite(hi)):
-                lo, hi = -24 * a.T, 24 * a.T
+            if not (math.isfinite(lo_eff) and math.isfinite(hi_eff)):
+                lo_eff, hi_eff = -24 * a.T - tmax, 24 * a.T - tmin
             dt = min(a.T / steps, 0.1)
-            t = torch.arange(lo, hi, dt, dtype=torch.float64)
-            pw = a.tf(t).to(torch.complex128) ** (n - m) * a.tf(t).to(torch.complex128).conj() ** m
+            t = torch.arange(lo_eff, hi_eff, dt, dtype=torch.float64)
+            if taus is None:
+                pt = a.tf(t).to(torch.complex128)
+                pw = pt ** (n - m) * pt.conj() ** m
+            else:
+                pw = torch.ones_like(t, dtype=torch.complex128)
+                for r, tau in enumerate(taus):
+                    pr = a.tf(t + tau).to(torch.complex128)
+                    pw = pw * (pr if r < n - m else pr.conj())
             mean = 0j
             for r in range(-8, 9):                          # every continuous harmonic landing on β
                 k = (beta + r) * a.T
                 if abs(k - round(k)) <= tol * max(1.0, a.T):
                     mean += complex((pw * torch.exp(-1j * TAU * round(k) * t / a.T)).sum()) * dt / a.T
-        total += ca * a.g ** (n - m) * a.g.conjugate() ** m * complex(mean)
+        total += ca * a.g ** (n - m) * a.g.conjugate() ** m * tau_phase * complex(mean)
     return total

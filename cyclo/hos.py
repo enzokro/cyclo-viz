@@ -11,6 +11,7 @@ Gaussian noise has no cumulants above order 2, which is why these features see t
 """
 import math
 from functools import lru_cache
+from typing import Any
 
 import torch
 
@@ -32,21 +33,31 @@ def partitions(n: int) -> tuple:
     return tuple(out)
 
 
-def cumulant(n: int, m: int, moment, zero_mean: bool = False):
+def cumulant(n: int, m: int, moment, zero_mean: bool = False, taus=None):
     """Moment→cumulant formula for C(n,m) with the last m of n factors conjugated.
-    `moment(k, j)` returns the k-th order moment with j conjugations (scalar or time series).
+    When `taus` is None (zero lag), `moment(k, j)` returns the k-th order moment with j conjugations
+    (scalar or time series). When `taus` is a length-n lag sequence, `moment(spec)` receives the
+    canonical tuple `((tau_i, is_conj_i), ...)` for each block of the partition.
     With zero_mean=True, partitions containing odd-order blocks are skipped (they vanish
     for symmetric constellations, and estimating them only adds noise)."""
     conj = set(range(n - m, n))
-    total, cache = 0, {}
+    if taus is not None and len(taus) != n:
+        raise ValueError(f"lag vector length {len(taus)} must equal cumulant order {n}")
+    total: Any = 0
+    cache: dict[Any, Any] = {}
     for p in partitions(n):
         if zero_mean and any(len(b) % 2 for b in p):
             continue
-        term = (-1) ** (len(p) - 1) * math.factorial(len(p) - 1)
+        term: Any = (-1) ** (len(p) - 1) * math.factorial(len(p) - 1)
         for b in p:
-            key = (len(b), sum(i in conj for i in b))
-            if key not in cache:
-                cache[key] = moment(*key)
+            if taus is None:
+                key: Any = (len(b), sum(i in conj for i in b))
+                if key not in cache:
+                    cache[key] = moment(*key)
+            else:
+                key = tuple(sorted((int(taus[i]), i in conj) for i in b))
+                if key not in cache:
+                    cache[key] = moment(key)
             term = term * cache[key]
         total = total + term
     return total
@@ -55,6 +66,15 @@ def cumulant(n: int, m: int, moment, zero_mean: bool = False):
 def lag_power(x: torch.Tensor, k: int, j: int) -> torch.Tensor:
     "Zero-lag k-th order lag product x^{k−j}·(x*)^{j}."
     return x ** (k - j) * x.conj() ** j
+
+
+def lag_product(x: torch.Tensor, spec: tuple[tuple[int, bool], ...], lo: int, hi: int) -> torch.Tensor:
+    "General k-th order lag product Π_{(τ,c)∈spec} x^{(*)}(t + τ) on t ∈ [lo, hi)."
+    out = torch.ones(hi - lo, dtype=x.dtype, device=x.device)
+    for tau, is_conj in spec:
+        seg = x[lo + tau: hi + tau]
+        out = out * (seg.conj() if is_conj else seg)
+    return out
 
 
 def sine_waves(z: torch.Tensor, alphas, n0: int = 0) -> torch.Tensor:
@@ -94,17 +114,35 @@ def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: floa
 
 @estimator("cyclic_cumulants", "moments", legacy=("harmonics", "zero_mean", "n0"))
 def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), *,
-                     harmonics: int = 3, zero_mean: bool = True, n0: int = 0) -> dict:
-    """Zero-lag cyclic cumulants C_x^α(n,m) at α = (n−2m)f₀ + h·rate, |h| ≤ harmonics.
+                     harmonics: int = 3, zero_mean: bool | None = None, n0: int = 0, taus=None) -> dict:
+    """Cyclic cumulants C_x^α(n, m; τ) at α = (n−2m)f₀ + h·rate, |h| ≤ harmonics.
 
     Method (time-domain, after Spooner): estimate each lower-order temporal moment function by
     sine-wave extraction at all of its cycle frequencies (`moment_set`), combine the time-varying
     moments with the moment→cumulant formula pointwise in t, then extract the cumulant's own sine
     waves. Returns {(n, m): (alphas, values)}; harmonics that alias onto one sampled frequency
-    (k and k ± T at integer T) share its value."""
+    (k and k ± T at integer T) share its value.
+
+    `taus` selects the lag vector τ = (τ₀, …, τ_{n−1}) of integer sample lags (None: zero lag;
+    a dict `{(n, m): lags}` per order, or a single sequence shared by every requested order).
+    `zero_mean=None` (default) skips odd-order partitions only when x has no significant
+    first-order spectral lines, so non-zero-mean signals (OOK, AM) automatically subtract their
+    time-varying mean while symmetric constellations (PSK, QAM) avoid odd-order estimation noise."""
+    if zero_mean is None:
+        from .caf import find_lines
+        zero_mean = not bool(find_lines(x))
     out, tmf = {}, {}
 
-    def moment(k, j):
+    def lags_of(n, m):
+        if taus is None:
+            return None
+        v = taus[n, m] if isinstance(taus, dict) else taus
+        v = tuple(int(t) for t in v)
+        if len(v) != n:
+            raise ValueError(f"lag vector for order ({n}, {m}) has length {len(v)}, expected {n}")
+        return None if all(t == 0 for t in v) else v
+
+    def moment_zero(k, j):
         if (k, j) not in tmf:
             A = moment_set(k, j, f0, rate, harmonics, 0.5 / len(x))
             coef = sine_waves(lag_power(x, k, j), A, n0)
@@ -112,7 +150,27 @@ def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2
         return tmf[k, j]
 
     for n, m in orders:
-        tcf = cumulant(n, m, moment, zero_mean)
+        lv = lags_of(n, m)
         A = cycle_set(n, m, f0, rate, harmonics)
-        out[n, m] = (torch.tensor(A, dtype=torch.float64), sine_waves(tcf, A, n0).cpu())
+        if lv is None:
+            tcf = cumulant(n, m, moment_zero, zero_mean)
+            out[n, m] = (torch.tensor(A, dtype=torch.float64), sine_waves(tcf, A, n0).cpu())
+        else:
+            lo = max(0, -min(lv))
+            hi = len(x) - max(0, max(lv))
+            if hi <= lo:
+                raise ValueError(f"lag vector {lv} exceeds record length {len(x)}")
+            M = hi - lo
+            local = {}
+
+            def moment_lag(spec):
+                if spec not in local:
+                    k, j = len(spec), sum(c for _, c in spec)
+                    Am = moment_set(k, j, f0, rate, harmonics, 0.5 / M)
+                    coef = sine_waves(lag_product(x, spec, lo, hi), Am, n0 + lo)
+                    local[spec] = synthesize(coef, Am, M, n0 + lo)
+                return local[spec]
+
+            tcf = cumulant(n, m, moment_lag, zero_mean, taus=lv)
+            out[n, m] = (torch.tensor(A, dtype=torch.float64), sine_waves(tcf, A, n0 + lo).cpu())
     return out

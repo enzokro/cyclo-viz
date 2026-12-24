@@ -1,12 +1,25 @@
-// The composer: a scene is sources → channel → noise. Every control is generated from the
-// parameter schemas the Python recipes declare (high-level knobs first, 'fine-tune' for the rest).
+// The composer: two focused tabs — Signal (sources → channel → noise) and Engine (estimator,
+// resolution, perceptual colormap swatches, recordings, and reproducible Python/JSON export).
+import { lutCss } from "./gl.js";
 import { el } from "./util.js";
 
 const DOTS = ["#ffb35c", "#59d0ff", "#7ee0b0", "#ff8fab", "#c9b6ff", "#f4f1bb"];
+const COLORMAPS = ["magma", "aurora", "inferno", "viridis", "cividis"];
+export const FORMATS = ".tim,.npy,.cf32,.cfile,.fc32";
+
+const SVG_SHUFFLE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h2.4l5.2 6H14M11.8 8.8 14 11l-2.2 2.2M2 11h2.4l1.4-1.6M9.6 5H14M11.8 2.8 14 5l-2.2 2.2"/></svg>`;
+const SVG_CLOSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`;
+
+function shortUnit(u) {
+  if (!u) return "";
+  if (u === "samples/frame") return "samp/f";
+  if (u === "cyc/sample") return "cyc/s";
+  return u;
+}
 
 function fmtVal(p, v) {
   if (p.kind === "bool") return v ? "on" : "off";
-  if (p.kind === "choice") return `${v}`;
+  if (p.kind === "choice") return `${labelOf(v)}`;
   if (p.kind === "int") return `${v}`;
   const u = p.unit || "";
   if (u === "dB" || u === "°" || u === "%") return `${(+v).toFixed(u === "%" ? 2 : 1)}`;
@@ -15,74 +28,137 @@ function fmtVal(p, v) {
   return Math.abs(v) >= 100 ? `${Math.round(v)}` : (+v).toPrecision(3).replace(/\.?0+$/, "");
 }
 
-function control(p, value, { input, commit }) {
-  const val = el("span", { class: "val" }, fmtVal(p, value), p.unit ? el("small", {}, p.unit) : null);
-  const row = el("div", { class: "row", title: p.doc || "" }, el("label", {}, p.label), val);
-  const show = (v) => val.replaceChildren(fmtVal(p, v), p.unit ? el("small", {}, p.unit) : "");
+function labelOf(c) {
+  if (typeof c === "number" && c >= 1024 && Number.isInteger(Math.log2(c))) return `${c / 1024}k`;
+  if (typeof c === "number" && c < 0.01) return c.toExponential(0);
+  return `${c}`;
+}
+
+function cmapGradient(name) {
+  const stops = [];
+  for (let i = 0; i <= 8; i++) stops.push(`${lutCss(name, i / 8)} ${(i * 100) / 8}%`);
+  return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
+
+function sourceTitle(obj, entry) {
+  if (obj.type === "linear") {
+    const c = (obj.constellation || "bpsk").toUpperCase();
+    const p = (obj.pulse || "rrc").toUpperCase();
+    return { title: `${c} · ${p}`, sub: `1/T ${(+(obj.rate ?? 0.1)).toPrecision(3)}` };
+  }
+  if (obj.type === "offset") {
+    const tag = (obj.pulse || "half-sine") === "half-sine" ? "MSK" : "OQPSK";
+    return { title: tag, sub: `Rb ${(+(obj.rate ?? 0.1)).toPrecision(3)}` };
+  }
+  if (obj.type === "cpm") {
+    const h = obj.index || "1/2";
+    const sh = obj.shape || "gaussian";
+    const tag = h === "1/2" && sh === "gaussian" ? "GMSK" : `CPM h=${h}`;
+    return { title: tag, sub: `L=${obj.memory ?? 3}` };
+  }
+  if (obj.type === "ofdm") return { title: "OFDM", sub: `${obj.subcarriers ?? 32} sc` };
+  if (obj.type === "dsss") return { title: "DSSS", sub: `N=${obj.code_length ?? 31}` };
+  if (obj.type === "am") return { title: obj.suppressed ? "DSB-SC" : "AM", sub: `f₀ ${(+(obj.carrier ?? 0.1)).toFixed(2)}` };
+  if (obj.type === "tone") return { title: "Tone", sub: `f ${(+(obj.freq ?? 0.15)).toFixed(2)}` };
+  if (obj.type === "impacts") return { title: "Impacts", sub: `f_r ${(+(obj.resonance ?? 0.22)).toFixed(2)}` };
+  if (obj.type === "noise_band") return { title: "Band noise", sub: `BW ${(+(obj.bandwidth ?? 0.25)).toFixed(2)}` };
+  return { title: entry.label, sub: "" };
+}
+
+function control(p, value, { input, commit, accent = null }) {
+  const su = shortUnit(p.unit);
   if (p.kind === "bool") {
     const cb = el("input", { type: "checkbox" });
     cb.checked = !!value;
-    cb.onchange = () => { show(cb.checked); commit(cb.checked); };
-    val.replaceWith(el("label", { class: "switch" }, cb, el("span")));
-  } else if (p.kind === "choice") {
-    const short = p.choices.length <= 5 && p.choices.every((c) => `${c}`.length <= 9);
+    cb.onchange = () => commit(cb.checked);
+    return el("div", { class: "row inline", title: p.doc || "" },
+      el("label", {}, p.label),
+      el("label", { class: "switch" }, cb, el("span")),
+    );
+  }
+  if (p.kind === "choice") {
+    const short = p.choices.length <= 5 && p.choices.every((c) => labelOf(c).length <= 7);
     if (short) {
       const seg = el("div", { class: "seg" });
       for (const c of p.choices) {
-        const b = el("button", { class: c === value ? "on" : "" }, labelOf(c));
-        b.onclick = () => { for (const x of seg.children) x.classList.toggle("on", x === b); show(c); commit(c); };
+        const b = el("button", { type: "button", class: c === value ? "on" : "" }, labelOf(c));
+        b.onclick = () => { for (const x of seg.children) x.classList.toggle("on", x === b); commit(c); };
         seg.append(b);
       }
-      row.append(seg);
-    } else {
-      const sel = el("select", {}, ...p.choices.map((c) => el("option", { value: `${c}`, selected: c === value }, labelOf(c))));
-      sel.onchange = () => { const c = p.choices.find((x) => `${x}` === sel.value); show(c); commit(c); };
-      row.append(sel);
+      return el("div", { class: "row", title: p.doc || "" }, el("label", {}, p.label), el("span", { class: "val dim" }, su || ""), seg);
     }
-  } else {
-    const lo = p.lo ?? 0, hi = p.hi ?? 1;
-    const toPos = (v) => (p.log ? (Math.log(v / lo) / Math.log(hi / lo)) * 1000 : ((v - lo) / (hi - lo)) * 1000);
-    const fromPos = (s) => {
-      let v = p.log ? lo * (hi / lo) ** (s / 1000) : lo + (s / 1000) * (hi - lo);
-      if (p.kind === "int") v = Math.round(v);
-      else if (p.step && !p.log) v = Math.round(v / p.step) * p.step;
-      return +v.toPrecision(10);
-    };
-    const r = el("input", { type: "range", min: 0, max: 1000, step: 1 });
-    r.value = toPos(value);
-    const paint = () => r.style.setProperty("--p", `${r.value / 10}%`);
-    paint();
-    r.oninput = () => { const v = fromPos(+r.value); paint(); show(v); input(v); };
-    r.onchange = () => commit(fromPos(+r.value));
-    val.ondblclick = () => {
-      const box = el("input", { type: "text", value: `${fromPos(+r.value)}`, style: { width: "70px", font: "11px var(--mono)", background: "#0b0d13", color: "#e8eaf0", border: "1px solid #444", borderRadius: "5px" } });
-      val.replaceChildren(box); box.focus(); box.select();
-      const done = () => {
-        const v = Math.min(hi, Math.max(lo, parseFloat(box.value)));
-        if (isFinite(v)) { r.value = toPos(v); paint(); show(v); commit(v); } else show(fromPos(+r.value));
-      };
-      box.onkeydown = (e) => { if (e.key === "Enter") done(); if (e.key === "Escape") show(fromPos(+r.value)); };
-      box.onblur = done;
-    };
-    row.append(r);
+    const sel = el("select", { "aria-label": p.label },
+      ...p.choices.map((c) => el("option", { value: `${c}`, selected: c === value }, labelOf(c))));
+    sel.onchange = () => { const c = p.choices.find((x) => `${x}` === sel.value); commit(c); };
+    return el("div", { class: "row inline", title: p.doc || "" }, el("label", {}, p.label), sel);
   }
-  return row;
+
+  // Numeric range slider: click/double-click value to type exact number; double-click slider to reset default
+  const lo = p.lo ?? 0, hi = p.hi ?? 1;
+  const toPos = (v) => (p.log ? (Math.log(Math.max(v, lo) / lo) / Math.log(hi / lo)) * 1000 : ((v - lo) / (hi - lo)) * 1000);
+  const fromPos = (s) => {
+    let v = p.log ? lo * (hi / lo) ** (s / 1000) : lo + (s / 1000) * (hi - lo);
+    if (p.kind === "int") v = Math.round(v);
+    else if (p.step && !p.log) v = Math.round(v / p.step) * p.step;
+    return +v.toPrecision(10);
+  };
+  const val = el("span", { class: "val editable", title: "Click to type exact value · Double-click slider to reset" },
+    fmtVal(p, value), su ? el("small", {}, su) : null);
+  const show = (v) => val.replaceChildren(fmtVal(p, v), su ? el("small", {}, su) : "");
+  const r = el("input", { type: "range", min: 0, max: 1000, step: 1, "aria-label": p.label });
+  if (accent) r.style.setProperty("--fill", accent);
+  r.value = Math.max(0, Math.min(1000, toPos(value)));
+  const paint = () => r.style.setProperty("--p", `${r.value / 10}%`);
+  paint();
+  r.oninput = () => { const v = fromPos(+r.value); paint(); show(v); input(v); };
+  r.onchange = () => commit(fromPos(+r.value));
+  r.ondblclick = () => {
+    if (p.default == null) return;
+    r.value = Math.max(0, Math.min(1000, toPos(p.default)));
+    paint(); show(p.default); commit(p.default);
+  };
+  val.onclick = () => {
+    if (val.querySelector("input")) return;
+    const cur = fromPos(+r.value);
+    const box = el("input", { type: "text", class: "val-edit", value: `${cur}` });
+    val.replaceChildren(box); box.focus(); box.select();
+    let settled = false;
+    const done = (cancel = false) => {
+      if (settled) return;
+      settled = true;
+      const v = cancel ? NaN : parseFloat(box.value);
+      if (isFinite(v)) {
+        const clamped = Math.min(hi, Math.max(lo, v));
+        r.value = Math.max(0, Math.min(1000, toPos(clamped)));
+        paint(); show(v); commit(v);
+      } else show(cur);
+    };
+    box.onkeydown = (e) => { if (e.key === "Enter") done(false); if (e.key === "Escape") done(true); };
+    box.onblur = () => done(false);
+  };
+  return el("div", { class: "row", title: p.doc || "" }, el("label", {}, p.label), val, r);
 }
 
-const labelOf = (c) => (typeof c === "number" && c >= 1024 && Number.isInteger(Math.log2(c)) ? `2^${Math.log2(c)}` : typeof c === "number" && c < 0.01 ? c.toExponential(0) : `${c}`);
-
-export const FORMATS = ".tim,.npy,.cf32,.cfile,.fc32";
+function closeFloatMenus() {
+  document.querySelectorAll(".float-menu").forEach((m) => m.remove());
+}
 
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen, onColormap, onCopyPython, onCopyJson }) {
     this.root = root;
     this.onOpen = onOpen;
+    this.onColormap = onColormap;
+    this.onCopyPython = onCopyPython;
+    this.onCopyJson = onCopyJson;
     this.recipes = Object.fromEntries(schema.sources.map((r) => [r.name, r]));
     this.ops = Object.fromEntries(schema.channel.map((r) => [r.name, r]));
     this.analysisParams = analysis;
     this.onSpec = onSpec;
     this.onAnalysis = onAnalysis;
-    document.addEventListener("click", (e) => { if (!e.target.closest(".menu, .add")) this.root.querySelectorAll(".menu").forEach((m) => m.remove()); });
+    this.tab = "signal";
+    this.cmap = "magma";
+    document.addEventListener("click", (e) => { if (!e.target.closest(".float-menu, .add")) closeFloatMenus(); });
+    window.addEventListener("resize", closeFloatMenus);
   }
 
   load(spec, analysis, preset) {
@@ -94,7 +170,6 @@ export class Composer {
     this.render();
   }
 
-  // a capture instead of a recipe: no sources, channel or receiver to compose, only the analysis
   loadRecording(info, analysis) {
     this.recording = info;
     this.preset = null;
@@ -103,79 +178,145 @@ export class Composer {
     this.render();
   }
 
-  emit(draft) { this.onSpec(structuredClone(this.spec), draft); }
-
-  _opener() {
-    const input = el("input", { type: "file", accept: FORMATS, style: { display: "none" } });
-    input.onchange = () => { if (input.files[0]) this.onOpen(input.files[0]); input.value = ""; };
-    return el("div", {}, input, el("button", { class: "add", title: `A capture to analyse: ${FORMATS.replaceAll(",", " ")}, or drop one anywhere on the page`,
-      onclick: () => input.click() }, "Open a recording…"));
+  setColormap(cmap) {
+    this.cmap = cmap;
+    if (this.tab === "engine") this.render();
   }
 
-  _analysis() {
-    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis"));
+  promptOpen() {
+    if (!this._fileInput) {
+      this._fileInput = el("input", { type: "file", accept: FORMATS, style: { display: "none" } });
+      this._fileInput.onchange = () => { if (this._fileInput.files[0]) this.onOpen(this._fileInput.files[0]); this._fileInput.value = ""; };
+      document.body.append(this._fileInput);
+    }
+    this._fileInput.click();
+  }
+
+  emit(draft) { this.onSpec(structuredClone(this.spec), draft); }
+
+  _tabs() {
+    const bSig = el("button", { type: "button", class: this.tab === "signal" ? "on" : "", onclick: () => { this.tab = "signal"; this.render(); } },
+      this.recording ? "Capture" : `Signal (${this.spec?.sources?.length ?? 0})`);
+    const bEng = el("button", { type: "button", class: this.tab === "engine" ? "on" : "", onclick: () => { this.tab = "engine"; this.render(); } },
+      "Engine & Export");
+    return el("div", { class: "comp-tabs" }, bSig, bEng);
+  }
+
+  _engineTab() {
+    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis engine"));
     const anCard = el("div", { class: "card" });
     const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
     for (const p of this.analysisParams) {
-      const c = control(p, this.analysis[p.name], { input: () => {}, commit: (v) => { this.analysis[p.name] = v; this.onAnalysis({ [p.name]: v }); } });
+      const c = control(p, this.analysis[p.name], {
+        input: () => {},
+        commit: (v) => { this.analysis[p.name] = v; this.onAnalysis({ [p.name]: v }); },
+        accent: "#b49cff",
+      });
       (p.advanced ? fine : anCard).append(c);
     }
     anCard.append(fine);
     an.append(anCard);
-    return an;
+
+    const vis = el("div", { class: "sec" }, el("h3", {}, "Colormap"));
+    const swatches = el("div", { class: "cmap-grid" });
+    for (const cm of COLORMAPS) {
+      swatches.append(el("button", {
+        type: "button",
+        class: `cmap-tile${cm === this.cmap ? " on" : ""}`,
+        onclick: () => { this.cmap = cm; this.onColormap?.(cm); this.render(); },
+      }, el("span", { class: "cmap-bar", style: { background: cmapGradient(cm) } }), el("span", { class: "cmap-lbl" }, cm)));
+    }
+    vis.append(el("div", { class: "card" }, swatches));
+
+    const exp = el("div", { class: "sec" }, el("h3", {}, "Capture & Export"));
+    const expCard = el("div", { class: "card" },
+      el("div", { class: "doc" }, "Drop any .tim, .npy, or .cf32 recording onto the window, or copy this scene as Python."),
+      el("button", { type: "button", class: "add", onclick: () => this.promptOpen() }, "Open a recording…"),
+      el("div", { class: "btn-grid" },
+        el("button", { type: "button", class: "mini-btn", onclick: () => this.onCopyPython?.() }, "Copy Python"),
+        el("button", { type: "button", class: "mini-btn", onclick: () => this.onCopyJson?.() }, "Copy JSON"),
+      ),
+    );
+    exp.append(expCard);
+    return [an, vis, exp];
   }
 
-  render() {
+  _signalTab() {
     const s = this.spec, r = this.recording;
     if (r) {
       const n = r.n >= 1 << 20 ? `${(r.n / (1 << 20)).toFixed(1)} M` : r.n >= 1024 ? `${Math.round(r.n / 1024)} k` : `${r.n}`;
       const card = el("div", { class: "card" },
         el("div", { class: "head" }, el("span", { class: "dot", style: { color: "#f4f1bb", background: "#f4f1bb" } }),
           el("span", { class: "name", title: r.name }, r.name)),
-        el("div", { class: "doc" }, `${n} samples · ${r.power_db.toFixed(1)} dB · played in a loop` + (r.fs ? ` · fs ${r.fs}, from its name` : "")),
-        el("div", { class: "doc", style: { margin: 0 } }, "No exact theory for a capture: detections are explained by what the blind estimates find (k/T, 2f₀ + k/T), and the fingerprint is measured blind."));
-      this.root.replaceChildren(el("div", { class: "sec" }, el("h3", {}, "Recording"), card, this._opener()), this._analysis());
-      return;
+        el("div", { class: "doc" }, `${n} samples · ${r.power_db.toFixed(1)} dB · looped live` + (r.fs ? ` · fs ${r.fs}` : "")),
+        el("div", { class: "doc", style: { margin: 0 } }, "Blind capture mode: detections are named from blind carrier and symbol-rate estimates."));
+      return [
+        el("div", { class: "sec" }, el("h3", {}, "Recording"), card,
+          el("button", { type: "button", class: "add", onclick: () => this.promptOpen() }, "Open another recording…")),
+      ];
     }
-    const scene = el("div", { class: "sec" }, el("h3", {}, "Scene"),
-      el("div", { class: "card" }, el("div", { class: "head" }, el("span", { class: "name" }, this.preset ? this.preset.title : "Custom scene")),
-        el("div", { class: "doc", style: { margin: 0 } }, this.preset ? this.preset.tagline : "Your own composition.")),
-      this._opener());
+
     const srcSec = el("div", { class: "sec" }, el("h3", {}, "Sources", el("span", {}, `${s.sources.length}`)));
-    s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], DOTS[i % DOTS.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); })));
+    s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], DOTS[i % DOTS.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); }, true)));
     srcSec.append(this._adder("+ Add source", this.recipes, (name) => { s.sources.push(defaults(this.recipes[name])); this.render(); this.emit(false); }));
-    const chSec = el("div", { class: "sec" }, el("h3", {}, "Channel"));
-    (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], "#a3a9b8", () => { s.channel.splice(i, 1); this.render(); this.emit(false); })));
+
+    const chSec = el("div", { class: "sec" }, el("h3", {}, "Channel", el("span", {}, `${(s.channel || []).length}`)));
+    (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], "#b49cff", () => { s.channel.splice(i, 1); this.render(); this.emit(false); }, false)));
     chSec.append(this._adder("+ Add channel effect", this.ops, (name) => { (s.channel = s.channel || []).push(defaults(this.ops[name])); this.render(); this.emit(false); }));
+
     const rx = el("div", { class: "sec" }, el("h3", {}, "Receiver"));
     const noiseCard = el("div", { class: `card${s.noise ? "" : " off"}` });
     const ncb = el("input", { type: "checkbox" }); ncb.checked = !!s.noise;
     ncb.onchange = () => { s.noise = ncb.checked; noiseCard.classList.toggle("off", !s.noise); this.emit(false); };
-    noiseCard.append(el("div", { class: "head" }, el("span", { class: "dot", style: { color: "#6b7183", background: "#6b7183" } }), el("span", { class: "name" }, "White noise"), el("label", { class: "switch" }, ncb, el("span"))));
-    noiseCard.append(control({ name: "noise_db", label: "Noise power", kind: "float", lo: -40, hi: 10, step: 0.5, unit: "dB", doc: "Total power of circular white Gaussian noise (PSD level, fs = 1)." },
-      s.noise_db ?? -10, { input: (v) => { s.noise_db = v; this.emit(true); }, commit: (v) => { s.noise_db = v; this.emit(false); } }));
-    const seed = el("input", { type: "number", value: s.seed ?? 0 });
-    seed.onchange = () => { s.seed = parseInt(seed.value) || 0; this.emit(false); };
-    noiseCard.append(el("div", { class: "row" }, el("label", { title: "Every symbol, jitter and noise sample is a deterministic function of (seed, time)." }, "Realisation seed"),
-      el("div", { class: "seedrow" }, seed, el("button", { title: "New realisation", onclick: () => { s.seed = Math.floor(Math.random() * 1e6); seed.value = s.seed; this.emit(false); } }, "⚄"))));
+    noiseCard.append(el("div", { class: "head" },
+      el("span", { class: "dot", style: { color: "#8c95ab", background: "#8c95ab" } }),
+      el("span", { class: "name" }, "White noise"),
+      el("label", { class: "switch" }, ncb, el("span"))));
+    noiseCard.append(control({ name: "noise_db", default: -10, label: "Noise power", kind: "float", lo: -40, hi: 10, step: 0.5, unit: "dB", doc: "Total power of circular white Gaussian noise (PSD level, fs = 1)." },
+      s.noise_db ?? -10, { input: (v) => { s.noise_db = v; this.emit(true); }, commit: (v) => { s.noise_db = v; this.emit(false); }, accent: "#8c95ab" }));
+    const seed = el("input", { type: "number", value: s.seed ?? 0, "aria-label": "Realisation seed" });
+    seed.onchange = () => { s.seed = parseInt(seed.value, 10) || 0; this.emit(false); };
+    const dice = el("button", { type: "button", class: "seed-btn", title: "New random realisation", "aria-label": "Random seed", html: SVG_SHUFFLE });
+    dice.onclick = () => { s.seed = Math.floor(Math.random() * 1e6); seed.value = s.seed; this.emit(false); };
+    noiseCard.append(el("div", { class: "row inline seed-wrap" },
+      el("label", { title: "Every symbol, jitter and noise sample is a deterministic function of (seed, time)." }, "Realisation seed"),
+      el("div", { class: "seedrow" }, seed, dice)));
     rx.append(noiseCard);
-    this.root.replaceChildren(scene, srcSec, chSec, rx, this._analysis());
+    return [srcSec, chSec, rx];
   }
 
-  _card(obj, entry, dot, remove) {
+  render() {
+    closeFloatMenus();
+    const scroll = el("div", { class: "comp-scroll" }, ...(this.tab === "engine" ? this._engineTab() : this._signalTab()));
+    this.root.replaceChildren(this._tabs(), scroll);
+  }
+
+  _card(obj, entry, dot, remove, isSource) {
     const card = el("div", { class: `card${obj.enabled === false ? " off" : ""}` });
     const en = el("input", { type: "checkbox" }); en.checked = obj.enabled !== false;
     en.onchange = () => { obj.enabled = en.checked; card.classList.toggle("off", !en.checked); this.emit(false); };
+    const info = isSource ? sourceTitle(obj, entry) : { title: entry.label, sub: "" };
+    const nameEl = el("span", { class: "name", title: entry.doc }, info.title);
+    const subEl = info.sub ? el("span", { class: "subtag" }, info.sub) : null;
+    const rmBtn = el("button", { type: "button", class: "x", title: "Remove", "aria-label": `Remove ${info.title}`, html: SVG_CLOSE });
+    rmBtn.onclick = remove;
     card.append(el("div", { class: "head" },
       el("span", { class: "dot", style: { color: dot, background: dot } }),
-      el("span", { class: "name", title: entry.doc }, entry.label),
-      el("label", { class: "switch", title: "enable" }, en, el("span")),
-      el("button", { class: "x", title: "remove", onclick: remove }, "×")));
+      nameEl, subEl,
+      el("label", { class: "switch", title: "Enable / bypass" }, en, el("span")),
+      rmBtn));
     const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
+    const refreshHeader = () => {
+      if (!isSource) return;
+      const upd = sourceTitle(obj, entry);
+      nameEl.textContent = upd.title;
+      if (subEl) subEl.textContent = upd.sub;
+    };
     for (const p of entry.params) {
       const c = control(p, obj[p.name] ?? p.default, {
-        input: (v) => { obj[p.name] = v; this.emit(true); },
-        commit: (v) => { obj[p.name] = v; this.emit(false); },
+        input: (v) => { obj[p.name] = v; refreshHeader(); this.emit(true); },
+        commit: (v) => { obj[p.name] = v; refreshHeader(); this.emit(false); },
+        accent: dot,
       });
       (p.advanced ? fine : card).append(c);
     }
@@ -184,21 +325,28 @@ export class Composer {
   }
 
   _adder(text, registry, pick) {
-    const wrap = el("div", { style: { position: "relative" } });
-    const b = el("button", { class: "add" }, text);
-    b.onclick = () => {
-      wrap.querySelectorAll(".menu").forEach((m) => m.remove());
-      const menu = el("div", { class: "menu" });
+    const b = el("button", { type: "button", class: "add" }, text);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      closeFloatMenus();
+      const menu = el("div", { class: "float-menu" });
       const groups = {};
-      for (const e of Object.values(registry)) (groups[e.group || ""] = groups[e.group || ""] || []).push(e);
+      for (const item of Object.values(registry)) (groups[item.group || ""] = groups[item.group || ""] || []).push(item);
       for (const [g, list] of Object.entries(groups)) {
         if (g && g !== "channel") menu.append(el("div", { class: "grp" }, g));
-        for (const e of list) menu.append(el("button", { title: e.doc, onclick: () => { menu.remove(); pick(e.name); } }, e.label));
+        for (const item of list) {
+          menu.append(el("button", { type: "button", title: item.doc, onclick: () => { closeFloatMenus(); pick(item.name); } }, item.label));
+        }
       }
-      wrap.append(menu);
+      document.body.append(menu);
+      const r = b.getBoundingClientRect();
+      const mh = menu.offsetHeight, mw = menu.offsetWidth;
+      const top = r.bottom + 6 + mh > window.innerHeight ? Math.max(10, r.top - mh - 6) : r.bottom + 6;
+      const left = Math.max(10, Math.min(window.innerWidth - mw - 10, r.left));
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
     };
-    wrap.append(b);
-    return wrap;
+    return b;
   }
 }
 

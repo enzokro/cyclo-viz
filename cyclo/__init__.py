@@ -23,25 +23,27 @@ from . import alphabets, blind, caf, channel, cpm, detect, hos, io, pulses, regi
 from ._util import get_device
 from .alphabets import ALPHABETS, alphabet
 from .blind import blind_cumulants, estimate_carrier, estimate_rate
-from .caf import caf as cyclic_autocorrelation, cyclic_mean, find_lines, tv_autocorr
+from .caf import CAFStream, caf as cyclic_autocorrelation, cyclic_mean, find_lines, tv_autocorr
 from .detect import SearchResult, search, threshold
 from .hos import cyclic_cumulants
 from .io import read_tim, write_tim
 from .process import Atom, Process, Tone, awgn, const, pam, pam_train
 from .pulses import make_pulse
 from .registry import ESTIMATORS, Estimator
-from .scf import Plane, Slice, cms, fam, fast_sc, scf_fsm, scf_slice, ssca
+from .scf import Plane, ProbeStream, Slice, cms, fam, fast_sc, scf_fsm, scf_slice, ssca, subband_probe
 from .spec import SOURCES, CHANNELS, build, schema
-from .spectral import Spectrum, psd, stft
+from .spectral import Spectrum, demodulate, psd, stft
 
 __all__ = [
     "Atom", "Process", "Tone", "Plane", "Slice", "Spectrum", "SearchResult", "Estimator", "ESTIMATORS",
+    "CAFStream", "ProbeStream",
     "ALPHABETS", "SOURCES", "CHANNELS", "alphabets", "channel", "detect", "hos", "pulses", "registry", "signals",
     "spectral",
     "alphabet", "awgn", "blind", "blind_cumulants", "build", "caf", "cms", "const", "cpm",
-    "cyclic_autocorrelation", "cyclic_cumulants", "cyclic_mean", "estimate_carrier", "estimate_rate", "fam",
-    "fast_sc", "find_lines", "get_device", "io", "make_pulse", "pam", "pam_train", "psd", "read_tim",
-    "schema", "scf_fsm", "scf_slice", "search", "ssca", "stft", "threshold", "theory", "tv_autocorr", "write_tim",
+    "cyclic_autocorrelation", "cyclic_cumulants", "cyclic_mean", "demodulate", "estimate_carrier", "estimate_rate",
+    "fam", "fast_sc", "find_lines", "get_device", "io", "make_pulse", "pam", "pam_train", "psd", "read_tim",
+    "schema", "scf_fsm", "scf_slice", "search", "ssca", "stft", "subband_probe", "threshold", "theory",
+    "tv_autocorr", "write_tim",
 ]
 
 try:

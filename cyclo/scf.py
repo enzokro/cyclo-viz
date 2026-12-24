@@ -33,7 +33,7 @@ import torch
 
 from ._util import as_signal, cis_cycles, cumsum, ramp, window as make_window
 from .registry import attach, contract, estimator
-from .spectral import stft
+from .spectral import demod, demodulate, stft
 
 
 @dataclass
@@ -159,8 +159,8 @@ def scf_slice(x, alpha, nchan=256, *, hop=None, window="hann", conj=False, n0=0,
     Gardner's frequency-shift view, literally: the spectral components at f ± α/2 are both
     moved to f by u = x·e^{−iπαt}, v = x·e^{+iπαt}, and the SCF is just their cross-spectrum."""
     u, v = _shifted(x, alpha, conj, n0)
-    U, f, _ = stft(u, nchan, hop, window, absolute=False)
-    V, _, _ = stft(v, nchan, hop, window, absolute=False)
+    U, f, starts = stft(u, nchan, hop, window, n0=n0, absolute=False)
+    V, _, _ = stft(v, nchan, hop, window, n0=n0, absolute=False)
     w2 = (make_window(window, nchan, x.device) ** 2).sum()
     S = (U * V.conj()).mean(0) / w2
     Su, Sv = (U.abs() ** 2).mean(0) / w2, (V.abs() ** 2).mean(0) / w2
@@ -173,9 +173,8 @@ def scf_slice(x, alpha, nchan=256, *, hop=None, window="hann", conj=False, n0=0,
         # an improper signal (BPSK: E[x·x] ≠ 0) adds Isserlis' second pairing, |E[U·V]|², the
         # conjugate SCF at 2f: frame products referenced to absolute time accumulate it, and its
         # excess over its own noise floor V·Su·Sv is the term (0 for a proper signal)
-        Ua, _, _ = stft(u, nchan, hop, window, n0=n0, absolute=True)
-        Va, _, _ = stft(v, nchan, hop, window, n0=n0, absolute=True)
-        Sc2 = ((Ua * Va).mean(0) / w2).abs() ** 2
+        D = demod(nchan, starts, x.device)
+        Sc2 = ((U * V * (D * D)).mean(0) / w2).abs() ** 2
         E = torch.sqrt(Vr * (Su * Sv + (Sc2 - Vr * Su * Sv).clamp(min=0)))
     return Slice(f, S, C, E, float(alpha), conj, "tsm")
 
@@ -224,7 +223,7 @@ def scf_fsm(x, alpha, *, df=1 / 128, conj=False, window="hann", n0=0, points=Non
     return Slice(f[::step], S[::step], C[::step], None, float(alpha), conj, "fsm")
 
 
-def _smooth_len(n: int, unit: int = 1) -> int:
+def smooth_len(n: int, unit: int = 1) -> int:
     """The largest multiple of `unit` not above n whose other factors are 2, 3 or 5: nearly all of
     a record, at a length the FFT is fast for. (Rounding down to a power of two discards up to half
     of it: our FAM and SSCA once did, as phwl's and PySDR's FAMs do.)"""
@@ -241,6 +240,9 @@ def _smooth_len(n: int, unit: int = 1) -> int:
             p3 *= 3
         p2 *= 2
     return best * unit
+
+
+_smooth_len = smooth_len
 
 
 def _psd_at(S0, nchan):
@@ -287,6 +289,8 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1):
     FFT is padded to M = pad·P, sampling α every 1/(pad·P·L) at the resolution 1/(P·L): Hamming
     over frames otherwise scallops a cycle frequency between grid lines by up to 0.87 dB."""
     Np = nchan
+    if Np < 4 or Np % 4:
+        raise ValueError(f"FAM channel count nchan must be a multiple of 4 (≥ 4), not {Np}")
     L = Np // 4
     if len(x) < 2 * Np:
         raise ValueError(f"FAM with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
@@ -560,9 +564,11 @@ def fast_sc(x, nchan=128, *, conj=False, hop=None, window="hann", alpha_range=No
     Δt·Δf ≈ N/Nw. `alphas` evaluates exactly at given cycle frequencies (one DFT over frames
     each) instead of the FFT grid; `equalise=False` returns the raw strips (for comparison)."""
     Nw = nchan
-    R = hop or Nw // 4
+    R = hop or max(1, Nw // 4)
     if R > Nw:
         raise ValueError(f"the frame FFT must reach |δ| = Δf/2: hop ≤ nchan, not {R} > {Nw}")
+    if len(x) < Nw + R:
+        raise ValueError(f"Fast-SC with {Nw} channels (hop {R}) needs at least {Nw + R} samples, not {len(x)}")
     X, fk, starts = stft(x, Nw, R, window, n0=n0, absolute=True)
     I, dev = X.shape[0], x.device
     w = make_window(window, Nw, dev)
@@ -576,8 +582,8 @@ def fast_sc(x, nchan=128, *, conj=False, hop=None, window="hann", alpha_range=No
     if alphas is None:
         rng = alpha_range or ((-1.0, 1.0) if conj else (0.0, 1.0))
         k1, k2, pp = _fsc_pairs(Nw, conj, *rng)
-        M = 1 << int(math.ceil(math.log2(pad * I)))
-        Q = int(M * R // (2 * Nw))
+        M = max(1 << int(math.ceil(math.log2(pad * I))), 2 * Nw // R)
+        Q = max(1, int(M * R // (2 * Nw)))
         q = torch.arange(-Q, Q)
         delta = q.to(torch.float64) / (M * R)
         ref = (-((q * n0) % (M * R)).to(torch.float64) / (M * R))          # e^{−i2πδ·n0}, exact
@@ -626,20 +632,90 @@ def fast_sc_image(x, nchan=128, *, conj=False, rows=256, cols=None, alpha_range=
     cols = cols or nchan
     lo, hi = alpha_range
     centres = lambda n, a, b: a + (torch.arange(n, dtype=torch.float64) + 0.5) * (b - a) / n
+    c2 = pl.C.abs() ** 2
+    in_view = ((pl.alpha >= lo) & (pl.alpha < hi)).to(c2.device)
+    if conj:
+        self_col = (pl.f[0].abs() < 0.5 / nchan).to(c2.device)
+        other = in_view & ~self_col[None, :]
+        own = in_view & self_col[None, :]
+        med = max((float(row[m].median()) for row, m in zip(c2, other) if bool(m.any())), default=0.0)
+        null = dict(median=med, cells=float(other.sum()), self_cells=float(own.sum()))
+    else:
+        med = max((float(row[m].median()) for row, m in zip(c2, in_view) if bool(m.any())), default=0.0)
+        null = dict(median=med, cells=float(in_view.sum()), self_cells=0.0)
     return dict(S=pl.image(rows, cols, alpha_range, "S"), C=pl.image(rows, cols, alpha_range, "C"),
                 alpha=centres(rows, lo, hi), f=centres(cols, -0.5, 0.5),
                 profile=pl.profile("C", alpha_range, bins=profile_bins)[1],
                 profile_alpha=centres(profile_bins, lo, hi), df=pl.df, dalpha=pl.dalpha, dt=pl.dt, K=pl.K,
-                null=dict(median=float((pl.C.abs() ** 2).median(dim=1).values.max()), cells=pl.C.numel()))
+                null=null)
 
 
 def fast_sc_guide(img, pfa):
     """The H₀ level of a Fast-SC coherence image for overall false-alarm probability `pfa`: each
     strip offset δ has its own null level (the equalisation lifts strip edges), and the largest
-    per-δ median of |C|² estimates it (features are sparse); |C|² is exponential above it, and
-    Bonferroni counts every cell."""
+    per-δ median of |C|² over non-self cells estimates μ = median/ln 2 (features are sparse);
+    conjugate self-pairs (f = 0, X·X) have twice the variance (2μ), just as in `fam_guide`;
+    Bonferroni counts every cell in view."""
     n = img["null"]
-    return math.sqrt(n["median"] / math.log(2) * math.log(n["cells"] / pfa))
+    mu = n["median"] / math.log(2)
+    g2 = mu * math.log(max(n["cells"], 1.0) / pfa)
+    if n.get("self_cells"):
+        g2 = max(g2, 2 * mu * math.log(n["self_cells"] / pfa))
+    return math.sqrt(g2)
+
+
+def subband_probe(x, f1: float, f2: float, nchan: int = 128, *, hop: int | None = None, conj: bool = False,
+                  window: str = "hann", n0: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+    """Sub-band product stream z_m = X_m(f₁)·X_m^(*)(f₂)/√(P₁P₂) and its cumulative mean (converging
+    to the spectral coherence C^α(f) at f = (f₁ ± f₂)/2, α = f₁ ∓ f₂). Returns (z, running_mean)."""
+    x = as_signal(x)
+    hop = hop or max(1, nchan // 2)
+    X1 = demodulate(x, f1, nchan, hop=hop, window=window, n0=n0)
+    X2 = demodulate(x, f2, nchan, hop=hop, window=window, n0=n0)
+    norm = torch.sqrt((X1.abs() ** 2).mean() * (X2.abs() ** 2).mean()).clamp(min=1e-20)
+    z = X1 * (X2 if conj else X2.conj()) / norm
+    mean = cumsum(z, 0) / torch.arange(1, len(z) + 1, device=z.device)
+    return z, mean
+
+
+class ProbeStream:
+    """Streaming sub-band correlation probe: accumulates X_m(f₁)·X_m^(*)(f₂) across arbitrary chunks
+    with exact frame continuity, matching `subband_probe` on the full stream."""
+
+    def __init__(self, f1: float, f2: float, nchan: int = 128, *, hop: int | None = None, conj: bool = False,
+                 window: str = "hann"):
+        self.f1, self.f2, self.nchan = float(f1), float(f2), int(nchan)
+        self.hop = hop or max(1, self.nchan // 2)
+        self.conj, self.window = bool(conj), window
+        self._tail: torch.Tensor | None = None
+        self._tail_n0: int = 0
+        self.sum: complex = 0j
+        self.p1: float = 0.0
+        self.p2: float = 0.0
+        self.count: int = 0
+
+    def push(self, x_new, n0: int) -> tuple[torch.Tensor, complex, int] | None:
+        "Ingest samples starting at `n0`; returns (normalised products, running mean, total frames) or None."
+        x_new = as_signal(x_new)
+        if self._tail is None:
+            seg, seg_n0 = x_new, int(n0)
+        else:
+            seg, seg_n0 = torch.cat([self._tail.to(x_new.device), x_new]), self._tail_n0
+        M = (len(seg) - self.nchan) // self.hop + 1
+        if M < 1:
+            self._tail, self._tail_n0 = seg, seg_n0
+            return None
+        X1 = demodulate(seg, self.f1, self.nchan, hop=self.hop, window=self.window, n0=seg_n0)
+        X2 = demodulate(seg, self.f2, self.nchan, hop=self.hop, window=self.window, n0=seg_n0)
+        used = M * self.hop
+        self._tail, self._tail_n0 = seg[used:], seg_n0 + used
+        prod = X1 * (X2 if self.conj else X2.conj())
+        self.p1 += float((X1.abs() ** 2).sum())
+        self.p2 += float((X2.abs() ** 2).sum())
+        self.sum += complex(prod.sum())
+        self.count += M
+        norm = math.sqrt(max(self.p1 / self.count, 1e-30) * max(self.p2 / self.count, 1e-30))
+        return prod / norm, self.sum / self.count / norm, self.count
 
 
 attach("fam", image=fam_image, guide=fam_guide)

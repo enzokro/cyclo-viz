@@ -33,19 +33,22 @@ the app walks through it with equations.
 
 | view | what it shows | computed with |
 |---|---|---|
-| **Spectral correlation plane** (3-D surface or map) | `|C^α(f)|` or `|S^α(f)|`, non-conjugate or conjugate; drag the *est ⟷ theory* wipe to compare against exact theory | FFT Accumulation Method or Antoni's Fast-SC (your choice) |
-| **Cycle-domain profile** | `max_f |C^α(f)|`: the cycle frequencies, blindly detected and labelled from theory | SSCA + a standardised null test |
-| **α-slice** | `S^α(f)`, `C^α(f)` at the selected α, with theory | Gardner's frequency-shift TSM |
-| **Higher order** | cyclic-cumulant fingerprint `|C(n,m)|^{2/n}/P` with standard errors, the carrier and symbol rate estimated *blind* (shown against the truth when the scene knows it) | blind f₀ and 1/T → time-varying moments → cumulants |
+| **Spectral correlation plane** (3-D surface or map) | `|C^α(f)|` or `|S^α(f)|`, non-conjugate or conjugate; drag or snap (`Est`, `50%`, `Th`) the *est ⟷ theory* wipe to compare against exact theory | FFT Accumulation Method or Antoni's Fast-SC (your choice) |
+| **Cycle-domain profile** | `max_f |C^α(f)|`: the cycle frequencies, blindly detected and labelled from theory (`J`/`K` to step) | SSCA + a standardised null test |
+| **α-slice** | `S^α(f)`, `C^α(f)` at the selected α with calibrated ±2σ Welch confidence band and exact theory | Gardner's frequency-shift TSM (`scf_slice(..., err=True)`) |
+| **Higher order** | cyclic-cumulant fingerprint `|C(n,m)|^{2/n}/P` with standard errors, hover z-scores, blind carrier/rate, and multi-signal candidates | blind f₀ and 1/T → time-varying moments → cumulants |
 | **Channelizer** | PSD + scrolling waterfall; click two sub-bands to correlate them | STFT |
-| **Sub-band probe** | the products `X(f+α/2)·X*(f−α/2)` scattering, and their average converging to `C^α(f)` | complex demodulates |
-| **Time-varying moments** | `R(t, τ)` synthesised from the detected cycle frequencies (toggle each one, or *synthesize* them in order), plus power `R(t,0)` and the mean `m(t)` | cyclic autocorrelation |
+| **Sub-band probe** | the products `X(f+α/2)·X*(f−α/2)` scattering, and their average converging to `C^α(f)` | `cyclo.subband_probe` / `ProbeStream` |
+| **Cyclic moments** | `R(t, τ)` and `R_{x*}(t, τ)` synthesised from the detected cycle frequencies (toggle each one, or *synthesize* them in order), plus power `R(t,0)` and the mean `m(t)` | `cyclo.cyclic_autocorrelation` / `CAFStream` |
 
-Everything is linked to a single selected `(f, α)`. Click it on the plane, the profile or the
-waterfall, and every view follows. **Play** streams the infinite time series. The waterfall
-scrolls, the FAM integrates over a sliding window, and the probe and the moments accumulate, so
-you watch features condense out of the noise as `Δt·Δf` grows. Change a parameter mid-stream and
-the stream simply continues with the new signal.
+Everything is linked to a single selected `(f, α)`. Click it on the plane, the profile, the
+waterfall, or the **live Signal Brief** ribbon, and every view follows. Press **`⌘K`** (or `/`)
+for the **Command Palette** to search all 16 scenes, jump to detected cycle frequencies, or run
+shorthand mutations (`bpsk snr -5`, `add iq`, `fast-sc`); switch between **Overview**,
+**Bifrequency**, and **Time & Probe** workspace focus modes (`1`/`2`/`3`), maximize any panel
+(`⛶`), undo/redo changes (`⌘Z`/`⇧⌘Z`), or export any scene as reproducible Python/JSON. **Play**
+(`Space`) streams the infinite time series so you watch features condense out of the noise as
+`Δt·Δf` grows. Change a parameter mid-stream and the stream simply continues with the new signal.
 
 Sixteen curated scenes tell the field's classic stories:
 
@@ -173,8 +176,9 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
 | `ssca` | Strip Spectral Correlation Analyzer, α-resolution 1/N | Brown & Loomis (1993) |
 | `cms` | cyclic modulation spectrum / coherence | Antoni (2007, 2017) |
 | `fast_sc` | Fast-SC: frequency-shifted STFT channel pairs, FFT over frames, each strip equalised by the window's response `R_w(δ)` | Antoni, Xin & Hamzaoui (2017) |
-| `cyclic_autocorrelation`, `cyclic_mean`, `tv_autocorr`, `find_lines` | cyclic moments, time-varying moments, additive sine waves | Gardner; Napolitano (2019) |
-| `cyclic_cumulants` | sine-wave extraction of temporal moments → moment-to-cumulant formula → cyclic cumulants | Spooner & Gardner (1994) |
+| `cyclic_autocorrelation`, `CAFStream`, `cyclic_mean`, `tv_autocorr`, `find_lines` | cyclic moments, streaming CAF, time-varying moments, additive sine waves | Gardner; Napolitano (2019) |
+| `subband_probe`, `ProbeStream`, `spectral.demodulate` | sub-band complex demodulates and streaming coherence probe | Gardner (1991) |
+| `cyclic_cumulants` | sine-wave extraction of temporal moments → moment-to-cumulant formula → cyclic cumulants (zero-lag and general lag vector `taus`, automatic non-zero-mean detection) | Spooner & Gardner (1994) |
 | `estimate_rate`, `estimate_carrier`, `blind_cumulants` | blind carrier and symbol rate to ≪ 1/N: the second-order rate family whose harmonics are sine waves of the same `xⁿ` that gave the carrier, refined by ML frequency estimation | in the spirit of Spooner |
 | `search` | blind search: each SSCA cell standardised by its *exact* null variance `V = (Σg²/w_c²)∫|W(ν−f_k)|²S⁰(ν)S⁰(ν−α)dν` (+ the conjugate self-term), so `|Z|²/V ~ Exp(1)` under "stationary Gaussian with this PSD"; a non-Gaussian excess (impulsive signals) measured from each strip's null cells; threshold `ln(n/p_fa)`, prominence-based peak picking, then each peak confirmed as time-coherent: the same complex mean in 8 segments, `F(2, 14)` | — |
 | `lag_search` | lags where R⁰(τ) stands out of its null `∫S⁰²/n`, and the lines of their lag products: OFDM's prefix, at 1/N resolution | — |

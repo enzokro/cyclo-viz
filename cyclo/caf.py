@@ -44,9 +44,13 @@ def caf(x: torch.Tensor, alphas, taus, *, conj: bool = False, n0: int = 0, block
     N = len(x)
     alphas = torch.as_tensor(alphas, dtype=torch.float64)
     taus = torch.as_tensor(taus, dtype=torch.long)
+    if taus.numel() == 0 or alphas.numel() == 0:
+        return torch.empty(len(alphas), len(taus), dtype=torch.complex64, device=x.device)
+    tmax = int(taus.abs().max())
+    if tmax >= N:
+        raise ValueError(f"max lag |τ| = {tmax} must be strictly less than record length {N}")
     E = exp_matrix(alphas, N, n0, x.device).T                  # (N, A); time index = 2nd factor
     y = x if conj else x.conj()
-    tmax = int(taus.abs().max())
     xpad = torch.cat([x.new_zeros(tmax), x, x.new_zeros(tmax)])
     lagged = xpad.unfold(0, N, 1)                                 # row j: x[n + j − tmax], zero outside
     out = []
@@ -58,6 +62,47 @@ def caf(x: torch.Tensor, alphas, taus, *, conj: bool = False, n0: int = 0, block
     Ra = torch.cat(out, 0).T                                       # asymmetric: ⟨x(t+τ)x*(t)e^{−i2παt}⟩
     sym = cis_cycles(-alphas[:, None] * taus.to(torch.float64)[None, :] / 2)
     return Ra * sym.to(torch.complex64).to(x.device)
+
+
+class CAFStream:
+    """Streaming cyclic autocorrelation accumulator R^α(τ) (symmetric convention, non-conjugate or
+    conjugate): ingests chunks of samples in order with exact lag continuity and zero-padding-free
+    interior sums."""
+
+    def __init__(self, alphas, taus, *, conj: bool = False):
+        self.alphas = torch.as_tensor(alphas, dtype=torch.float64).flatten()
+        self.taus = torch.as_tensor(taus, dtype=torch.long).flatten()
+        self.conj = bool(conj)
+        self.tmax = int(self.taus.abs().max()) if len(self.taus) else 0
+        self._sym = cis_cycles(-self.alphas[:, None] * self.taus.to(torch.float64)[None, :] / 2).to(torch.complex64)
+        self._hist: torch.Tensor | None = None
+        self._hist_n0: int = 0
+        self._sum: torch.Tensor | None = None
+        self.count: int = 0
+
+    def push(self, x_new, n0: int) -> tuple[torch.Tensor, int] | None:
+        "Ingest samples starting at `n0`; returns (current R^α(τ), settled sample count) or None."
+        if len(self.alphas) == 0 or len(self.taus) == 0:
+            return None
+        x_new = as_signal(x_new)
+        if self._hist is None:
+            seg, seg_n0 = x_new, int(n0)
+        else:
+            seg, seg_n0 = torch.cat([self._hist.to(x_new.device), x_new]), self._hist_n0
+        lo, hi = self.tmax, len(seg) - self.tmax
+        if hi <= lo:
+            self._hist, self._hist_n0 = seg, seg_n0
+            return None
+        n = hi - lo
+        E = exp_matrix(self.alphas, n, seg_n0 + lo, seg.device)
+        y = seg[lo:hi] if self.conj else seg[lo:hi].conj()
+        Z = torch.stack([seg[lo + int(t): hi + int(t)] * y for t in self.taus.tolist()], 1)
+        inc = (E @ Z) * self._sym.to(seg.device)
+        self._sum = inc if self._sum is None else self._sum.to(seg.device) + inc
+        self.count += n
+        self._hist = seg[hi - self.tmax:] if self.tmax else None
+        self._hist_n0 = seg_n0 + hi - self.tmax
+        return self._sum / self.count, self.count
 
 
 def tv_autocorr(coef: torch.Tensor, alphas, taus, t: torch.Tensor) -> torch.Tensor:
@@ -86,9 +131,11 @@ def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 2
     X = torch.fft.fftshift(torch.fft.fft(x * w, n=pad * N))
     P = X.abs() ** 2 / (w ** 2).sum()
     Pc = P.cpu()
+    smooth = min(smooth, len(Pc) if len(Pc) % 2 else max(1, len(Pc) - 1))
     k = smooth // 2
-    padded = torch.cat([Pc[-k:], Pc, Pc[:k]])
-    floor = padded.unfold(0, smooth, 1).median(-1).values / 0.693     # median of Exp(1) = ln 2
+    padded = torch.cat([Pc[-k:], Pc, Pc[:k]]) if k > 0 else Pc
+    floor = padded.unfold(0, smooth, 1).median(-1).values / math.log(2)   # median of Exp(1) = ln 2
+    floor = floor.clamp(min=1e-30)
     thresh = floor * torch.log(torch.tensor(len(P) / pfa))
     left, right = Pc.roll(1), Pc.roll(-1)                              # circular: a line at ±½ is a line
     loc = (Pc > left) & (Pc >= right) & (Pc > thresh)

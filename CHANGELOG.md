@@ -9,6 +9,19 @@ heading matches the tag.
 
 ### Added
 
+- Non-zero-lag cyclic cumulants: `cyclic_cumulants(..., taus=...)`, `cumulant(..., taus=...)`,
+  `lag_product`, and exact `theory.cyclic_cumulant(..., taus=...)` for general lag vectors τ.
+- Streaming and sub-band primitives promoted from `cyclo_viz` into `cyclo`: `CAFStream` (both
+  non-conjugate and conjugate), `ProbeStream`, `subband_probe`, and `spectral.demodulate`.
+- `cyclo/py.typed` (PEP 561) and `mypy` typechecking in CI.
+- Redesigned `cyclo_viz` dashboard: Command & Scene Palette (`⌘K` / `/`) with fuzzy search across
+  16 categorized scenes, live detected cycle frequencies, and deterministic shorthand commands
+  (`"bpsk snr -5"`, `"add iq"`, `"fast-sc"`); live Agentic Signal Brief with clickable feature
+  chips and physics-grounded "Explore Next" actions; Workspace Focus Modes (`Overview`,
+  `Bifrequency`, `Time & Probe`) plus single-panel maximize (`⛶`); Undo/Redo (`⌘Z` / `⇧⌘Z`);
+  calibrated ±2σ Welch confidence bands and interactive hover tooltips on α-slice and higher-order
+  cumulant bars; clickable timing telemetry breakdown; live conjugate CAF streaming; Python and
+  JSON scene export.
 - One contract for the estimators (`cyclo.registry`): the signal first, the defining arguments
   positionally, every option by keyword; the signal converted at the boundary (real, complex128 or
   NumPy in, 1-D complex64 used); the channel count `nchan` everywhere. `ESTIMATORS` registers them
@@ -61,6 +74,11 @@ heading matches the tag.
 
 ### Changed
 
+- `cyclic_cumulants` defaults to `zero_mean=None`, auto-detecting first-order spectral lines so
+  non-zero-mean signals (OOK, AM) automatically subtract their time-varying mean while symmetric
+  constellations still skip odd-order partitions.
+- `blind.candidates` avoids recomputing `_order_lines`, requires ≥ 2 odd lattice matches, and
+  rejects half/quarter subharmonics of listed rates.
 - `search` reports every peak over its threshold (a cap of 24 dropped true features in dense
   scenes) and confirms them at p_fa over all the peaks confirmed (Bonferroni).
 - `ssca` and `fam` use all of the record (they rounded it down to a power of two, as phwl's and
@@ -92,6 +110,17 @@ heading matches the tag.
 
 ### Fixed
 
+- `theory.cyclic_cumulant` under phase noise (`0j` when `n ≠ 2m`, `None` when post-filtered or
+  non-zero-lag); `theory.psd` / `_accumulate(..., alias=0)` under phase noise; `theory.expected`
+  SSCA line kernel and complex `R_w(δ)`.
+- `fast_sc_image` / `fast_sc_guide` conjugate self-pair (`f = 0`, variance `2μ`) null calibration.
+- `scf_slice(..., err=True)` reuses STFTs for `Sc2` (avoiding two redundant STFTs); `null_variance`
+  handles short records (`< 1024` samples); `Process.timescale` / `vibrate`, `caf`, `fast_sc`, and
+  `search(plane=...)` validate arguments defensively; `Atom` and `Tone` share phase-noise and RF
+  filter helpers.
+- `cyclo_viz` live FAM frame count (`smooth_len` instead of power-of-two truncation), stale HOS
+  cancellation across scene switches, `Cache-Control: no-store` on `/static/*`, and frontend
+  `frame(now, dt)` argument order in `CycleProfile`, `Probe`, and `Moments`.
 - `detect.lag_search` subtracts the record's own sine waves first: a tone kept R⁰(τ) from decaying
   and hid an OFDM prefix.
 - `rng.Walk` and `fast_sc` raise ValueError rather than assert. `spectral.csd` (unused) is gone.

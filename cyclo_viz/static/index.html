@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>cyclo · cyclostationary explorer</title>
+  <title>cyclo · cyclostationary instrument</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -13,93 +13,218 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23ffb35c' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2359d0ff'/%3E%3C/svg%3E">
 </head>
 <body>
-<div class="app">
+<div class="app" id="app" data-layout="overview">
   <header class="topbar">
-    <div class="brand">
-      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
-        <defs><linearGradient id="lg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#ffb35c"/><stop offset="1" stop-color="#59d0ff"/></linearGradient></defs>
-        <path d="M4 20 C 9 6, 14 6, 20 20 S 31 34, 36 20" fill="none" stroke="url(#lg)" stroke-width="2.6" stroke-linecap="round"/>
-        <path d="M4 20 C 9 34, 14 34, 20 20 S 31 6, 36 20" fill="none" stroke="url(#lg)" stroke-width="1.2" stroke-linecap="round" opacity=".45"/>
-      </svg>
-      <div class="wordmark"><span>cyclo</span><small>cyclostationary explorer</small></div>
+    <div class="top-left">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#ffb35c"/><stop offset="1" stop-color="#59d0ff"/></linearGradient></defs>
+          <path d="M4 20 C 9 6, 14 6, 20 20 S 31 34, 36 20" fill="none" stroke="url(#lg)" stroke-width="2.6" stroke-linecap="round"/>
+          <path d="M4 20 C 9 34, 14 34, 20 20 S 31 6, 36 20" fill="none" stroke="url(#lg)" stroke-width="1.2" stroke-linecap="round" opacity=".42"/>
+        </svg>
+        <div class="wordmark"><span>cyclo</span></div>
+      </div>
+
+      <div class="scene-wrap">
+        <button type="button" class="cmd-trigger" id="cmd-trigger" title="Browse 16 scenes, jump to features, or run commands (⌘K)">
+          <span class="cmd-dot" id="scene-dot"></span>
+          <span class="cmd-scene-name" id="scene-name">BPSK</span>
+          <span class="cmd-scene-cat" id="scene-cat">Linear</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <button type="button" class="icon-btn reset-scene" id="reset-scene" title="Reset scene to preset defaults" aria-label="Reset scene" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11.4M3.2 4v3.5h3.5"/></svg>
+        </button>
+      </div>
     </div>
-    <nav class="presets" id="presets" aria-label="Scenes"></nav>
-    <div class="transport">
-      <button class="play" id="play" title="Play the infinite time series (space)" aria-label="Play">
-        <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5.5v13l11-6.5z"/></svg>
-        <svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+
+    <div class="top-center">
+      <div class="seg workspace-seg" data-key="layout" role="tablist" aria-label="Workspace view">
+        <button type="button" data-v="overview" class="on" title="Balanced 6-panel workbench (1)">Overview</button>
+        <button type="button" data-v="bifreq" title="Focus on bifrequency plane, profile & slice (2)">Bifrequency</button>
+        <button type="button" data-v="time" title="Focus on channelizer, probe & cyclic moments (3)">Time &amp; Probe</button>
+      </div>
+    </div>
+
+    <div class="top-right">
+      <div class="icon-group" aria-label="History">
+        <button type="button" class="icon-btn" id="undo-btn" title="Undo scene change (⌘Z)" aria-label="Undo" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.5 2.8 7.5 6 10.5M3.2 7.5H10a3.2 3.2 0 1 1 0 6.4H8"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="redo-btn" title="Redo scene change (⇧⌘Z)" aria-label="Redo" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4.5 13.2 7.5 10 10.5M12.8 7.5H6a3.2 3.2 0 1 0 0 6.4h2"/></svg>
+        </button>
+      </div>
+      <button type="button" class="play" id="play" title="Play/pause infinite time series (Space)" aria-label="Play">
+        <svg viewBox="0 0 24 24" class="i-play" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg viewBox="0 0 24 24" class="i-pause" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+        <span class="play-lbl">Live</span>
       </button>
-      <div class="stats" id="stats"></div>
-      <button class="ghost" id="primer-btn">Primer</button>
+      <button type="button" class="telemetry" id="stats" title="Click for compute timing breakdown"></button>
+      <button type="button" class="icon-btn" id="sidebar-toggle" title="Toggle composer rail ([)" aria-label="Toggle composer">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6.2 2.5v11"/></svg>
+      </button>
+      <button type="button" class="ghost" id="primer-btn" title="Cyclostationarity primer & equations (?)">Primer</button>
     </div>
   </header>
 
-  <div class="body">
-    <aside class="composer" id="composer"></aside>
+  <div class="body" id="body">
+    <aside class="composer" id="composer" aria-label="Signal and engine controls"></aside>
 
-    <main class="stage">
-      <section class="panel hero" id="hero">
-        <header>
-          <div class="ttl">
-            <h2 id="hero-title">Spectral coherence</h2>
-            <div class="eq" data-tex-id="hero"></div>
+    <div class="workspace">
+      <section class="brief" id="brief" aria-label="Live signal brief"></section>
+
+      <main class="stage" id="stage">
+        <section class="panel hero" id="hero">
+          <header>
+            <div class="ttl">
+              <h2 id="hero-title">Spectral coherence</h2>
+            </div>
+            <div class="tools">
+              <div class="seg" data-key="mode">
+                <button type="button" data-v="3d" class="on" title="3D lit surface (M)">3D</button>
+                <button type="button" data-v="map" title="2D bifrequency map (M)">Map</button>
+              </div>
+              <div class="seg" data-key="quantity">
+                <button type="button" data-v="C" class="on" title="Spectral coherence |C|">|C|</button>
+                <button type="button" data-v="S" title="Spectral correlation |S| (dB)">|S|</button>
+              </div>
+              <div class="seg kind" data-key="conj">
+                <button type="button" data-v="0" class="on nc" title="Non-conjugate X·X* (C)">NC</button>
+                <button type="button" data-v="1" class="cj" title="Conjugate X·X (C)">Conj</button>
+              </div>
+              <div class="wipe" id="wipe-wrap" title="Wipe between estimate (left) and exact theory (right)">
+                <button type="button" class="wipe-snap on" data-split="1" title="Show 100% estimate">est</button>
+                <input type="range" id="wipe" min="0" max="1" step="0.001" value="1" aria-label="Estimate to theory wipe">
+                <button type="button" class="wipe-snap th" data-split="0" title="Show 100% exact theory">th</button>
+                <button type="button" class="wipe-snap mid" data-split="0.5" title="50/50 side-by-side split">50%</button>
+              </div>
+              <button type="button" class="expand-btn" data-expand="hero" title="Expand panel (Esc to restore)" aria-label="Expand spectral correlation panel">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/></svg>
+              </button>
+              <button type="button" class="info" data-info="hero" aria-label="Equations and theory for spectral correlation">i</button>
+            </div>
+          </header>
+          <div class="viz">
+            <canvas class="gl"></canvas>
+            <canvas class="ovl"></canvas>
+            <div class="tip"></div>
+            <div class="hero-hud" id="hero-hud">
+              <button type="button" id="cam-orbit" class="hud-btn on" title="Toggle gentle 3D sway">Orbit</button>
+              <button type="button" id="cam-reset" class="hud-btn" title="Reset 3D camera (double-click canvas)">Reset</button>
+            </div>
+            <div class="busy" id="busy"><span></span><b id="busy-lbl">Computing…</b></div>
           </div>
-          <div class="tools">
-            <div class="seg" data-key="mode"><button data-v="3d" class="on">3D</button><button data-v="map">Map</button></div>
-            <div class="seg" data-key="quantity"><button data-v="C" class="on" title="Spectral coherence |C|">|C|</button><button data-v="S" title="Spectral correlation |S| (dB)">|S|</button></div>
-            <div class="seg kind" data-key="conj"><button data-v="0" class="on nc">Non-conj</button><button data-v="1" class="cj">Conj</button></div>
-            <label class="wipe" title="Wipe between estimate and exact theory"><span>est</span><input type="range" id="wipe" min="0" max="1" step="0.001" value="1"><span>theory</span></label>
-            <button class="info" data-info="hero" aria-label="About this view">i</button>
-          </div>
-        </header>
-        <div class="viz"><canvas class="gl"></canvas><canvas class="ovl"></canvas><div class="tip"></div>
-          <div class="story" id="story"></div>
-          <div class="busy" id="busy"><span></span></div>
+        </section>
+
+        <div class="side">
+          <section class="panel" id="cdp">
+            <header>
+              <div class="ttl"><h2>Cycle-domain profile</h2></div>
+              <div class="tools">
+                <div class="legend" aria-hidden="true">
+                  <i class="nc"></i>NC <i class="cj"></i>Conj <i class="th"></i>Theory <i class="dt"></i>Det
+                </div>
+                <button type="button" class="expand-btn" data-expand="cdp" title="Expand panel" aria-label="Expand cycle-domain profile">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/></svg>
+                </button>
+                <button type="button" class="info" data-info="cdp" aria-label="About cycle-domain profile">i</button>
+              </div>
+            </header>
+            <div class="viz"><canvas></canvas><div class="tip"></div></div>
+          </section>
+
+          <section class="panel tabs" id="side2">
+            <header>
+              <div class="ttl">
+                <div class="seg tabsel" data-key="tab">
+                  <button type="button" data-v="slice" class="on">α-slice</button>
+                  <button type="button" data-v="hos">Higher order</button>
+                </div>
+              </div>
+              <div class="tools">
+                <div class="seg" data-key="sliceq">
+                  <button type="button" data-v="C" class="on">|C|</button>
+                  <button type="button" data-v="S">|S|</button>
+                </div>
+                <button type="button" class="expand-btn" data-expand="side2" title="Expand panel" aria-label="Expand slice and higher-order panel">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/></svg>
+                </button>
+                <button type="button" class="info" data-info="slice" aria-label="About α-slice and higher-order cumulants">i</button>
+              </div>
+            </header>
+            <div class="panel-meta" id="side2-meta"></div>
+            <div class="viz"><canvas></canvas><div class="tip"></div></div>
+          </section>
         </div>
-      </section>
 
-      <div class="side">
-        <section class="panel" id="cdp">
-          <header><div class="ttl"><h2>Cycle-domain profile</h2><div class="eq" data-tex-id="cdp"></div></div>
-            <div class="tools"><div class="legend"><i class="nc"></i>non-conj <i class="cj"></i>conj <i class="th"></i>theory <i class="dt"></i>detected</div>
-              <button class="info" data-info="cdp" aria-label="About">i</button></div></header>
-          <div class="viz"><canvas></canvas><div class="tip"></div></div>
-        </section>
-        <section class="panel tabs" id="side2">
-          <header><div class="ttl"><div class="seg tabsel" data-key="tab"><button data-v="slice" class="on">α-slice</button><button data-v="hos">Higher order</button></div>
-            <div class="eq" data-tex-id="slice"></div></div>
-            <div class="tools"><div class="seg" data-key="sliceq"><button data-v="C" class="on">|C|</button><button data-v="S">|S|</button></div>
-              <button class="info" data-info="slice" aria-label="About">i</button></div></header>
-          <div class="viz"><canvas></canvas><div class="tip"></div></div>
-        </section>
-      </div>
+        <div class="bottom">
+          <section class="panel" id="wf">
+            <header>
+              <div class="ttl"><h2>Channelizer</h2></div>
+              <div class="tools">
+                <span class="hint" id="wf-hint">click 2 bands · ⌥ conj</span>
+                <button type="button" class="expand-btn" data-expand="wf" title="Expand panel" aria-label="Expand channelizer">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/></svg>
+                </button>
+                <button type="button" class="info" data-info="wf" aria-label="About channelizer">i</button>
+              </div>
+            </header>
+            <div class="viz stack">
+              <canvas class="psd"></canvas>
+              <div class="wfwrap"><canvas class="gl"></canvas><canvas class="ovl"></canvas></div>
+            </div>
+          </section>
 
-      <div class="bottom">
-        <section class="panel" id="wf">
-          <header><div class="ttl"><h2>Channelizer</h2><div class="eq" data-tex-id="wf"></div></div>
-            <div class="tools"><span class="hint" id="wf-hint">click two sub-bands</span><button class="info" data-info="wf" aria-label="About">i</button></div></header>
-          <div class="viz stack"><canvas class="psd"></canvas><div class="wfwrap"><canvas class="gl"></canvas><canvas class="ovl"></canvas></div></div>
-        </section>
-        <section class="panel" id="probe">
-          <header><div class="ttl"><h2>Sub-band probe</h2><div class="eq" data-tex-id="probe"></div></div>
-            <div class="tools"><button class="info" data-info="probe" aria-label="About">i</button></div></header>
-          <div class="viz"><canvas></canvas></div>
-        </section>
-        <section class="panel" id="moments">
-          <header><div class="ttl"><h2>Time-varying moments</h2><div class="eq" data-tex-id="moments"></div></div>
-            <div class="tools"><div class="seg" data-key="mkind"><button data-v="0" class="on nc">R(t,τ)</button><button data-v="1" class="cj">R<sub>x*</sub>(t,τ)</button></div>
-              <div class="seg" data-key="mshow"><button data-v="abs" class="on">|·|</button><button data-v="phase" title="Domain colouring: hue = phase, brightness = magnitude">∠</button><button data-v="re">Re</button></div>
-              <button class="info" data-info="moments" aria-label="About">i</button></div></header>
-          <div class="viz mviz"><canvas></canvas><div class="chips" id="chips"></div></div>
-        </section>
-      </div>
-    </main>
+          <section class="panel" id="probe">
+            <header>
+              <div class="ttl"><h2>Sub-band probe</h2></div>
+              <div class="tools">
+                <button type="button" class="expand-btn" data-expand="probe" title="Expand panel" aria-label="Expand sub-band probe">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/></svg>
+                </button>
+                <button type="button" class="info" data-info="probe" aria-label="About sub-band probe">i</button>
+              </div>
+            </header>
+            <div class="probe-hud top" id="probe-top"></div>
+            <div class="viz"><canvas></canvas></div>
+            <div class="probe-hud bot" id="probe-bot"></div>
+          </section>
+
+          <section class="panel" id="moments">
+            <header>
+              <div class="ttl"><h2 title="Time-varying moments R(t, τ)">Cyclic moments</h2></div>
+              <div class="tools">
+                <div class="seg" data-key="mkind">
+                  <button type="button" data-v="0" class="on nc">R(t,τ)</button>
+                  <button type="button" data-v="1" class="cj">R<sub>x*</sub></button>
+                </div>
+                <div class="seg" data-key="mshow">
+                  <button type="button" data-v="abs" class="on">|·|</button>
+                  <button type="button" data-v="phase" title="Domain colouring: hue = phase, brightness = magnitude">Arg</button>
+                  <button type="button" data-v="re">Re</button>
+                </div>
+                <button type="button" class="expand-btn" data-expand="moments" title="Expand panel" aria-label="Expand cyclic moments">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/></svg>
+                </button>
+                <button type="button" class="info" data-info="moments" aria-label="About cyclic moments">i</button>
+              </div>
+            </header>
+            <div class="viz mviz">
+              <canvas></canvas>
+              <div class="chips" id="chips"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
   </div>
 </div>
 
-<div class="popover" id="popover" role="dialog" aria-hidden="true"></div>
-<div class="modal" id="primer" aria-hidden="true"><div class="sheet"></div></div>
-<div class="toast" id="toast"></div>
+<div class="popover" id="popover" role="dialog" aria-modal="false" aria-hidden="true"></div>
+<div class="modal" id="cmd-modal" role="dialog" aria-modal="true" aria-label="Command palette" aria-hidden="true"></div>
+<div class="modal" id="primer" role="dialog" aria-modal="true" aria-label="Cyclostationarity primer" aria-hidden="true"><div class="sheet"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script type="module" src="/static/js/main.js"></script>
 </body>

@@ -333,8 +333,10 @@ comparison, over 4 seeds; N = 2^15.
 - *Error bars.* Our slices gave none. `scf_slice(…, err=True)` now returns each cell's standard
   error from Welch's variance-reduction factor (`scf.welch_variance`, the same factor CPS_W
   reports), measured calibrated: 1.00–1.01 on Gaussian noise at any overlap, and 0.98 beside
-  CPS_W's 0.97 here. At a feature both are Gaussian error bars, and both underestimate by the
-  signal's fourth-order part (+7% here, +21% for rect BPSK at 10 dB SNR in the unit test).
+  CPS_W's 0.97 here. At a feature both are Gaussian error bars: over 256 records the Gaussian bar
+  slightly overstates PSK's spread (0.81–0.91, since its fourth cumulant is negative) and only
+  understated it at an improper signal's cells where 2f is a conjugate cycle frequency (now fixed
+  by adding the improper pairing; `err="jackknife"` provides model-free bars at 1.00–1.08).
 - *Coherence on steep spectra: root-caused, and not what it seemed.* At Nw = 128 on real rect
   BPSK's sinc² shoulders ours read 5–9% under the pointwise theory, Fast_SC about 4%, and we
   recorded his as the more accurate. An estimator at resolution Δf converges, though, to the theory
@@ -465,7 +467,7 @@ code; **docs** = read only the documentation or paper.
 | [CSP Blog](https://cyclostationary.blog) (C. M. Spooner) | MATLAB snippets, data | theory, FSM/TSM/SSCA, cyclic cumulants, blind CSP, datasets | **compared** | The verification data and galleries above. His posts on estimator pitfalls are a checklist we test against. His code is mostly unpublished. |
 | [MATLAB `commP25ssca.m`](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/) | MATLAB (Comms Toolbox), unpublished | SSCA | **compared** through its published source, Da Costa's AUTOSSCA, in Octave (above) | Its help text cites Da Costa's thesis. The listing reproduces every false cycle frequency Spooner reported (0.25, 0.5, 0.75 on noise; 1/4 ∓ 1/9 on BPSK): images of each feature at k/L from a decimated, held channelizer, gone at L = 1. The listing also takes x*(n) at each frame's start (6–11 dB of the PSD's margin on noise; a bent spectrum); whether commP25ssca does is open. Ours has neither. |
 | [Da Costa (1996), NPS thesis](https://archive.org/details/detectionndident109458241) | MATLAB listings | FAM, SSCA (auto and cross) | **compared** (AUTOSSCA, as printed, in Octave) | The source of commP25ssca, and of the field's FAM ports (PySDR's cites it; phwl's by way of avian2's). Its OCR text is pinned and its code lines corrected against the scan. |
-| [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | **compared** (Octave) | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset. His code keeps positive frequencies only (real signals; no cells for a real carrier's features); it reads every level 3 dB low at α_max > Fs/4, and +0.09 dB otherwise (even-window mirror sum); its untapered, unpadded α grid scallops. Its coherence on steep spectra is better than ours (above). |
+| [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | **compared** (Octave) | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset. His code keeps positive frequencies only (real signals; no cells for a real carrier's features); it reads every level 3 dB low at α_max > Fs/4, and +0.09 dB otherwise (even-window mirror sum); its untapered, unpadded α grid scallops. On steep spectra at coarse resolution neither is more accurate: both match their resolution on the grid, and his off-grid value sits nearer the pointwise theory by cancelling errors (above). |
 | [Buzzoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | Octave (`endfor`), File Exchange | CMS, coherence, SES | **compared** (read through File Exchange's public viewer) | Its α axis is scaled by (K·R)/N, and its coherence is not equalised for the window, as ours was not; ours now is (above). |
 | [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | **compared** (Octave) | Correct, and equivalent to our TSM slice to a few hundredths of a dB. Its confidence intervals are calibrated; ours now come the same way (`scf_slice(err=True)`). |
 | [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals; `blog` lessons | **compared** (all of it: the page's tarball is the pinned commit) | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD (Spooner's figure of it averages that away); the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list. mksig makes the signals it says, but rounds rates to whole samples per symbol; its two-BPSK demo led to our multi-signal carriers (side by side, above). |
@@ -538,25 +540,23 @@ a single x⁴ line at λ = 25 (the threshold is 21; 0.1% of the x⁴ power) far 
 centre: WCDMA's many code channels sum to nearly Gaussian, so the line is significant but not a
 carrier. The panel shows each carrier's λ, so a reader can see when one rests on a whisker.
 
-**Gaps closed in this sweep:** OFDM's cyclic prefix (lag-domain search), the rate from
-conjugate features alone (SRRC SQPSK, 8-VSB), and rates read through the band rather than
-mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
+**Gaps closed:** OFDM's cyclic prefix (lag-domain search), lag search past spectral lines (`detect.lag_search` subtracts sine waves first), the rate from conjugate features alone (SRRC SQPSK, 8-VSB), rates read through the band rather than mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist), and non-zero-lag cyclic cumulants (`cyclic_cumulants(..., taus=...)` and `theory.cyclic_cumulant(..., taus=...)`).
 
 **Gaps, ranked by value:**
 
-1. Non-zero-lag cyclic cumulants (the cumulant gallery's τ vectors).
-2. FRESH / cyclic Wiener filtering; cyclic beamforming.
-3. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory. (Their rate is now read blind from the lag domain; the recipes and theory are still missing.)
-4. Angular-domain resampling for machines with varying speed.
-5. Open from the comparisons: whether MathWorks' own `commP25ssca` shares its source's x*(n)
-   misalignment (not checkable without its code); further signals on captures with framing
-   (GSM's TDMA lines read as two false candidates). Closed by root-cause analysis: Fast-SC's
-   coherence on steep spectra (resolution, and two mismatches fixed), the conjugate search's
-   "miss" (a cap), the weaker or other-order signal (`blind.candidates`), Spooner's FSM drift
-   (his whole-bin shifts). Done: Markowski (all of the companion), Leong, PySDR, fchirono,
-   Antoni's Fast_SC and CPS_W and Buzzoni's CMS in Octave, and commP25ssca's published source.
-6. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
-7. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
+1. FRESH / cyclic Wiener filtering; cyclic beamforming.
+2. Pulsed-radar recipes (LFM and phase-coded trains, as in the gallery), with their theory. (Their rate is now read blind from the lag domain; the recipes and theory are still missing.)
+3. Angular-domain resampling for machines with varying speed.
+4. Open from the comparisons: whether MathWorks' own `commP25ssca` shares its source's x*(n)
+   misalignment (not checkable without its code); verifying the tightened `blind.candidates`
+   subharmonic/lattice filter against Spooner's GSM capture (TDMA framing lines previously gave two
+   false candidates). Closed by root-cause analysis: Fast-SC's coherence on steep spectra
+   (resolution, and two mismatches fixed), the conjugate search's "miss" (a cap), the weaker or
+   other-order signal (`blind.candidates`), Spooner's FSM drift (his whole-bin shifts). Done:
+   Markowski (all of the companion), Leong, PySDR, fchirono, Antoni's Fast_SC and CPS_W and
+   Buzzoni's CMS in Octave, and commP25ssca's published source.
+5. Larger-scale benchmarks: CSPB.ML subsets and the CWRU bearing data.
+6. Theory cost in rare corners: phase noise on CPM with long pseudo-symbol memory (h = 3/8,
    71 correlated lags) takes ~20 s per plane, OFDM at an irrational symbol period ~9 s. Exact,
    and cached per scene (a new seed reuses it), but not interactive the first time. A periodic
    warp on OFDM makes 1312 Bessel-sideband atoms; that scene's theory exceeds the visualizer's
@@ -564,5 +564,3 @@ mod 1 (WCDMA's chip rate above fs/2, bands centred on Nyquist).
    fuzzer's random scenes this is common: 7 of 30 need more than 10 s of theory and 5 more than
    120 s (periodic warps, phase noise on many atoms, several sources), and on those the fuzzer
    cannot check the theory at all. Speed is the frontier of the exact theory.
-8. The lag search cannot see past a spectral line: a tone keeps R⁰(τ) from decaying, so no lag
-   is past the main lobe (DVB-T's continual pilots would hide its prefix).

@@ -133,11 +133,11 @@ def lag_period(found, tol: float, lines: int = 4):
         by.setdefault(tau, []).append(abs(line.freq))
     best = None
     for tau, fs in by.items():
-        f = []
+        uniq: list[float] = []
         for v in sorted(v for v in fs if v > tol):       # ±f give each line twice
-            if not f or v - f[-1] > tol:
-                f.append(v)
-        f = np.array(f)
+            if not uniq or v - uniq[-1] > tol:
+                uniq.append(v)
+        f = np.array(uniq)
         if len(f) < lines:
             continue
         d = np.diff(f)
@@ -369,10 +369,10 @@ def _centre(z, lines, strong, N):
 
 
 def _carriers(x, rates, orders, pfa, filtered, min_share, max_lines):
-    "`carriers`, with each one's n·f₀ (mod 1) as a fourth entry; and the lines of every order."
+    "`carriers`, with each one's n·f₀ (mod 1) as a fourth entry; plus order lines and metadata."
     lines, centre, strong, N = _order_lines(x, orders, pfa, filtered, min_share, max_lines)
     if not lines:
-        return [], lines
+        return [], lines, centre, strong, N
     tol = 4 / N
 
     def f0(c, n, antipode):          # n·f₀ ≡ c, or ≡ c + ½ too for a centre of symmetry on the circle
@@ -393,7 +393,7 @@ def _carriers(x, rates, orders, pfa, filtered, min_share, max_lines):
         for l in sorted(pair, key=lambda l: -l.stat):              # each line is its signal's m·f₀
             c = ml_frequency(z, l.freq, 1 / N)
             out.append((f0(c, m, False), m, l.stat, c))
-    return out, lines
+    return out, lines, centre, strong, N
 
 
 def carriers(x: torch.Tensor, rates=(), orders=(2, 4, 8), pfa: float = 1e-4, filtered: bool = True,
@@ -449,11 +449,12 @@ def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int =
     of 2R′). A signal with no such evidence has rate None; the first falls back to its family.
     Entries are None where the data are silent (no rate, or no carrier line): nothing is invented."""
     rates = rate_candidates(x, nchan, pfa)
-    cars, lines = _carriers(x, rates, (2, 4, 8), 1e-4, True, 1e-6, None) if rates else ([], {})
+    cars, lines, *_ = _carriers(x, rates, (2, 4, 8), 1e-4, True, 1e-6, None) if rates else ([], {})
     if not cars:
         return dict(rate=rates[0] if rates else None, f0=None, order=None, rates=rates, carrier_stat=None, signals=[])
     xb, _, cut = _prepared(x, True)
-    zs, conj = {}, None
+    zs: dict[int, torch.Tensor] = {}
+    conj: list[float] | None = None
 
     def side(f0, n, r):
         if n not in zs:
@@ -468,7 +469,7 @@ def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int =
             if n == 2 and conj is None:
                 seg = xb[: min(coarse, len(xb))]
                 conj = [unaliased(d.alpha, d.f, True, cut) for d in search(seg, nchan, conj=True, pfa=pfa)[0]]
-            at = [l.freq for l in lines[n][1]] + (conj if n == 2 else [])
+            at = [l.freq for l in lines[n][1]] + (conj if (n == 2 and conj is not None) else [])
             tol = max(4 / len(xb), 3 / min(coarse, len(xb)))
             odd = [r for r in sorted({m * R for R in rates for m in range(1, 5)})
                    if any(abs(_wrap(a - c - s * k * r)) < tol for a in at for s in (-1, 1) for k in (1, 3))]
@@ -505,8 +506,7 @@ def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: f
     sig = [dict(s) for s in est["signals"]]
     if not sig or not rates:
         return []
-    cars, lines = _carriers(x, rates, (2, 4, 8), 1e-4, True, 1e-6, None)
-    _, centre, strong, N = _order_lines(x, (2, 4, 8), 1e-4, True, 1e-6, None)
+    cars, lines, centre, strong, N = _carriers(x, rates, (2, 4, 8), 1e-4, True, 1e-6, None)
     tol = 4 / N
     for s, (_, m, _, c) in zip(sig, cars):
         s["c"], s["m"] = c, m
@@ -517,16 +517,23 @@ def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: f
     n_listed = len(sig)
 
     def own_rate(at, c):
-        "The finest R′ = m·R, apart from every listed signal's rate, with a line at c ± R′ or c ± 3R′."
+        """The finest R′ = m·R, apart from every listed signal's rate (and its half/quarter
+        subharmonics, such as a TDMA framing rate), with symmetric sidebands c ± k·R′ (k ∈ {1, 3})
+        or at least two distinct odd lattice points around c."""
         taken = [s["rate"] for s in sig if s.get("rate")]
 
         def commensurate(r, t):
-            q = max(r, t) / min(r, t)
-            return abs(q - round(q)) * min(r, t) < max(ctol, min(r, t) / 40)
+            for mult in (1, 2, 4):
+                q = mult * max(r, t) / min(r, t)
+                if abs(q - round(q)) * min(r, t) < max(ctol, min(r, t) / 40):
+                    return True
+            return False
         for r in sorted({k * R for R in rates for k in range(1, 5)}):
             if any(commensurate(r, t) for t in taken):
                 continue
-            if any(abs(_wrap(a - c - sg * kk * r)) < ctol for a in at for sg in (1, -1) for kk in (1, 3)):
+            hits = [(sg, kk) for sg in (1, -1) for kk in (1, 3)
+                    if any(abs(_wrap(a - c - sg * kk * r)) < ctol for a in at)]
+            if len(hits) >= 2:
                 return r
         return None
 
@@ -553,7 +560,7 @@ def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: f
                     k = n - p * s["m"]
                     if k in (2, 4, 8):
                         hyps.append((_wrap(l.freq - p * s["c"]), k, f"cross term with #{i + 1}"))
-            got = None
+            got: tuple[float, int, float, str] | None = None
             for c, k, why in sorted(hyps, key=lambda h: h[1]):          # the lowest order first
                 own = [a.freq for a in lines[k][1]] if k in lines else []
                 at = own + (conj if k == 2 else [])

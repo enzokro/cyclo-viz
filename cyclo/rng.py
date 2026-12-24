@@ -29,7 +29,7 @@ class Stream:
 
     def __init__(self, draw, seed: int, key: int, chunk: int = 2048, cache: int = 64):
         self.draw, self.seed, self.key, self.chunk, self.cache = draw, seed, key, chunk, cache
-        self._blocks = OrderedDict()
+        self._blocks: OrderedDict[int, torch.Tensor] = OrderedDict()
 
     def _block(self, c: int) -> torch.Tensor:
         if c in self._blocks:

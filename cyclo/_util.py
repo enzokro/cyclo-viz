@@ -57,18 +57,17 @@ def ramp(freq: float, n: int, n0: int = 0, device=None) -> torch.Tensor:
 def window(name: str, n: int, device=None) -> torch.Tensor:
     "Periodic analysis window (symmetric about n/2), float32."
     name = name.lower()
-    kw = dict(periodic=True, dtype=torch.float64)
     if name in ("rect", "boxcar", "none"):
         w = torch.ones(n, dtype=torch.float64)
     elif name == "hann":
-        w = torch.hann_window(n, **kw)
+        w = torch.hann_window(n, periodic=True, dtype=torch.float64)
     elif name == "hamming":
-        w = torch.hamming_window(n, **kw)
+        w = torch.hamming_window(n, periodic=True, dtype=torch.float64)
     elif name == "blackman":
-        w = torch.blackman_window(n, **kw)
+        w = torch.blackman_window(n, periodic=True, dtype=torch.float64)
     elif name.startswith("kaiser"):
         beta = float(name[6:] or 8.0)
-        w = torch.kaiser_window(n, beta=beta, **kw)
+        w = torch.kaiser_window(n, periodic=True, beta=beta, dtype=torch.float64)
     else:
         raise ValueError(f"unknown window {name!r}")
     return w.to(torch.float32).to(device)
@@ -92,11 +91,11 @@ def db(x, floor=1e-12):
 
 
 def db2amp(p_db: float) -> float:
-    return 10 ** (p_db / 20)
+    return float(10.0 ** (p_db / 20))
 
 
 def db2pow(p_db: float) -> float:
-    return 10 ** (p_db / 10)
+    return float(10.0 ** (p_db / 10))
 
 
 def bessel_j(M: int, z) -> torch.Tensor:

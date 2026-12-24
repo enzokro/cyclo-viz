@@ -2,7 +2,7 @@
 // sub-bands being correlated drawn across both — click two sub-bands to probe their correlation.
 import { context, floatTexture, lutTexture, program, QUAD_VS, quad, upload, uploadRows } from "./gl.js";
 import { Axes, MONO } from "./plot.js";
-import { clamp, fitCanvas, fmtA, fmtF, haloText, ticks } from "./util.js";
+import { fitCanvas, fmtA, fmtF, haloText, ticks } from "./util.js";
 
 const M = { l: 38, r: 10 };
 const NC = "#ffb35c", CJ = "#59d0ff", TH = "#b49cff", DT = "#f4f1bb";
@@ -52,7 +52,7 @@ export class Channelizer {
 
   _setPending(f) {
     this.pending = f;
-    this.hint.textContent = f == null ? "click two sub-bands  ·  ⌥ for conjugate" : `f₁ = ${fmtF(f)} — now click f₂`;
+    this.hint.textContent = f == null ? "click 2 bands · ⌥ conj" : `f₁=${fmtF(f)} → click f₂`;
   }
 
   _click(e, c) {
@@ -108,7 +108,7 @@ export class Channelizer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     ctx.clearRect(0, 0, r.width, r.height);
     const X = (f) => M.l + (f + 0.5) * w;
-    ctx.font = `10px ${MONO}`; ctx.fillStyle = "#7c8293"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.font = `10px ${MONO}`; ctx.fillStyle = "#7c8499"; ctx.textAlign = "center"; ctx.textBaseline = "top";
     for (const f of ticks(-0.5, 0.5, 8)) ctx.fillText(f.toFixed(2).replace(/0$/, ""), X(f), h + 5);
     ctx.save(); ctx.translate(13, h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("time →", 0, 0); ctx.restore();
     this._markers(ctx, X, 0, h);
@@ -136,29 +136,40 @@ export class Channelizer {
     const ax = this.ax, ctx = ax.begin(), d = this.psd;
     if (!d) return;
     ax.x = [-0.5, 0.5];
-    let mx = -1e9, mn = 1e9;
-    for (const v of d.est) { mx = Math.max(mx, v); mn = Math.min(mn, v); }
+    let mx = -1e9;
+    for (const v of d.est) mx = Math.max(mx, v);
     const sorted = Float32Array.from(d.est).sort();
     const floor = sorted[Math.floor(sorted.length * 0.1)];
     ax.y = [floor - 6, mx + 9];
     ax.axes({ xt: [], yfmt: (v) => v.toFixed(0), grid: true });
     if (d.th) ax.line(d.f, d.th, { color: TH, width: 1.1, dash: [4, 3] });
-    ax.line(d.f, d.est, { color: "rgba(232,234,240,0.92)", width: 1.2, fill: "rgba(126,224,176,0.18)" });
+    ax.line(d.f, d.est, { color: "rgba(232,234,240,0.92)", width: 1.2, fill: "rgba(126,224,176,0.16)" });
+    // Deduplicate dense first-order spectral-line markers (e.g. bearing fault comb) so they never smudge
+    const drawnX = [];
     for (const l of this.lines) {
       const x = ax.X(l.f);
-      ctx.fillStyle = TH; ctx.beginPath(); ctx.moveTo(x, ax.R.y + 2); ctx.lineTo(x + 3, ax.R.y + 6); ctx.lineTo(x, ax.R.y + 10); ctx.lineTo(x - 3, ax.R.y + 6); ctx.fill();
+      if (drawnX.some((px) => Math.abs(px - x) < 9)) continue;
+      drawnX.push(x);
+      ctx.fillStyle = TH; ctx.beginPath(); ctx.moveTo(x, ax.R.y + 2); ctx.lineTo(x + 3, ax.R.y + 5.5); ctx.lineTo(x, ax.R.y + 9); ctx.lineTo(x - 3, ax.R.y + 5.5); ctx.fill();
     }
-    ctx.font = `9.5px ${MONO}`; ctx.fillStyle = "#7c8293"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.font = `9.5px ${MONO}`; ctx.fillStyle = "#7c8499"; ctx.textAlign = "left"; ctx.textBaseline = "top";
     ctx.fillText("PSD dB", ax.R.x + 4, ax.R.y + 1);
+    if (this.hoverF != null && d.f.length) {
+      const idx = Math.max(0, Math.min(d.f.length - 1, Math.round((this.hoverF + 0.5) * d.f.length)));
+      ctx.textAlign = "right";
+      haloText(ctx, `f ${fmtF(this.hoverF)} · ${d.est[idx].toFixed(1)} dB`, ax.R.x + ax.R.w - 4, ax.R.y + 1, "#d4d9e6");
+    }
     const X = (f) => ax.X(f);
     this._markers(ctx, X, ax.R.y, ax.R.y + ax.R.h);
     const p = this._pair();
     if (p) {
-      const c = p.conj ? CJ : NC, xa = X(p.a), xb = X(p.b), top = ax.R.y + 12, base = ax.R.y + ax.R.h * 0.42;
+      const c = p.conj ? CJ : NC, xa = X(((p.a + 0.5) % 1 + 1) % 1 - 0.5), xb = X(((p.b + 0.5) % 1 + 1) % 1 - 0.5);
+      const top = ax.R.y + 12, base = ax.R.y + ax.R.h * 0.44;
       ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.setLineDash(p.conj ? [4, 3] : []);
       ctx.beginPath(); ctx.moveTo(xa, base); ctx.bezierCurveTo(xa, top, xb, top, xb, base); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
       ctx.font = `600 10px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      haloText(ctx, `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`, (xa + xb) / 2, top + 6, c);
+      const midX = Math.max(ax.R.x + 40, Math.min(ax.R.x + ax.R.w - 40, (xa + xb) / 2));
+      haloText(ctx, `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`, midX, top + 6, c);
     }
   }
 }

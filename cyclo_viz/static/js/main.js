@@ -1,44 +1,99 @@
 // The conductor: one WebSocket, one state, one animation loop; every view linked to the same
-// selected (f, α) — click it anywhere (plane, profile, channelizer) and all views follow.
+// selected (f, α) — plus Command Palette (⌘K), Agentic Signal Brief, Undo/Redo, and Focus Modes.
+import { AgentBrief, toPythonSnippet } from "./agent.js";
 import { Channelizer } from "./channelizer.js";
+import { CommandPalette } from "./command.js";
 import { Composer } from "./composer.js";
-import { initPopovers, initPrimer, renderHeaders, setHeroEquation, setSideEquation } from "./explain.js";
+import { initPopovers, initPrimer, openPrimer, showTelemetryPopover } from "./explain.js";
 import { Hero } from "./hero.js";
 import { Moments } from "./moments.js";
 import { CycleProfile, Probe, SidePanel, hz } from "./panels.js";
-import { $, $$, cmags, debounce, el, fmtA } from "./util.js";
+import { $, $$, cmags, debounce } from "./util.js";
 import { decode } from "./wire.js";
 
 const S = {
-  view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true },
-  snap: null, live: null, sel: null, playing: false, ws: null, gain: null, preset: null,
+  view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", cmap: "magma" },
+  snap: null, live: null, sel: null, blind: null, fs: null,
+  playing: false, busy: false, ws: null, gain: null, floor: null,
+  preset: null, custom: false, expanded: null, sidebarOpen: true,
+  history: [], future: [],
 };
 
-let hero, chan, cdp, side, probe, moments, composer, schema;
+let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema;
 
 async function boot() {
   schema = await (await fetch("/api/schema")).json();
-  renderHeaders();
   initPopovers();
   initPrimer();
   hero = new Hero($("#hero"), { onSelect: (s) => select(snapSel(s)) });
   chan = new Channelizer($("#wf"), { onPair: (s) => select(snapSel(s, true)), hint: $("#wf-hint") });
-  cdp = new CycleProfile($("#cdp"), { onPick: ({ alpha, conj }) => select({ alpha, conj, f: peakF(alpha, conj) }) });
+  cdp = new CycleProfile($("#cdp"), { onPick: ({ alpha, conj, f }) => select({ alpha, conj, f: f != null ? f : peakF(alpha, conj) }) });
   side = new SidePanel($("#side2"));
   probe = new Probe($("#probe"));
   moments = new Moments($("#moments"));
+
+  const api = {
+    state: () => S,
+    presets: () => schema.presets,
+    loadPreset,
+    loadPresetById: (id) => { const p = schema.presets.find((x) => x.id === id); if (p) loadPreset(p, true); },
+    select,
+    peakF,
+    togglePlay,
+    setMode: (m) => { S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; },
+    setKind,
+    setTab: (t) => { side.tab = t; S.view.tab = t; syncSeg('#side2 .seg[data-key="tab"]', t); $('#side2 .seg[data-key="sliceq"]').style.visibility = t === "slice" ? "visible" : "hidden"; },
+    setSplit,
+    showSplit: (v) => { api.setMode("map"); setSplit(v); },
+    setLayout,
+    setColormap,
+    toggleSidebar,
+    setAnalysis: (a) => { pushHistory(); configure({ analysis: a }); composer.load(S.spec, S.analysis, S.preset); },
+    mutateSpec: (fn) => {
+      if (S.spec?.recording) { toast("Cannot mutate a recorded capture — load a synthetic scene first.", true); return; }
+      pushHistory();
+      const next = structuredClone(S.spec);
+      fn(next);
+      S.custom = true;
+      composer.load(next, S.analysis, S.preset);
+      updateSceneTrigger();
+      configure({ spec: next, keep_selection: false });
+    },
+    addChannel: (type, overrides = {}) => {
+      const entry = schema.signals.channel.find((c) => c.name === type);
+      if (!entry) return;
+      const op = { type };
+      for (const p of entry.params) op[p.name] = p.default;
+      Object.assign(op, overrides);
+      api.mutateSpec((sp) => { (sp.channel = sp.channel || []).push(op); });
+    },
+    synthesizeMoments: () => { if (S.view.layout === "bifreq") setLayout("overview"); moments.synthesize(); },
+    promptRecording: () => composer.promptOpen(),
+    copyPython,
+    copyJson,
+    openPrimer,
+  };
+
+  brief = new AgentBrief($("#brief"), api);
+  cmd = new CommandPalette($("#cmd-modal"), api);
+
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
-    onSpec: (spec, draft) => configure({ spec, draft }),
-    onAnalysis: (a) => configure({ analysis: a }),
+    onSpec: (spec, draft) => { if (!draft) pushHistory(); S.custom = true; updateSceneTrigger(); configure({ spec, draft }); },
+    onAnalysis: (a) => { pushHistory(); configure({ analysis: a }); },
     onOpen: openRecording,
+    onColormap: setColormap,
+    onCopyPython: copyPython,
+    onCopyJson: copyJson,
   });
+
   for (const ev of ["dragenter", "dragover"]) document.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add("dropping"); });
   for (const ev of ["dragleave", "drop"]) document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) document.body.classList.remove("dropping"); });
   document.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) openRecording(f); });
-  wireTools();
-  buildPresets();
-  loadPreset(schema.presets[0]);
+
+  wireTools(api);
+  loadPreset(schema.presets[0], false);
   connect();
+
   let last = performance.now();
   const loop = (now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -59,29 +114,43 @@ function connect() {
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
       const m = JSON.parse(e.data);
-      if (m.type === "error") toast(m.message);
+      if (m.type === "error") { setBusy(false); toast(m.message, true); }
       return;
     }
     const m = decode(e.data);
     if (m.type === "snapshot") onSnapshot(m.meta, m.arrays);
     else if (m.type === "selection") onSelection(m.meta, m.arrays);
     else if (m.type === "live") onLive(m.meta, m.arrays);
-    else if (m.type === "hos") { side.hos = m.meta.hos; explainBlind(m.meta); }
+    else if (m.type === "hos") onHos(m.meta);
   };
-  ws.onclose = () => { toast("connection lost — reconnecting…"); setTimeout(connect, 1200); };
+  ws.onclose = () => { toast("Connection lost — reconnecting…", true); setTimeout(connect, 1200); };
 }
 
 const send = (op, payload = {}) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ op, ...payload }));
+const sendDraft = debounce((msg) => msg && send("configure", msg), 70);
 
-const sendDraft = debounce((msg) => msg && send("configure", msg), 70);   // sendDraft(null) cancels
+function setBusy(on, label = null) {
+  S.busy = on;
+  const b = $("#busy");
+  b.classList.toggle("on", on);
+  if (label) $("#busy-lbl").textContent = label;
+  $("#stage").classList.toggle("loading", on);
+  brief?.render(S, { busy: on });
+}
+
 function configure({ spec, analysis, draft = false, keep_selection = true }) {
   if (spec) S.spec = spec;
   if (analysis) S.analysis = { ...S.analysis, ...analysis };
+  if (!draft) {
+    side.hos = null;
+    side.hosLoading = true;
+    S.blind = null;
+  }
   const msg = { spec: S.spec, analysis: S.analysis, draft, keep_selection };
-  $("#busy").classList.add("on");
+  const nLabel = S.analysis?.n >= 1024 ? `${S.analysis.n / 1024}k` : `${S.analysis?.n || ""}`;
+  setBusy(true, draft ? "Drafting…" : `Computing ${nLabel}…`);
   if (draft) sendDraft(msg);
   else { sendDraft(null); send("configure", msg); }
-  if (spec && S.preset && !draft) markCustom();
 }
 
 function select(sel) {
@@ -89,10 +158,10 @@ function select(sel) {
   S.sel = sel;
   if (sel.conj !== S.view.conj) setKind(sel.conj);
   hero.setSelection(sel); cdp.sel = sel; chan.sel = sel;
+  brief?.render(S, { busy: S.busy });
   send("select", sel);
 }
 
-// snap a clicked α onto a nearby detection or theoretical feature
 function snapSel(s, loose = false) {
   if (!S.snap) return s;
   const m = S.snap.meta, key = s.conj ? "c" : "nc";
@@ -102,7 +171,6 @@ function snapSel(s, loose = false) {
   let best = null;
   for (const c of cands) if (Math.abs(c.alpha - s.alpha) < tol && (!best || Math.abs(c.alpha - s.alpha) < Math.abs(best.alpha - s.alpha))) best = c;
   if (!best) return s;
-  if (loose && !s.conj && s.fsign) return { ...s, alpha: best.alpha };
   return { ...s, alpha: best.alpha };
 }
 
@@ -115,20 +183,56 @@ function peakF(alpha, conj) {
   return -0.5 + (bi + 0.5) / v.cols;
 }
 
+// ------------------------------------------------------------------------------ history (Undo/Redo)
+function snapshotState() {
+  return { spec: structuredClone(S.spec), analysis: { ...S.analysis }, presetId: S.preset?.id || null, custom: S.custom };
+}
+
+function pushHistory() {
+  if (!S.spec || S.spec.recording) return;
+  S.history.push(snapshotState());
+  if (S.history.length > 30) S.history.shift();
+  S.future = [];
+  syncHistoryButtons();
+}
+
+function restoreState(st) {
+  S.preset = st.presetId ? schema.presets.find((p) => p.id === st.presetId) || null : null;
+  S.custom = st.custom;
+  S.spec = structuredClone(st.spec);
+  S.analysis = { ...st.analysis };
+  S.sel = null;
+  composer.load(S.spec, S.analysis, S.preset);
+  updateSceneTrigger();
+  configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+  syncHistoryButtons();
+}
+
+function undo() {
+  if (!S.history.length) return;
+  S.future.push(snapshotState());
+  restoreState(S.history.pop());
+}
+
+function redo() {
+  if (!S.future.length) return;
+  S.history.push(snapshotState());
+  restoreState(S.future.pop());
+}
+
+function syncHistoryButtons() {
+  $("#undo-btn").disabled = S.history.length === 0;
+  $("#redo-btn").disabled = S.future.length === 0;
+}
+
 // ------------------------------------------------------------------------------ messages
-function onSnapshot(meta, A) {
-  if (meta.draft === false || !S.snap || meta.version >= (S.snap.meta.version ?? 0)) S.snap = { meta, arrays: A };
-  $("#busy").classList.remove("on");
-  if (!S.playing) S.live = null;
-  updateHero(false);
-  if (!S.playing) chan.setImage(A.wf.data, A.wf.shape[0], A.wf.shape[1]);
-  chan.setPSD(A.psd_f.data, A.psd.data, A.psd_theory?.data);
-  const lines = meta.lines_theory?.length ? meta.lines_theory : meta.lines;     // mark only the significant ones
-  const amp = (l) => Math.hypot(l.re, l.im), top = Math.max(0, ...lines.map(amp));
-  chan.lines = lines.filter((l) => amp(l) > 0.2 * top).sort((a, b) => amp(b) - amp(a)).slice(0, 24);
-  cdp.set({ nc: A.nc_cdp.data, c: A.c_cdp.data, amax: meta.alpha_max, n: meta.n, multi: new Set(meta.components.map((c) => c.tag)).size > 1,
+function updateDetectionsViews(meta, A) {
+  cdp.set({
+    nc: A.nc_cdp.data, c: A.c_cdp.data, amax: meta.alpha_max, n: meta.n,
+    multi: new Set(meta.components.map((c) => c.tag)).size > 1,
     tN: meta.nc_theory || [], tC: meta.c_theory || [], dN: meta.nc_detections, dC: meta.c_detections,
-    thN: meta.nc_threshold, thC: meta.c_threshold });
+    thN: meta.nc_threshold, thC: meta.c_threshold,
+  });
   cdp.conj = S.view.conj;
   const multi = new Set(meta.components.map((c) => c.tag)).size > 1;
   const labels = (dets) => Object.fromEntries(dets.filter((d) => d.label).map((d) => [Math.round(Math.abs(d.alpha) * 1e9), multi ? d.label : d.label.replace(/^[^·]*·/, "")]));
@@ -136,30 +240,60 @@ function onSnapshot(meta, A) {
     const mm = meta.moments[key];
     moments.set(conj, A[`${key}_caf`] ? { alphas: mm.alphas, taus: mm.taus, period: mm.period, R: A[`${key}_caf`].data } : null, labels(meta[`${key}_detections`]));
   }
+  const kind = S.view.conj ? "c" : "nc";
+  hero.setFeatures(meta[`${kind}_theory`] || [], meta[`${kind}_detections`] || []);
+}
+
+function onSnapshot(meta, A) {
+  if (meta.draft === false || !S.snap || meta.version >= (S.snap.meta.version ?? 0)) S.snap = { meta, arrays: A };
+  setBusy(false);
+  if (!S.playing) S.live = null;
+  updateHero(false);
+  if (!S.playing) chan.setImage(A.wf.data, A.wf.shape[0], A.wf.shape[1]);
+  chan.setPSD(A.psd_f.data, A.psd.data, A.psd_theory?.data);
+  const lines = meta.lines_theory?.length ? meta.lines_theory : meta.lines;
+  const amp = (l) => Math.hypot(l.re, l.im), top = Math.max(0, ...lines.map(amp));
+  chan.lines = lines.filter((l) => amp(l) > 0.2 * top).sort((a, b) => amp(b) - amp(a)).slice(0, 24);
+  updateDetectionsViews(meta, A);
   moments.lines = meta.lines;
-  $(".wipe").classList.toggle("off", !meta.exact);
+  $("#wipe-wrap").classList.toggle("off", !meta.exact);
   if (meta.theory_note && meta.theory_note !== S.theoryNote) toast(`No theory drawn: ${meta.theory_note}`);
   S.theoryNote = meta.theory_note;
   stats(meta);
+  brief.render(S, { busy: false });
   if (meta.selection && !S.sel) select(meta.selection);
 }
 
 function onSelection(meta, A) {
   S.sel = { f: meta.f, alpha: meta.alpha, conj: meta.conj };
   hero.setSelection(S.sel); cdp.sel = S.sel; chan.sel = S.sel;
-  side.slice = { f: A.slice_f.data, C: A.slice_C.data, S: A.slice_S.data, Ct: A.slice_C_theory?.data, St: A.slice_S_theory?.data,
-    sel: S.sel, conj: meta.conj, label: meta.theory_label };
+  side.slice = {
+    f: A.slice_f.data, C: A.slice_C.data, S: A.slice_S.data, E: A.slice_E?.data,
+    Ct: A.slice_C_theory?.data, St: A.slice_S_theory?.data,
+    sel: S.sel, conj: meta.conj, label: meta.theory_label,
+  };
   let coh = null;
   if (A.slice_C_theory) {
     const f = A.slice_f.data, i = Math.max(0, Math.min(f.length - 1, Math.round((meta.f - f[0]) / (f[1] - f[0]))));
     coh = cmags(A.slice_C_theory.data)[i];
   }
   probe.set({ ...meta, coherence: coh }, A.probe_z.data, A.probe_mean.data);
+  brief.render(S, { busy: S.busy });
+}
+
+function onHos(m) {
+  if (S.snap && m.version !== S.snap.meta.version) return;
+  side.hosLoading = false;
+  side.hos = m.hos;
+  S.blind = m.blind;
+  explainBlind(m);
+  brief.render(S, { busy: S.busy });
 }
 
 function onLive(meta, A) {
   if (!S.playing) return;
   S.live = A;
+  S.liveMeta = meta;
   if (meta.resolution) S.liveRes = meta.resolution;
   updateHero(true);
   chan.pushRows(A.wf_rows.data, A.wf_rows.shape[0]);
@@ -167,14 +301,13 @@ function onLive(meta, A) {
   for (let i = 0; i < n; i++) f[i] = (i - n / 2) / n;
   chan.setPSD(f, A.psd.data, null);
   if (A.nc_cdp && cdp.data) cdp.set({ ...cdp.data, nc: A.nc_cdp.data, c: A.c_cdp.data,
-    thN: meta.nc_threshold ?? cdp.data.thN, thC: meta.c_threshold ?? cdp.data.thC });   // the live plane's own guide
+    thN: meta.nc_threshold ?? cdp.data.thN, thC: meta.c_threshold ?? cdp.data.thC });
   if (A.probe_z) probe.push(A.probe_z.data, A.probe_mean.data, A.probe_count.data[0]);
-  if (A.nc_caf) moments.liveR(A.nc_caf.data);
+  if (A.nc_caf) moments.liveR(A.nc_caf.data, false);
+  if (A.c_caf) moments.liveR(A.c_caf.data, true);
   stats(S.snap?.meta, meta);
 }
 
-// A detection theory cannot explain (a capture, or an inexact scene) is explained by the blind
-// estimates instead, once the fingerprint step has made them: k/T, 2f₀ + k/T, 2f₀ + (2k+1)/(2T).
 function explainBlind(m) {
   if (!S.snap || S.snap.meta.exact || !m.blind || m.version !== S.snap.meta.version) return;
   let changed = false;
@@ -184,37 +317,32 @@ function explainBlind(m) {
       if (l && !d.label) { d.label = l.label; changed = true; }
     }
   }
-  if (changed) onSnapshot(S.snap.meta, S.snap.arrays);
+  if (changed) updateDetectionsViews(S.snap.meta, S.snap.arrays);
 }
 
 async function openRecording(file) {
-  toast(`reading ${file.name}…`);
+  toast(`Reading ${file.name}…`);
   let info;
   try {
     const r = await fetch(`/api/recording?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file,
       headers: { "Content-Type": "application/octet-stream" } });
     info = await r.json();
     if (!r.ok) throw new Error(info.error || `HTTP ${r.status}`);
-  } catch (e) { toast(String(e.message || e)); return; }
-  S.preset = null;
-  $$("#presets .chip").forEach((c) => c.classList.remove("on"));
-  S.sel = null;
-  side.hos = null;                                  // the last scene's fingerprint is not this one's
-  side.fs = sampleRate(info.name);
-  composer.loadRecording({ ...info, fs: side.fs ? hz(side.fs) : null }, S.analysis);
-  $("#story").innerHTML = `<b>${esc(info.name)} — a recording</b>No theory here: what you see is estimated, and each detection is named by the carrier and symbol rate the data reveal on their own (Higher order tab).`;
-  $("#story").style.display = "";
+  } catch (e) { toast(String(e.message || e), true); return; }
+  S.preset = null; S.custom = false; S.sel = null; S.blind = null;
+  side.hos = null; side.hosLoading = true;
+  S.fs = sampleRate(info.name);
+  side.fs = S.fs;
+  composer.loadRecording({ ...info, fs: S.fs ? hz(S.fs) : null }, S.analysis);
+  updateSceneTrigger(info.name, "Recording", "#f4f1bb");
   configure({ spec: { recording: info.id }, keep_selection: false });
-  toast(`${info.name}: ${info.n} samples`);
+  toast(`Loaded ${info.name} (${info.n.toLocaleString()} samples)`);
 }
 
-// the sample rate a capture's name states, as in Spooner's 'wcdma_fs_6.25MHz.tim': Hz, or null
 function sampleRate(name) {
   const m = /fs[_-]?(\d+(?:\.\d+)?)\s*([kMG]?)Hz/i.exec(name);
   return m ? +m[1] * ({ "": 1, k: 1e3, K: 1e3, m: 1e6, M: 1e6, g: 1e9, G: 1e9 }[m[2]] ?? 1) : null;
 }
-
-const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // ------------------------------------------------------------------------------ hero data
 function updateHero(animate) {
@@ -232,7 +360,6 @@ function updateHero(animate) {
     let m = 0;
     for (let r = v.conj ? 0 : 1; r < rows; r++) for (let c = 0; c < cols; c++) m = Math.max(m, src.data[r * cols + c]);
     m = Math.max(m, 0.12);
-    // contrast: map [noise floor, peak] → [0, 1]; the floor is the median of the pooled estimate
     const inDiamond = [];
     for (let i = (v.conj ? 0 : cols); i < src.data.length; i += 7) if (src.data[i] > 0) inDiamond.push(src.data[i]);
     inDiamond.sort((a, b) => a - b);
@@ -243,7 +370,7 @@ function updateHero(animate) {
     const g = S.gain, f0 = S.floor, span = Math.max(1e-6, g - f0);
     for (let i = 0; i < est.length; i++) est[i] = Math.min(1.15, Math.max(0, (src.data[i] - f0) / span));
     if (thv) for (let i = 0; i < thv.length; i++) thv[i] = Math.min(1.15, Math.max(0, (th.data[i] - f0) / span));
-    if (!v.conj) { est.fill(0, 0, cols); if (thv) thv.fill(0, 0, th.shape[1]); }      // α = 0 is trivially 1
+    if (!v.conj) { est.fill(0, 0, cols); if (thv) thv.fill(0, 0, th.shape[1]); }
     view = { label: "|C|", scaleHi: g.toFixed(2), scaleLo: f0.toFixed(2), readout: (x) => (f0 + x * span).toFixed(3) };
   } else {
     let m = -1e9;
@@ -257,75 +384,193 @@ function updateHero(animate) {
   hero.setFeatures(meta[`${kind}_theory`] || [], meta[`${kind}_detections`] || []);
 }
 
-// ------------------------------------------------------------------------------ chrome
+// ------------------------------------------------------------------------------ UI chrome & actions
+function syncSeg(sel, val) {
+  $$(sel + " button").forEach((b) => b.classList.toggle("on", b.dataset.v === val));
+}
+
 function setKind(conj) {
   S.view.conj = conj;
-  $$('#hero .seg[data-key="conj"] button').forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === conj));
+  syncSeg('#hero .seg[data-key="conj"]', conj ? "1" : "0");
   cdp.conj = conj;
-  setHeroEquation(conj, S.view.quantity);
   updateHero(false);
 }
 
-function wireTools() {
+function setSplit(v) {
+  const val = Math.max(0, Math.min(1, +v));
+  hero.split = val;
+  const wipe = $("#wipe");
+  wipe.value = val;
+  wipe.style.setProperty("--p", `${val * 100}%`);
+  for (const b of $$(".wipe-snap")) {
+    const t = +b.dataset.split;
+    b.classList.toggle("on", Math.abs(val - t) < 0.04);
+  }
+}
+
+function setLayout(layout) {
+  setExpanded(null);
+  S.view.layout = layout;
+  $("#app").dataset.layout = layout;
+  syncSeg('.workspace-seg', layout);
+}
+
+function setExpanded(panelId) {
+  S.expanded = panelId === S.expanded ? null : panelId;
+  const stage = $("#stage");
+  stage.classList.toggle("has-expanded", !!S.expanded);
+  $$(".panel").forEach((p) => p.classList.toggle("expanded", p.id === S.expanded));
+}
+
+function toggleSidebar() {
+  S.sidebarOpen = !S.sidebarOpen;
+  $("#body").classList.toggle("collapsed", !S.sidebarOpen);
+  $("#sidebar-toggle").classList.toggle("on", !S.sidebarOpen);
+}
+
+function setColormap(cm) {
+  S.view.cmap = cm;
+  hero.setColormap(cm);
+  composer.setColormap(cm);
+  toast(`Colormap: ${cm}`);
+}
+
+function stepDetection(dir) {
+  const m = S.snap?.meta;
+  if (!m) return;
+  const all = [
+    ...(m.nc_detections || []).map((d) => ({ ...d, conj: false })),
+    ...(m.c_detections || []).map((d) => ({ ...d, conj: true })),
+  ].sort((a, b) => b.strength - a.strength);
+  if (!all.length) return;
+  const cur = S.sel ? all.findIndex((d) => d.conj === S.sel.conj && Math.abs(d.alpha - S.sel.alpha) < 1e-3) : -1;
+  const nxt = all[(cur + dir + all.length) % all.length];
+  select({ alpha: nxt.alpha, f: nxt.f ?? peakF(nxt.alpha, nxt.conj), conj: nxt.conj });
+}
+
+function copyText(text, label) {
+  navigator.clipboard?.writeText(text).then(() => toast(`Copied ${label} to clipboard`)).catch(() => toast(`Unable to access clipboard`, true));
+}
+function copyPython() { copyText(toPythonSnippet(S.spec, S.analysis), "Python snippet"); }
+function copyJson() { copyText(JSON.stringify({ spec: S.spec, analysis: S.analysis }, null, 2), "scene JSON"); }
+
+function updateSceneTrigger(titleOverride = null, catOverride = null, dotColor = null) {
+  const name = titleOverride || (S.preset ? S.preset.title : "Custom scene");
+  const cat = catOverride || (S.custom ? "Modified" : (S.preset?.category || "Custom"));
+  $("#scene-name").textContent = name;
+  $("#scene-cat").textContent = cat;
+  const dot = $("#scene-dot");
+  const c = dotColor || (S.custom ? "#b49cff" : "#ffb35c");
+  dot.style.background = c;
+  dot.style.boxShadow = `0 0 8px ${c}`;
+  const resetBtn = $("#reset-scene");
+  if (resetBtn) resetBtn.hidden = !(S.custom && S.preset && !S.spec?.recording);
+}
+
+function wireTools(api) {
   for (const seg of $$(".seg[data-key]")) {
     seg.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
       const key = seg.dataset.key, v = b.dataset.v;
       seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-      if (key === "mode") { S.view.mode = v; hero.setMode(v); }
-      else if (key === "quantity") { S.view.quantity = v; $("#hero-title").textContent = v === "C" ? "Spectral coherence" : "Spectral correlation"; setHeroEquation(S.view.conj, v); updateHero(false); }
+      if (key === "mode") api.setMode(v);
+      else if (key === "quantity") { S.view.quantity = v; $("#hero-title").textContent = v === "C" ? "Spectral coherence" : "Spectral correlation"; updateHero(false); }
       else if (key === "conj") setKind(v === "1");
-      else if (key === "tab") { side.tab = v; setSideEquation(v); $('#side2 .seg[data-key="sliceq"]').style.visibility = v === "slice" ? "visible" : "hidden"; }
+      else if (key === "tab") api.setTab(v);
       else if (key === "sliceq") side.q = v;
       else if (key === "mkind") moments.setKind(v === "1");
       else if (key === "mshow") moments.setMode(v);
+      else if (key === "layout") setLayout(v);
     });
   }
+
   const wipe = $("#wipe");
-  wipe.oninput = () => { hero.split = +wipe.value; };
-  $("#hero").addEventListener("split", (e) => { wipe.value = e.detail; });
+  wipe.style.setProperty("--p", "100%");
+  wipe.oninput = () => setSplit(+wipe.value);
+  $("#hero").addEventListener("split", (e) => setSplit(e.detail));
+  for (const b of $$(".wipe-snap")) {
+    b.onclick = () => setSplit(+b.dataset.split);
+  }
+
+  for (const b of $$(".expand-btn")) {
+    b.onclick = () => setExpanded(b.dataset.expand);
+  }
+
+  $("#cmd-trigger").onclick = () => cmd.show();
+  $("#reset-scene").onclick = () => S.preset && loadPreset(S.preset, true);
   $("#play").onclick = togglePlay;
+  $("#undo-btn").onclick = undo;
+  $("#redo-btn").onclick = redo;
+  $("#sidebar-toggle").onclick = toggleSidebar;
+  $("#stats").onclick = () => showTelemetryPopover($("#stats"), S.snap?.meta, S.liveMeta);
+
+  $("#cam-orbit").onclick = () => {
+    hero.autoRotate = !hero.autoRotate;
+    $("#cam-orbit").classList.toggle("on", hero.autoRotate);
+  };
+  $("#cam-reset").onclick = () => {
+    hero.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 };
+    hero.lastTouch = performance.now();
+  };
+
   window.addEventListener("keydown", (e) => {
-    if (e.target.closest("input, select, textarea")) return;
+    if (e.key === "Escape" && S.expanded && !cmd.open && !$("#primer").classList.contains("on")) {
+      setExpanded(null);
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      if (e.target.closest("input, textarea")) return;
+      e.preventDefault();
+      e.shiftKey ? redo() : undo();
+      return;
+    }
+    if (e.target.closest("input, select, textarea") || cmd.open) return;
     if (e.code === "Space") { e.preventDefault(); togglePlay(); }
-    if (e.key === "m") $(`#hero .seg[data-key="mode"] button[data-v="${S.view.mode === "3d" ? "map" : "3d"}"]`).click();
-    if (e.key === "c") setKind(!S.view.conj);
+    else if (e.key === "m" || e.key === "M") api.setMode(S.view.mode === "3d" ? "map" : "3d");
+    else if (e.key === "c" || e.key === "C") setKind(!S.view.conj);
+    else if (e.key === "[") toggleSidebar();
+    else if (e.key === "1") setLayout("overview");
+    else if (e.key === "2") setLayout("bifreq");
+    else if (e.key === "3") setLayout("time");
+    else if (e.key === "j" || e.key === "J") stepDetection(1);
+    else if (e.key === "k" || e.key === "K") stepDetection(-1);
+    else if (e.key === "n" || e.key === "N") brief.toggleNote(S);
+    else if (e.key === "?") openPrimer();
   });
-  setHeroEquation(false, "C");
 }
 
 function togglePlay() {
   S.playing = !S.playing;
   $("#play").classList.toggle("on", S.playing);
+  $("#play .play-lbl").textContent = S.playing ? "Pause" : "Live";
+  if (S.playing) probe.resetLive();
   send(S.playing ? "play" : "pause");
-  if (S.playing) probe.n = 0;
-}
-
-function buildPresets() {
-  const nav = $("#presets");
-  for (const p of schema.presets) nav.append(el("button", { class: "chip", title: `${p.tagline} — ${p.story}`, "data-id": p.id, onclick: () => loadPreset(p, true) }, p.title));
+  brief.render(S, { busy: S.busy });
 }
 
 function loadPreset(p, send_ = false) {
+  if (send_ && S.spec) pushHistory();
   S.preset = p;
+  S.custom = false;
+  S.fs = null;
   side.fs = null;
-  $$("#presets .chip").forEach((c) => c.classList.toggle("on", c.dataset.id === p.id));
+  S.blind = null;
+  side.hos = null;
+  side.hosLoading = true;
   const analysis = Object.fromEntries(schema.analysis.map((a) => [a.name, a.default]));
   Object.assign(analysis, Object.fromEntries(Object.entries(p.view || {}).filter(([k]) => k in analysis)));
   S.spec = structuredClone(p.spec);
   S.analysis = analysis;
   S.sel = null;
-  const q = p.view?.quantity || "C";                                  // a scene may open on |S|
-  $(`#hero .seg[data-key="quantity"] button[data-v="${q}"]`)?.click();
+  const q = p.view?.quantity || "C";
+  S.view.quantity = q;
+  syncSeg('#hero .seg[data-key="quantity"]', q);
+  $("#hero-title").textContent = q === "C" ? "Spectral coherence" : "Spectral correlation";
   composer.load(S.spec, S.analysis, p);
-  $("#story").innerHTML = `<b>${p.title} — ${p.tagline}</b>${p.story}`;
-  $("#story").style.display = "";
+  updateSceneTrigger();
+  brief.render(S, { busy: send_ });
   if (send_) configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
-}
-
-function markCustom() {
-  $("#story").style.display = "none";
 }
 
 function stats(meta, live) {
@@ -333,16 +578,19 @@ function stats(meta, live) {
   const r = live?.resolution || (S.playing && S.liveRes) || meta.resolution;
   const dt = r.dt, df = r.df;
   const ms = live ? live.compute_ms : meta.timings.total;
-  $("#stats").innerHTML = `<span>Δf <b>1/${Math.round(1 / df)}</b></span><span>Δt <b>${dt >= 1e4 ? (dt / 1024).toFixed(0) + "k" : dt}</b></span>` +
-    `<span>ΔtΔf <b>${Math.round(dt * df)}</b></span><span>${S.playing ? "live" : "snap"} <b>${ms.toFixed(0)} ms</b></span>` +
-    `<span>N <b>${meta.n >= 1024 ? meta.n / 1024 + "k" : meta.n}</b></span><span>${meta.device}</span>`;
+  const tStr = ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms.toFixed(0)}ms`;
+  const nStr = meta.n >= 1024 ? `${meta.n / 1024}k` : `${meta.n}`;
+  $("#stats").innerHTML = `<span><b>${nStr}</b></span><span>ΔtΔf <b>${Math.round(dt * df)}</b></span><span><b>${tStr}</b></span>`;
 }
 
 let toastT;
-function toast(msg) {
+function toast(msg, isErr = false) {
   const t = $("#toast");
-  t.textContent = msg; t.classList.add("on");
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 4000);
+  t.textContent = msg;
+  t.classList.toggle("err", isErr);
+  t.classList.add("on");
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove("on"), 3800);
 }
 
-boot().catch((e) => { console.error(e); toast(String(e)); });
+boot().catch((e) => { console.error(e); toast(String(e), true); });

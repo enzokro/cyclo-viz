@@ -112,7 +112,7 @@ def build(spec: dict) -> Process:
             raise ValueError(f"two sources share key {key}: their streams would be one")   # one are one
         keys.add(key)
         procs.append(e.fn(**e.resolve(src), key=key, seed=seed))
-    x = sum(procs) if procs else ZERO
+    x: Process = sum(procs[1:], procs[0]) if procs else ZERO
     for i, op in enumerate(spec.get("channel", [])):                  # a seeded op draws its own
         if not op.get("enabled", True):                                 # randomness, keyed by position
             continue

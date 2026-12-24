@@ -87,7 +87,8 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
     band-limited record the cells keep mean |Z|²/V at 0.9 – 1.0 down to 10⁻⁶ of the largest V, near
     a band edge erring safe through the Welch PSD's own smoothing.)"""
     dev, c, M = x.device, nchan // 2, pad * N
-    f_w, S_w = psd(x, 1024, hop=256)
+    n_psd = min(1024, 1 << (len(x).bit_length() - 1))
+    f_w, S_w = psd(x, n_psd, hop=max(1, n_psd // 4))
     nu = (torch.arange(M, dtype=torch.float64) - M // 2) / M                  # fine grid ν_j
     S0 = torch.from_numpy(__import__("numpy").interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
                                                      period=1.0)).to(dev, torch.float32)
@@ -232,7 +233,14 @@ def search(x: torch.Tensor, nchan: int = 64, *, conj: bool = False, pfa: float =
     Returns a `SearchResult` (detections, α axis, coherence profile, coherence guide threshold),
     which unpacks as the 4-tuple it once was. The plane's tips
     (|α| → 1, which alias α ≈ 0), the α ≈ 0 PSD itself and the cells at the Nyquist edge are excluded."""
-    pl = plane or ssca(x, nchan, conj=conj, pad=pad)
+    if plane is not None:
+        if plane.method != "ssca":
+            raise ValueError(f"search expects an SSCA plane, got {plane.method!r}")
+        if plane.conj != conj:
+            raise ValueError(f"plane has conj={plane.conj}, but search was called with conj={conj}")
+        pl, nchan = plane, plane.S.shape[1]
+    else:
+        pl = ssca(x, nchan, conj=conj, pad=pad)
     N = int(round(pl.dt))
     pad = pl.S.shape[0] // N
     V = null_variance(x, nchan, N, conj, pad=pad)
@@ -266,7 +274,8 @@ def search(x: torch.Tensor, nchan: int = 64, *, conj: bool = False, pfa: float =
     dets = []
     for a, sc in found:
         i = min(max(int(round((a - lo) / (1.0 - lo) * len(alpha) - 0.5)), 0), len(alpha) - 1)
-        f_peak, best = 0.0, None
+        f_peak: float = 0.0
+        best: float | None = None
         for shift in (0.0, -1.0, 1.0):              # the line itself and its aliases α ∓ 1, at f ± ½
             on = cells(a + shift - 1.5 * pl.dalpha, a + shift + 1.5 * pl.dalpha)
             if not len(on):

@@ -240,6 +240,50 @@ def test_cyclic_cumulants_are_complex_and_complete(src):
             assert abs(v - theory.cyclic_cumulant(x, n, m, a)) < 0.02 * scale, (n, m, a)
 
 
+def test_non_zero_lag_cyclic_cumulants_match_theory():
+    """General lag-vector cyclic cumulants C_x^α(n, m; τ) match exact theory in magnitude and phase,
+    and at (n, m) = (2, 1), τ = (3, 0) agree with the cyclic autocorrelation."""
+    for const, pulse, lv4 in [("bpsk", "rect", (0, 2, 0, -2)), ("qpsk", "rrc", (0, 1, -1, 2)),
+                              ("16qam", "rrc", (0, 3, -1, 1))]:
+        x = cyclo.build({"seed": 2, "noise_db": -10, "sources": [
+            {"type": "linear", "constellation": const, "rate": 0.1, "carrier": 0.03, "pulse": pulse}]})
+        s = x.render(N)
+        est = cyclo.cyclic_cumulants(s, 0.03, 0.1, ((2, 1), (4, 0), (4, 2)), harmonics=1,
+                                     taus={(2, 1): (3, 0), (4, 0): lv4, (4, 2): lv4})
+        for (n, m), (A, V) in est.items():
+            lv = (3, 0) if (n, m) == (2, 1) else lv4
+            for a, v in zip(A.tolist(), V.tolist()):
+                th = theory.cyclic_cumulant(x, n, m, a, taus=lv)
+                assert abs(v - th) < 0.06 * max(abs(th), 1.0) + 0.03, (const, n, m, a)
+        R3 = cyclo.cyclic_autocorrelation(s, [0.1], [3])[0, 0]
+        ph = complex(math.cos(math.pi * 0.1 * 3), math.sin(math.pi * 0.1 * 3))
+        assert abs(complex(est[2, 1][1][2]) - complex(R3) * ph) < 1e-3, const
+
+
+def test_non_zero_mean_cyclic_cumulants_match_theory():
+    """OOK has a non-zero mean (E[a] = √2/2): auto mean handling subtracts its first-order lines so
+    every order matches exact theory, whereas forcing zero_mean=True returns raw moments (~2× off)."""
+    x = cyclo.build({"seed": 1, "noise_db": -20, "sources": [
+        {"type": "linear", "constellation": "ook", "rate": 0.1, "carrier": 0.05}]})
+    s = x.render(1 << 16)
+    auto = cyclo.cyclic_cumulants(s, 0.05, 0.1, ((2, 1), (4, 0), (4, 2), (6, 3)), harmonics=0)
+    raw = cyclo.cyclic_cumulants(s, 0.05, 0.1, ((2, 1), (4, 2)), harmonics=0, zero_mean=True)
+    for nm in ((2, 1), (4, 0), (4, 2), (6, 3)):
+        th = theory.cyclic_cumulant(x, nm[0], nm[1], (nm[0] - 2 * nm[1]) * 0.05)
+        v = complex(auto[nm][1][0]) - (0.01 if nm == (2, 1) else 0)
+        assert abs(v - th) < 0.05 * max(abs(th), 1.0), (nm, v, th)
+    assert abs(complex(raw[2, 1][1][0]) - complex(auto[2, 1][1][0])) > 0.4
+
+
+def test_expected_ssca_handles_spectral_lines():
+    "theory.expected at α = 0 with kernel='ssca' applies the SSCA window kernel W(Δf)/w[c] to lines."
+    x = cyclo.build({"seed": 0, "sources": [{"type": "tone", "freq": 0.125, "power_db": 0}]})
+    f = torch.tensor([0.125], dtype=torch.float64)
+    w = cyclo.spectral.window("hann", 64).double()
+    want = float(w.sum() / w[32])
+    assert abs(complex(theory.expected(x, 0.0, False, f, 64, kernel="ssca")[0]) - want) < 1e-6
+
+
 def test_cms_finds_bearing_fault_harmonics():
     "Antoni's cyclic modulation spectrum: the fault rate and its harmonics, in the resonance band."
     x = cyclo.build({"seed": 0, "noise_db": -6, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]})

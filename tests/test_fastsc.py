@@ -228,3 +228,19 @@ def test_fam_guide_is_calibrated(conj):
     img = cyclo.scf.fam_image(cyclo.build(scene("bpsk-rrc")).render(1 << 16), 128, conj=conj, rows=256, cols=128,
                                   alpha_range=rng)
     assert float(img["profile"].max()) > 2 * cyclo.scf.fam_guide(img, 1e-3)
+
+
+@pytest.mark.parametrize("conj", [False, True])
+def test_fast_sc_guide_is_calibrated(conj):
+    """Fast-SC's H₀ guide accounts for conjugate self-pairs (f = 0, X·X, twice the variance) as
+    `fam_guide` does: band noise stays under it at p_fa = 1e-3, and BPSK clears it."""
+    rng = (-0.5, 0.5) if conj else (0.0, 0.5)
+    for seed in range(4):
+        x = cyclo.build({"seed": seed, "noise_db": -20, "sources": [{"type": "noise_band", "center": 0.1, "bandwidth": 0.3}]})
+        img = cyclo.scf.fast_sc_image(x.render(1 << 15), 64, conj=conj, rows=256, cols=64, alpha_range=rng)
+        a = img["profile_alpha"]
+        top = float(img["profile"][(a.abs() > 4e-3).to(img["profile"].device)].max())
+        assert 0.55 < top / cyclo.scf.fast_sc_guide(img, 1e-3) < 1.0, (seed, top / cyclo.scf.fast_sc_guide(img, 1e-3))
+    img = cyclo.scf.fast_sc_image(cyclo.build(scene("bpsk-rrc")).render(1 << 15), 64, conj=conj, rows=256, cols=64,
+                                  alpha_range=rng)
+    assert float(img["profile"].max()) > 2 * cyclo.scf.fast_sc_guide(img, 1e-3)

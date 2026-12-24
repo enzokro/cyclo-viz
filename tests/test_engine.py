@@ -38,10 +38,13 @@ def test_every_path(session, preset):
         for d in meta["c_detections" if conj else "nc_detections"][:2]:
             m, a = s.select(0.0, d["alpha"], conj)
             _finite(a)
+            assert "slice_E" in a
     h, _ = s.hos()
     assert h["hos"] is None or all(math.isfinite(r["est"]) for r in h["hos"]["rows"])
+    assert "candidates" in h["blind"]
     for _ in range(2):
-        s.live_tick()
+        _, la = s.live_tick()
+        _finite(la)
     _, a = s.snapshot(from_stream=True)
     _finite(a)
 

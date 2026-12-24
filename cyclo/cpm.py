@@ -83,7 +83,7 @@ class CPMSource:
 
     def __init__(self, h: Fraction, L: int):
         self.h, self.L = h, L
-        self.half = (2 * h).denominator == 1                      # cos 2πh = −1
+        self.half = h.denominator == 2                            # cos 2πh = −1 (h ∈ ½ + ℤ)
         self._cache = {}
 
     def mean_of(self, stream=0, conj=False):
