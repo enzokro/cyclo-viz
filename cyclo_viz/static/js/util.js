@@ -1,4 +1,5 @@
 // Small DOM, math and formatting helpers shared by every panel.
+import { T } from "./theme.js";
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -66,8 +67,8 @@ export function fmt(x, digits = 3) {
 export const fmtF = (x) => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(4);
 export const fmtA = (x) => (x < 0 ? "−" : "") + Math.abs(x).toFixed(Math.abs(x) < 0.01 ? 5 : 4);
 
-// Draw text with a soft dark halo so it reads over any data.
-export function haloText(ctx, text, x, y, color = "#e8eaf0", halo = "rgba(6,7,11,0.85)") {
+// Draw text with a soft background halo so it reads over any data.
+export function haloText(ctx, text, x, y, color = T.ink, halo = T.halo) {
   ctx.lineWidth = 3; ctx.strokeStyle = halo; ctx.lineJoin = "round";
   ctx.strokeText(text, x, y);
   ctx.fillStyle = color; ctx.fillText(text, x, y);

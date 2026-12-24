@@ -66,7 +66,8 @@ jobs:
           import glob, zipfile
           names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
           for need in ("cyclo/__init__.py", "cyclo/io.py", "cyclo/py.typed", "cyclo_viz/static/index.html",
-                       "cyclo_viz/static/js/main.js", "cyclo_viz/static/js/agent.js", "cyclo_viz/static/js/command.js"):
+                       "cyclo_viz/static/js/main.js", "cyclo_viz/static/js/agent.js", "cyclo_viz/static/js/command.js",
+                       "cyclo_viz/static/js/theme.js"):
               assert need in names, need
           assert not any(n.startswith(("tests/", "validation/")) for n in names), "tests leaked into the wheel"
           print(len(names), "files")

@@ -1,4 +1,5 @@
 // A tiny Canvas2D plotting core: map data to pixels, draw axes and series. Panels build on it.
+import { T } from "./theme.js";
 import { fitCanvas, ticks } from "./util.js";
 
 export const MONO = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace';
@@ -34,21 +35,21 @@ export class Axes {
     xt = xt || ticks(this.x[0], this.x[1], Math.max(3, Math.round(R.w / 70)));
     yt = yt || ticks(this.y[0], this.y[1], Math.max(2, Math.round(R.h / 34)));
     if (grid) {
-      ctx.strokeStyle = "rgba(255,255,255,0.045)";
+      ctx.strokeStyle = T.grid;
       ctx.beginPath();
       for (const v of yt) { const y = Math.round(this.Y(v)) + 0.5; ctx.moveTo(R.x, y); ctx.lineTo(R.x + R.w, y); }
       for (const v of xt) { const x = Math.round(this.X(v)) + 0.5; ctx.moveTo(x, R.y); ctx.lineTo(x, R.y + R.h); }
       ctx.stroke();
     }
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.strokeStyle = T.axis;
     ctx.beginPath(); ctx.moveTo(R.x + 0.5, R.y); ctx.lineTo(R.x + 0.5, R.y + R.h); ctx.lineTo(R.x + R.w, R.y + R.h + 0.5); ctx.stroke();
-    ctx.fillStyle = "#7c8293";
+    ctx.fillStyle = T.ink3;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     for (const v of xt) ctx.fillText(xfmt(v), this.X(v), R.y + R.h + 5);
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
     for (const v of yt) ctx.fillText(yfmt(v), R.x - 6, this.Y(v));
-    if (xlabel) { ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillStyle = "#a3a9b8"; ctx.fillText(xlabel, R.x + R.w, R.y + R.h + 15); }
-    if (ylabel) { ctx.save(); ctx.translate(11, R.y + R.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#a3a9b8"; ctx.fillText(ylabel, 0, 0); ctx.restore(); }
+    if (xlabel) { ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillStyle = T.ink2; ctx.fillText(xlabel, R.x + R.w, R.y + R.h + 15); }
+    if (ylabel) { ctx.save(); ctx.translate(11, R.y + R.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = T.ink2; ctx.fillText(ylabel, 0, 0); ctx.restore(); }
   }
 
   clip(fn) {
@@ -57,7 +58,7 @@ export class Axes {
   }
 
   // series given as parallel arrays (or a function of the index)
-  line(xs, ys, { color = "#e8eaf0", width = 1.25, dash = null, fill = null, n = xs.length } = {}) {
+  line(xs, ys, { color = T.ink, width = 1.25, dash = null, fill = null, n = xs.length } = {}) {
     this.clip((ctx) => {
       ctx.beginPath();
       let started = false;

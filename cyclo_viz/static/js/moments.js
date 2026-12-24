@@ -3,10 +3,10 @@
 // periodically correlated process. Below it: the instantaneous power R(t,0) and the mean m(t).
 import { lutRGB } from "./gl.js";
 import { MONO } from "./plot.js";
+import { onThemeChange, rgba, T } from "./theme.js";
 import { clamp, el, fitCanvas, fmtA, haloText, TAU } from "./util.js";
 
 const NT = 360;
-const NC = "#ffb35c", CJ = "#59d0ff", DT = "#f4f1bb";
 
 export class Moments {
   constructor(root) {
@@ -24,6 +24,7 @@ export class Moments {
     this.labels = { 0: {}, 1: {} };
     this._synTimers = [];
     this._synthesizing = false;
+    onThemeChange(() => { this.dirty = true; });
   }
 
   _cancelSynthesize() {
@@ -137,13 +138,13 @@ export class Moments {
   _synth() {
     const k = this.conj ? 1 : 0, d = this.data[k];
     if (!d) { this.img = null; return; }
-    const nT = d.taus[1] - d.taus[0] + 1, nA = d.alphas.length, T = 3 * d.period;
+    const nT = d.taus[1] - d.taus[0] + 1, nA = d.alphas.length, spanT = 3 * d.period;
     const re = new Float32Array(NT * nT), im = new Float32Array(NT * nT);
     for (let a = 0; a < nA; a++) {
       if (!this.on[k].has(keyOf(d.alphas[a]))) continue;
       const al = d.alphas[a];
       for (let i = 0; i < NT; i++) {
-        const ph = TAU * al * (i / NT) * T, c = Math.cos(ph), s = Math.sin(ph);
+        const ph = TAU * al * (i / NT) * spanT, c = Math.cos(ph), s = Math.sin(ph);
         for (let j = 0; j < nT; j++) {
           const rr = d.R[2 * (a * nT + j)], ri = d.R[2 * (a * nT + j) + 1];
           re[i * nT + j] += rr * c - ri * s;
@@ -153,19 +154,26 @@ export class Moments {
     }
     let mx = 1e-12;
     for (let i = 0; i < re.length; i++) mx = Math.max(mx, Math.hypot(re[i], im[i]));
-    this.img = { re, im, nT, mx, T };
+    this.img = { re, im, nT, mx, spanT };
     this.off.width = NT; this.off.height = nT;
     const g = this.off.getContext("2d"), id = g.createImageData(NT, nT), px = id.data;
-    const mag = lutRGB("magma"), div = lutRGB("berlin");
+    const mag = lutRGB(T.momCmap), div = lutRGB(T.momDiv);
     for (let j = 0; j < nT; j++) for (let i = 0; i < NT; i++) {
       const q = i * nT + j, o = 4 * ((nT - 1 - j) * NT + i);
       const m = Math.hypot(re[q], im[q]) / mx;
       let r, gg, b;
       if (this.mode === "phase") {
         const h = Math.atan2(im[q], re[q]) / TAU + 0.5, v = Math.pow(m, 0.62);
-        r = 255 * v * (0.5 + 0.5 * Math.cos(TAU * (h + 0.0)));
-        gg = 255 * v * (0.5 + 0.5 * Math.cos(TAU * (h + 0.33)));
-        b = 255 * v * (0.5 + 0.5 * Math.cos(TAU * (h + 0.67)));
+        const cr = 0.5 + 0.5 * Math.cos(TAU * (h + 0.0));
+        const cg = 0.5 + 0.5 * Math.cos(TAU * (h + 0.33));
+        const cb = 0.5 + 0.5 * Math.cos(TAU * (h + 0.67));
+        if (T.isLight) {
+          r = 250 - v * (220 - 150 * cr);
+          gg = 248 - v * (220 - 150 * cg);
+          b = 242 - v * (220 - 150 * cb);
+        } else {
+          r = 255 * v * cr; gg = 255 * v * cg; b = 255 * v * cb;
+        }
       } else if (this.mode === "abs") {
         const c = Math.round(clamp(Math.pow(m, 0.8), 0, 1) * 255) * 3;
         r = mag[c]; gg = mag[c + 1]; b = mag[c + 2];
@@ -184,7 +192,7 @@ export class Moments {
     ctx.clearRect(0, 0, r.width, r.height);
     const k = this.conj ? 1 : 0, d = this.data[k];
     if (!d || !this.img) {
-      ctx.fillStyle = "#7c8499"; ctx.font = "12px Inter, system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = T.ink3; ctx.font = "12px Inter, system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(this.conj ? "No conjugate cycle frequencies detected." : "Waiting for data…", r.width / 2, r.height / 2);
       return;
     }
@@ -192,24 +200,25 @@ export class Moments {
     const W = Math.max(40, r.width - L - Rr - 12), Hh = Math.max(40, r.height - top - bot);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.off, L, top, W, Hh);
-    ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.strokeRect(L + 0.5, top + 0.5, W - 1, Hh - 1);
-    const { nT, T } = this.img;
-    const t2x = (t) => L + (t / T) * W, tau2y = (tau) => top + (1 - (tau - d.taus[0] + 0.5) / nT) * Hh;
-    ctx.font = `10px ${MONO}`; ctx.fillStyle = "#7c8499"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    ctx.strokeStyle = T.axis; ctx.strokeRect(L + 0.5, top + 0.5, W - 1, Hh - 1);
+    const { nT, spanT } = this.img;
+    const t2x = (t) => L + (t / spanT) * W, tau2y = (tau) => top + (1 - (tau - d.taus[0] + 0.5) / nT) * Hh;
+    ctx.font = `10px ${MONO}`; ctx.fillStyle = T.ink3; ctx.textAlign = "right"; ctx.textBaseline = "middle";
     for (const tau of tauTicks(d.taus[1])) ctx.fillText(`${tau}`, L - 5, tau2y(tau));
-    ctx.save(); ctx.translate(11, top + Hh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillStyle = "#a8afc0"; ctx.fillText("τ", 0, 0); ctx.restore();
+    ctx.save(); ctx.translate(11, top + Hh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillStyle = T.ink2; ctx.fillText("τ", 0, 0); ctx.restore();
     // period boundaries
-    ctx.strokeStyle = "rgba(255,255,255,0.14)"; ctx.setLineDash([2, 4]);
+    ctx.strokeStyle = T.axis; ctx.setLineDash([2, 4]);
     for (let p = 1; p < 3; p++) { const x = t2x(p * d.period) + 0.5; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + Hh); ctx.stroke(); }
     ctx.setLineDash([]);
     // smooth playhead (uses true dt in seconds!)
-    this.t0 = (this.t0 + dt * d.period * 0.45) % T;
-    const ti = clamp(Math.floor((this.t0 / T) * NT), 0, NT - 1), xp = t2x(this.t0);
-    ctx.strokeStyle = DT; ctx.shadowColor = DT; ctx.shadowBlur = 7;
+    this.t0 = (this.t0 + dt * d.period * 0.45) % spanT;
+    const ti = clamp(Math.floor((this.t0 / spanT) * NT), 0, NT - 1), xp = t2x(this.t0);
+    ctx.strokeStyle = T.detect;
+    if (!T.isLight) { ctx.shadowColor = T.detect; ctx.shadowBlur = 7; }
     ctx.beginPath(); ctx.moveTo(xp, top); ctx.lineTo(xp, top + Hh); ctx.stroke(); ctx.shadowBlur = 0;
     // slice R(t0, τ) on the right
-    const sx0 = L + W + 10, sw = Rr - 6, col = this.conj ? CJ : NC;
-    ctx.strokeStyle = "rgba(255,255,255,0.1)"; ctx.beginPath(); ctx.moveTo(sx0 + sw / 2, top); ctx.lineTo(sx0 + sw / 2, top + Hh); ctx.stroke();
+    const sx0 = L + W + 10, sw = Rr - 6, col = this.conj ? T.conj : T.nc;
+    ctx.strokeStyle = T.subtle; ctx.beginPath(); ctx.moveTo(sx0 + sw / 2, top); ctx.lineTo(sx0 + sw / 2, top + Hh); ctx.stroke();
     const sliceLine = (fn, color, width) => {
       ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
       for (let j = 0; j < nT; j++) {
@@ -218,9 +227,9 @@ export class Moments {
       }
       ctx.stroke(); ctx.lineWidth = 1;
     };
-    sliceLine((q) => Math.hypot(this.img.re[q], this.img.im[q]), "rgba(255,255,255,0.35)", 1);
+    sliceLine((q) => Math.hypot(this.img.re[q], this.img.im[q]), rgba(T.ink, 0.34), 1);
     sliceLine((q) => this.img.re[q], col, 1.4);
-    ctx.fillStyle = "#7c8499"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.fillStyle = T.ink3; ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.fillText("R(t₀,τ)", sx0 + sw / 2, top + Hh + 4);
     // bottom strip: instantaneous power R(t, 0) and first-order mean Re m(t)
     const by = top + Hh + 18, bh = Math.max(16, bot - 24), j0 = -d.taus[0];
@@ -228,7 +237,7 @@ export class Moments {
     let pmn = 1e9, pmx = -1e9;
     for (let i = 0; i < NT; i++) { pw[i] = this.img.re[i * nT + j0]; pmn = Math.min(pmn, pw[i]); pmx = Math.max(pmx, pw[i]); }
     const span = Math.max(pmx - pmn, 1e-9 + Math.abs(pmx) * 0.02);
-    ctx.strokeStyle = col; ctx.lineWidth = 1.3; ctx.beginPath();
+    ctx.strokeStyle = col; ctx.lineWidth = 1.35; ctx.beginPath();
     for (let i = 0; i < NT; i++) { const x = L + (i / (NT - 1)) * W, y = by + bh - ((pw[i] - pmn) / span) * bh; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
     ctx.stroke(); ctx.lineWidth = 1;
     const hasMean = this.lines.length && !this.conj;
@@ -236,12 +245,12 @@ export class Moments {
       let mm = 1e-12;
       const mean = new Float32Array(NT);
       for (let i = 0; i < NT; i++) {
-        const t = (i / NT) * T;
+        const t = (i / NT) * spanT;
         let s = 0;
         for (const l of this.lines) s += l.re * Math.cos(TAU * l.f * t) - l.im * Math.sin(TAU * l.f * t);
         mean[i] = s; mm = Math.max(mm, Math.abs(s));
       }
-      ctx.strokeStyle = "rgba(180,156,255,0.88)"; ctx.setLineDash([3, 2]); ctx.beginPath();
+      ctx.strokeStyle = rgba(T.theory, 0.88); ctx.setLineDash([3, 2]); ctx.beginPath();
       for (let i = 0; i < NT; i++) { const x = L + (i / (NT - 1)) * W, y = by + bh / 2 - (mean[i] / mm) * (bh / 2); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
       ctx.stroke(); ctx.setLineDash([]);
     }
@@ -250,12 +259,12 @@ export class Moments {
     const leftTxt = hasMean ? "R(t,0) · ┄ m(t)" : "R(t,0)";
     const rightTxt = `3T = ${(3 * d.period).toFixed(1)}`;
     ctx.textAlign = "left"; ctx.textBaseline = "top";
-    haloText(ctx, leftTxt, L + 2, top + Hh + 4, "#8b93a8");
+    haloText(ctx, leftTxt, L + 2, top + Hh + 4, T.ink2);
     if (ctx.measureText(leftTxt).width + ctx.measureText(rightTxt).width + 12 < W) {
       ctx.textAlign = "right";
-      haloText(ctx, rightTxt, L + W - 2, top + Hh + 4, "#8b93a8");
+      haloText(ctx, rightTxt, L + W - 2, top + Hh + 4, T.ink2);
     }
-    ctx.strokeStyle = DT; ctx.beginPath(); ctx.moveTo(xp, by); ctx.lineTo(xp, by + bh); ctx.stroke();
+    ctx.strokeStyle = T.detect; ctx.beginPath(); ctx.moveTo(xp, by); ctx.lineTo(xp, by + bh); ctx.stroke();
   }
 }
 

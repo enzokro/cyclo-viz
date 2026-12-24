@@ -1,6 +1,7 @@
 // Command & Scene Palette (⌘K / Ctrl+K): instant fuzzy navigation across all 16 scenes,
 // live detected cycle frequencies, instrument controls, colormaps, layout presets, and
 // deterministic shorthand signal commands ("bpsk snr -5", "add multipath", "qpsk rolloff 0").
+import { COLORMAP_LIST, THEME_LIST } from "./theme.js";
 import { $, el, fmtA } from "./util.js";
 
 const CONSTELLATIONS = ["bpsk", "qpsk", "8psk", "16qam", "64qam", "4ask", "ook"];
@@ -271,7 +272,18 @@ export class CommandPalette {
       { title: "Copy Scene Spec JSON", meta: "Declarative JSON configuration", badge: "JSON", keywords: "export copy json spec", run: () => api.copyJson() },
       { title: "Open Cyclostationarity Primer", meta: "Interactive equations & guide", badge: "?", keywords: "primer help docs equations math", run: () => api.openPrimer() },
     ];
-    for (const cm of ["magma", "aurora", "inferno", "viridis", "cividis"]) {
+    for (const th of THEME_LIST) {
+      actions.push({
+        group: "Themes",
+        title: `Theme: ${th.label}`,
+        meta: th.tagline,
+        badge: S.view.theme === th.id ? "Active" : (th.isLight ? "Light" : "Dark"),
+        badgeClass: S.view.theme === th.id ? "active" : "",
+        keywords: `theme color palette mode dark light ${th.id} ${th.label}`,
+        run: () => api.setTheme(th.id),
+      });
+    }
+    for (const cm of COLORMAP_LIST) {
       actions.push({
         group: "Colormaps",
         title: `Colormap: ${cm[0].toUpperCase() + cm.slice(1)}`,

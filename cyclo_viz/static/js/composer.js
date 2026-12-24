@@ -1,10 +1,10 @@
 // The composer: two focused tabs — Signal (sources → channel → noise) and Engine (estimator,
 // resolution, perceptual colormap swatches, recordings, and reproducible Python/JSON export).
 import { lutCss } from "./gl.js";
+import { onThemeChange, T, THEME_LIST } from "./theme.js";
 import { el } from "./util.js";
 
-const DOTS = ["#ffb35c", "#59d0ff", "#7ee0b0", "#ff8fab", "#c9b6ff", "#f4f1bb"];
-const COLORMAPS = ["magma", "aurora", "inferno", "viridis", "cividis"];
+const COLORMAPS = ["obsidian", "phosphor", "magma", "inferno", "viridis", "cividis"];
 export const FORMATS = ".tim,.npy,.cf32,.cfile,.fc32";
 
 const SVG_SHUFFLE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h2.4l5.2 6H14M11.8 8.8 14 11l-2.2 2.2M2 11h2.4l1.4-1.6M9.6 5H14M11.8 2.8 14 5l-2.2 2.2"/></svg>`;
@@ -144,10 +144,11 @@ function closeFloatMenus() {
 }
 
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen, onColormap, onCopyPython, onCopyJson }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen, onColormap, onTheme, onCopyPython, onCopyJson }) {
     this.root = root;
     this.onOpen = onOpen;
     this.onColormap = onColormap;
+    this.onTheme = onTheme;
     this.onCopyPython = onCopyPython;
     this.onCopyJson = onCopyJson;
     this.recipes = Object.fromEntries(schema.sources.map((r) => [r.name, r]));
@@ -156,7 +157,9 @@ export class Composer {
     this.onSpec = onSpec;
     this.onAnalysis = onAnalysis;
     this.tab = "signal";
-    this.cmap = "magma";
+    this.cmap = T.heroCmap;
+    this.themeId = T.id;
+    onThemeChange((th) => { this.themeId = th.id; this.render(); });
     document.addEventListener("click", (e) => { if (!e.target.closest(".float-menu, .add")) closeFloatMenus(); });
     window.addEventListener("resize", closeFloatMenus);
   }
@@ -210,16 +213,35 @@ export class Composer {
       const c = control(p, this.analysis[p.name], {
         input: () => {},
         commit: (v) => { this.analysis[p.name] = v; this.onAnalysis({ [p.name]: v }); },
-        accent: "#b49cff",
+        accent: T.theory,
       });
       (p.advanced ? fine : anCard).append(c);
     }
     anCard.append(fine);
     an.append(anCard);
 
+    const thSec = el("div", { class: "sec" }, el("h3", {}, "Instrument theme"));
+    const thGrid = el("div", { class: "theme-grid" });
+    for (const th of THEME_LIST) {
+      thGrid.append(el("button", {
+        type: "button",
+        class: `theme-tile${th.id === this.themeId ? " on" : ""}`,
+        title: th.tagline,
+        onclick: () => { this.onTheme?.(th.id); },
+      },
+      el("span", { class: "theme-dots" },
+        el("i", { style: { background: th.nc } }),
+        el("i", { style: { background: th.conj } }),
+        el("i", { style: { background: th.theory } }),
+      ),
+      el("span", { class: "theme-lbl" }, th.label)));
+    }
+    thSec.append(el("div", { class: "card" }, thGrid));
+
     const vis = el("div", { class: "sec" }, el("h3", {}, "Colormap"));
+    const cmaps = T.isLight ? ["ink", "obsidian", "phosphor", "magma", "viridis", "cividis"] : COLORMAPS;
     const swatches = el("div", { class: "cmap-grid" });
-    for (const cm of COLORMAPS) {
+    for (const cm of cmaps) {
       swatches.append(el("button", {
         type: "button",
         class: `cmap-tile${cm === this.cmap ? " on" : ""}`,
@@ -238,7 +260,7 @@ export class Composer {
       ),
     );
     exp.append(expCard);
-    return [an, vis, exp];
+    return [an, thSec, vis, exp];
   }
 
   _signalTab() {
@@ -257,11 +279,11 @@ export class Composer {
     }
 
     const srcSec = el("div", { class: "sec" }, el("h3", {}, "Sources", el("span", {}, `${s.sources.length}`)));
-    s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], DOTS[i % DOTS.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); }, true)));
+    s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], T.sources[i % T.sources.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); }, true)));
     srcSec.append(this._adder("+ Add source", this.recipes, (name) => { s.sources.push(defaults(this.recipes[name])); this.render(); this.emit(false); }));
 
     const chSec = el("div", { class: "sec" }, el("h3", {}, "Channel", el("span", {}, `${(s.channel || []).length}`)));
-    (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], "#b49cff", () => { s.channel.splice(i, 1); this.render(); this.emit(false); }, false)));
+    (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], T.theory, () => { s.channel.splice(i, 1); this.render(); this.emit(false); }, false)));
     chSec.append(this._adder("+ Add channel effect", this.ops, (name) => { (s.channel = s.channel || []).push(defaults(this.ops[name])); this.render(); this.emit(false); }));
 
     const rx = el("div", { class: "sec" }, el("h3", {}, "Receiver"));
@@ -269,11 +291,11 @@ export class Composer {
     const ncb = el("input", { type: "checkbox" }); ncb.checked = !!s.noise;
     ncb.onchange = () => { s.noise = ncb.checked; noiseCard.classList.toggle("off", !s.noise); this.emit(false); };
     noiseCard.append(el("div", { class: "head" },
-      el("span", { class: "dot", style: { color: "#8c95ab", background: "#8c95ab" } }),
+      el("span", { class: "dot", style: { color: T.ink3, background: T.ink3 } }),
       el("span", { class: "name" }, "White noise"),
       el("label", { class: "switch" }, ncb, el("span"))));
     noiseCard.append(control({ name: "noise_db", default: -10, label: "Noise power", kind: "float", lo: -40, hi: 10, step: 0.5, unit: "dB", doc: "Total power of circular white Gaussian noise (PSD level, fs = 1)." },
-      s.noise_db ?? -10, { input: (v) => { s.noise_db = v; this.emit(true); }, commit: (v) => { s.noise_db = v; this.emit(false); }, accent: "#8c95ab" }));
+      s.noise_db ?? -10, { input: (v) => { s.noise_db = v; this.emit(true); }, commit: (v) => { s.noise_db = v; this.emit(false); }, accent: T.ink3 }));
     const seed = el("input", { type: "number", value: s.seed ?? 0, "aria-label": "Realisation seed" });
     seed.onchange = () => { s.seed = parseInt(seed.value, 10) || 0; this.emit(false); };
     const dice = el("button", { type: "button", class: "seed-btn", title: "New random realisation", "aria-label": "Random seed", html: SVG_SHUFFLE });

@@ -1,14 +1,10 @@
 // The analytic panels: cycle-domain profile, α-slice (with ±2σ Welch confidence band),
 // higher-order fingerprint (with blind/candidate readouts & hover inspection), and sub-band probe.
 import { Axes, ease, MONO, SANS } from "./plot.js";
+import { rgba, T } from "./theme.js";
 import { clamp, cmags, el, fitCanvas, fmtA, fmtF, haloText } from "./util.js";
 
-const NC = "#ffb35c", CJ = "#59d0ff", TH = "#b49cff", DT = "#f4f1bb";
-const kindColor = (conj) => (conj ? CJ : NC);
-const rgba = (hex, a) => {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-};
+const kindColor = (conj) => (conj ? T.conj : T.nc);
 
 // ---------------------------------------------------------------------------- cycle profile
 export class CycleProfile {
@@ -76,12 +72,12 @@ export class CycleProfile {
       for (let i = 0; i < n; i++) xs[i] = lo + ((i + 0.5) / n) * (hi - lo);
       ax.line(xs, arr, { color: rgba(color, bright ? 0.95 : 0.3), width: bright ? 1.35 : 1, fill: bright ? rgba(color, 0.2) : null });
     };
-    series(this.dispC, -amax, amax, CJ, conj);
-    series(this.dispN, 0, amax, NC, !conj);
+    series(this.dispC, -amax, amax, T.conj, conj);
+    series(this.dispN, 0, amax, T.nc, !conj);
     const th = conj ? d.thC : d.thN;
     if (th && th < ax.y[1]) {
-      ax.hline(th, "rgba(255,107,125,0.48)", [2, 4]);
-      ctx.font = `9.5px ${MONO}`; ctx.fillStyle = "rgba(255,107,125,0.78)"; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+      ax.hline(th, rgba(T.danger, 0.55), [2, 4]);
+      ctx.font = `9.5px ${MONO}`; ctx.fillStyle = rgba(T.danger, 0.85); ctx.textAlign = "right"; ctx.textBaseline = "bottom";
       ctx.fillText("H₀ guide", ax.R.x + ax.R.w - 2, ax.Y(th) - 2);
     }
     ax.clip((c) => {
@@ -89,7 +85,7 @@ export class CycleProfile {
       for (const t of conj ? d.tC : d.tN) {
         if (t.alpha < ax.x[0] || t.alpha > ax.x[1] || t.strength < thr) continue;
         const x = ax.X(t.alpha), y = ax.Y(Math.min(t.strength, ax.y[1]));
-        c.fillStyle = rgba(TH, 0.92); c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x + 3.5, y); c.lineTo(x, y + 4); c.lineTo(x - 3.5, y); c.fill();
+        c.fillStyle = rgba(T.theory, 0.94); c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x + 3.5, y); c.lineTo(x, y + 4); c.lineTo(x - 3.5, y); c.fill();
       }
     });
     const dets = (conj ? d.dC : d.dN).filter((q) => q.alpha >= ax.x[0] && q.alpha <= ax.x[1]);
@@ -98,7 +94,7 @@ export class CycleProfile {
     const hits = (x, ty, w) => placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 && Math.abs(p.y - ty) < 12);
     for (const q of [...dets].sort((a, b) => b.strength - a.strength)) {
       const x = ax.X(q.alpha), y = ax.Y(Math.min(q.strength, ax.y[1]));
-      ctx.fillStyle = DT; ctx.beginPath(); ctx.arc(x, y, 2.7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = T.detect; ctx.beginPath(); ctx.arc(x, y, 2.7, 0, Math.PI * 2); ctx.fill();
       const fit = (text) => {
         const w = ctx.measureText(text).width + 8;
         for (let ty = y - 9, tries = 0; tries < 4; tries++, ty -= 12) if (!hits(x, ty, w)) return { text, w, ty };
@@ -111,9 +107,9 @@ export class CycleProfile {
       const { text, w, ty } = spot;
       placed.push({ x, y: ty, w });
       ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      haloText(ctx, text, clamp(x, ax.R.x + w / 2, ax.R.x + ax.R.w - w / 2), ty + 4, q.label ? "#ece7c6" : "#a8afc0");
+      haloText(ctx, text, clamp(x, ax.R.x + w / 2, ax.R.x + ax.R.w - w / 2), ty + 4, q.label ? T.detect : T.ink2);
     }
-    if (this.sel && this.sel.conj === conj) ax.vline(this.sel.alpha, "rgba(244,241,187,0.65)");
+    if (this.sel && this.sel.conj === conj) ax.vline(this.sel.alpha, rgba(T.detect, 0.65));
     this._hover();
   }
 
@@ -126,7 +122,7 @@ export class CycleProfile {
     const dets = this.conj ? d.dC : d.dN;
     const near = dets.reduce((b, q) => (Math.abs(q.alpha - a) < Math.abs((b?.alpha ?? 1e9) - a) ? q : b), null);
     const tol = 0.02 * (this.ax.x[1] - this.ax.x[0]);
-    this.ax.vline(a, "rgba(255,255,255,0.25)", [1, 3]);
+    this.ax.vline(a, T.cursor, [1, 3]);
     this.tip.innerHTML = `<div><b>α</b> ${fmtA(a)}</div><div class="dim">max<sub>f</sub> |C| ${arr[i].toFixed(3)}</div>` +
       (near && Math.abs(near.alpha - a) < tol && near.label ? `<div class="th">${near.label} (click)</div>` : "");
     placeTip(this.tip, h[0], h[1], this.ax.W, this.ax.H);
@@ -272,16 +268,16 @@ export class SidePanel {
         c.fill();
       });
     }
-    ax.line(s.f, est, { color: col, width: 1.4, fill: loBand ? null : rgba(col, 0.18), n });
-    if (th) ax.line(s.f, th, { color: TH, width: 1.3, dash: [4, 3], n });
-    ax.vline(s.sel.f, "rgba(244,241,187,0.7)");
+    ax.line(s.f, est, { color: col, width: 1.4, fill: loBand ? null : rgba(col, 0.16), n });
+    if (th) ax.line(s.f, th, { color: T.theory, width: 1.35, dash: [4, 3], n });
+    ax.vline(s.sel.f, rgba(T.detect, 0.65));
 
     // Hover readout
     const h = this.hover;
     if (h && ax.inside(h[0], h[1])) {
       const f = ax.invX(h[0]);
       const idx = clamp(Math.round(((f - s.f[0]) / (s.f[n - 1] - s.f[0])) * (n - 1)), 0, n - 1);
-      ax.vline(s.f[idx], "rgba(255,255,255,0.22)", [1, 3]);
+      ax.vline(s.f[idx], T.cursor, [1, 3]);
       const valStr = this.q === "C" ? `|C| ${est[idx].toFixed(3)}` : `|S| ${est[idx].toFixed(1)} dB`;
       const errStr = s.E ? (this.q === "C" ? ` ± ${(2 * (smag[idx] > 1e-12 ? (cmag[idx] / smag[idx]) * s.E[idx] : 0)).toFixed(3)}` : ` (±2σ)`) : "";
       const thStr = th ? `<div class="th">theory ${this.q === "C" ? th[idx].toFixed(3) : `${th[idx].toFixed(1)} dB`}</div>` : "";
@@ -297,7 +293,7 @@ export class SidePanel {
     const ax = this.ax, ctx = ax.begin(), h = this.hos;
     if (!h) {
       this.tip.style.opacity = 0;
-      ctx.fillStyle = "#7c8499"; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = T.ink3; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       const msg = this.hosLoading
         ? "Estimating carrier, symbol rate & higher-order cumulants…"
         : "No single-carrier blind fingerprint (stationary, OFDM, or non-PAM).";
@@ -313,20 +309,20 @@ export class SidePanel {
     const R = ax.R, bw = (R.w / rows.length) * 0.44;
     let hovered = null;
     rows.forEach((r, i) => {
-      const x = ax.X(i), col = r.n === 2 ? "#7ee0b0" : r.n === 4 ? NC : CJ;
+      const x = ax.X(i), col = T.orders[r.n] || T.conj;
       const y0 = ax.Y(0), y = ax.Y(warp(r.est, r.n));
       const isHov = this.hover && Math.abs(this.hover[0] - x) < (R.w / rows.length) * 0.48 && this.ax.inside(this.hover[0], this.hover[1]);
       if (isHov) hovered = { r, x, y };
       const g = ctx.createLinearGradient(0, y, 0, y0);
-      g.addColorStop(0, rgba(col, isHov ? 1.0 : 0.92)); g.addColorStop(1, rgba(col, isHov ? 0.4 : 0.22));
+      g.addColorStop(0, rgba(col, isHov ? 1.0 : 0.92)); g.addColorStop(1, rgba(col, isHov ? 0.42 : (T.isLight ? 0.35 : 0.22)));
       ctx.fillStyle = g; ctx.fillRect(x - bw / 2, y, bw, y0 - y);
       const lo = ax.Y(warp(Math.max(r.est - r.se, 0), r.n)), hi = ax.Y(Math.min(warp(r.est + r.se, r.n), ymax));
-      ctx.strokeStyle = "rgba(255,255,255,0.62)"; ctx.beginPath(); ctx.moveTo(x, lo); ctx.lineTo(x, hi); ctx.moveTo(x - 3, hi); ctx.lineTo(x + 3, hi); ctx.moveTo(x - 3, lo); ctx.lineTo(x + 3, lo); ctx.stroke();
+      ctx.strokeStyle = T.errBar; ctx.beginPath(); ctx.moveTo(x, lo); ctx.lineTo(x, hi); ctx.moveTo(x - 3, hi); ctx.lineTo(x + 3, hi); ctx.moveTo(x - 3, lo); ctx.lineTo(x + 3, lo); ctx.stroke();
       if (r.theory != null) {
         const ty = ax.Y(warp(r.theory, r.n));
-        ctx.strokeStyle = TH; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(x - bw / 2 - 4, ty); ctx.lineTo(x + bw / 2 + 4, ty); ctx.stroke(); ctx.lineWidth = 1;
+        ctx.strokeStyle = T.theory; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(x - bw / 2 - 4, ty); ctx.lineTo(x + bw / 2 + 4, ty); ctx.stroke(); ctx.lineWidth = 1;
       }
-      ctx.fillStyle = isHov ? "#edf0f7" : "#9aa2b6"; ctx.font = `10px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillStyle = isHov ? T.ink : T.ink2; ctx.font = `10px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "top";
       ctx.fillText(`${r.n},${r.m}`, x, R.y + R.h + 5);
     });
     if (hovered) {
@@ -406,18 +402,18 @@ export class Probe {
     const cx = r.width / 2, cy = r.height / 2, rad = Math.min(r.width, r.height) * 0.44;
     const S = (re, im) => [cx + (re / 1.1) * rad, cy - (im / 1.1) * rad];
     // polar grid
-    ctx.strokeStyle = "rgba(255,255,255,0.065)";
+    ctx.strokeStyle = T.subtle;
     for (const q of [0.25, 0.5, 0.75]) { ctx.beginPath(); ctx.arc(cx, cy, (q / 1.1) * rad, 0, Math.PI * 2); ctx.stroke(); }
-    ctx.strokeStyle = "rgba(255,255,255,0.17)";
+    ctx.strokeStyle = T.hairline;
     ctx.beginPath(); ctx.arc(cx, cy, rad / 1.1, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = "rgba(255,255,255,0.065)";
+    ctx.strokeStyle = T.subtle;
     ctx.beginPath(); ctx.moveTo(cx - rad, cy); ctx.lineTo(cx + rad, cy); ctx.moveTo(cx, cy - rad); ctx.lineTo(cx, cy + rad); ctx.stroke();
 
     // progressive scatter reveal (smooth ~1.1 s convergence after a new selection!)
     this.reveal = Math.min(this.n, (this.reveal || 0) + dt * Math.max(450, this.n / 1.15));
     const shown = Math.floor(this.reveal);
-    ctx.globalCompositeOperation = "lighter";
-    ctx.fillStyle = rgba(col, Math.min(0.48, 0.11 + 55 / Math.max(55, shown)));
+    ctx.globalCompositeOperation = T.isLight ? "source-over" : "lighter";
+    ctx.fillStyle = rgba(col, Math.min(T.isLight ? 0.42 : 0.48, (T.isLight ? 0.14 : 0.11) + 55 / Math.max(55, shown)));
     for (let i = 0; i < shown; i++) {
       const [x, y] = S(this.pts[2 * i], this.pts[2 * i + 1]);
       if (x < 0 || y < 0 || x > r.width || y > r.height) continue;
@@ -427,18 +423,18 @@ export class Probe {
     // H0 radius
     const K = Math.max(1, this.count / 2);
     const h0 = Math.sqrt(Math.PI / (4 * K));
-    ctx.strokeStyle = "rgba(255,107,125,0.58)"; ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = rgba(T.danger, 0.62); ctx.setLineDash([2, 3]);
     ctx.beginPath(); ctx.arc(cx, cy, Math.max(2, (h0 / 1.1) * rad), 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
     // theory ring when available
     if (m.coherence != null && m.coherence > 0.02) {
-      ctx.strokeStyle = rgba(TH, 0.35); ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = rgba(T.theory, T.isLight ? 0.52 : 0.38); ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.arc(cx, cy, (Math.min(1, m.coherence) / 1.1) * rad, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
     }
     // running mean trajectory and arrow
     const frac = this.n ? shown / this.n : 1;
     const nt = Math.max(1, Math.floor(this.trail.length * frac));
     if (nt > 1) {
-      ctx.strokeStyle = rgba(DT, 0.52); ctx.lineWidth = 1.1;
+      ctx.strokeStyle = rgba(T.detect, 0.55); ctx.lineWidth = 1.1;
       ctx.beginPath();
       for (let i = 0; i < nt; i++) { const [x, y] = S(...this.trail[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
       ctx.stroke();
@@ -447,16 +443,16 @@ export class Probe {
     const kk = 1 - Math.exp(-dt * 14);
     this.disp = [this.disp[0] + (target[0] - this.disp[0]) * kk, this.disp[1] + (target[1] - this.disp[1]) * kk];
     const [ex, ey] = S(...this.disp);
-    ctx.shadowColor = DT; ctx.shadowBlur = 14;
-    ctx.strokeStyle = DT; ctx.lineWidth = 2.2;
+    if (!T.isLight) { ctx.shadowColor = T.detect; ctx.shadowBlur = 12; }
+    ctx.strokeStyle = T.detect; ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
-    ctx.fillStyle = DT; ctx.beginPath(); ctx.arc(ex, ey, 3.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = T.detect; ctx.beginPath(); ctx.arc(ex, ey, 3.8, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0; ctx.lineWidth = 1;
 
     // Zero-collision structured HTML HUD bars
     const mag = Math.hypot(...this.disp), ang = (Math.atan2(this.disp[1], this.disp[0]) * 180) / Math.PI;
     const kNow = Math.round(this.count * frac);
-    const hudKey = `${m.f1.toFixed(4)}:${m.f2.toFixed(4)}:${mag.toFixed(3)}:${ang.toFixed(0)}:${kNow}:${h0.toFixed(3)}:${m.coherence?.toFixed?.(3)}`;
+    const hudKey = `${T.id}:${m.f1.toFixed(4)}:${m.f2.toFixed(4)}:${mag.toFixed(3)}:${ang.toFixed(0)}:${kNow}:${h0.toFixed(3)}:${m.coherence?.toFixed?.(3)}`;
     if (hudKey !== this._lastHud && this.topEl && this.botEl) {
       this._lastHud = hudKey;
       this.topEl.replaceChildren(

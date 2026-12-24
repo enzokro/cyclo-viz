@@ -8,11 +8,12 @@ import { initPopovers, initPrimer, openPrimer, showTelemetryPopover } from "./ex
 import { Hero } from "./hero.js";
 import { Moments } from "./moments.js";
 import { CycleProfile, Probe, SidePanel, hz } from "./panels.js";
+import { applyTheme, loadSavedTheme, T } from "./theme.js";
 import { $, $$, cmags, debounce } from "./util.js";
 import { decode } from "./wire.js";
 
 const S = {
-  view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", cmap: "magma" },
+  view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "obsidian", cmap: "obsidian" },
   snap: null, live: null, sel: null, blind: null, fs: null,
   playing: false, busy: false, ws: null, gain: null, floor: null,
   preset: null, custom: false, expanded: null, sidebarOpen: true,
@@ -22,6 +23,9 @@ const S = {
 let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema;
 
 async function boot() {
+  const initTheme = applyTheme(loadSavedTheme());
+  S.view.theme = initTheme.id;
+  S.view.cmap = initTheme.heroCmap;
   schema = await (await fetch("/api/schema")).json();
   initPopovers();
   initPrimer();
@@ -47,6 +51,7 @@ async function boot() {
     showSplit: (v) => { api.setMode("map"); setSplit(v); },
     setLayout,
     setColormap,
+    setTheme,
     toggleSidebar,
     setAnalysis: (a) => { pushHistory(); configure({ analysis: a }); composer.load(S.spec, S.analysis, S.preset); },
     mutateSpec: (fn) => {
@@ -82,6 +87,7 @@ async function boot() {
     onAnalysis: (a) => { pushHistory(); configure({ analysis: a }); },
     onOpen: openRecording,
     onColormap: setColormap,
+    onTheme: setTheme,
     onCopyPython: copyPython,
     onCopyJson: copyJson,
   });
@@ -428,11 +434,19 @@ function toggleSidebar() {
   $("#sidebar-toggle").classList.toggle("on", !S.sidebarOpen);
 }
 
-function setColormap(cm) {
+function setColormap(cm, silent = false) {
   S.view.cmap = cm;
   hero.setColormap(cm);
   composer.setColormap(cm);
-  toast(`Colormap: ${cm}`);
+  if (!silent) toast(`Colormap: ${cm}`);
+}
+
+function setTheme(id) {
+  const th = applyTheme(id);
+  S.view.theme = th.id;
+  setColormap(th.heroCmap, true);
+  updateSceneTrigger();
+  toast(`Theme: ${th.label}`);
 }
 
 function stepDetection(dir) {
@@ -460,7 +474,7 @@ function updateSceneTrigger(titleOverride = null, catOverride = null, dotColor =
   $("#scene-name").textContent = name;
   $("#scene-cat").textContent = cat;
   const dot = $("#scene-dot");
-  const c = dotColor || (S.custom ? "#b49cff" : "#ffb35c");
+  const c = dotColor || (S.custom ? T.theory : T.nc);
   dot.style.background = c;
   dot.style.boxShadow = `0 0 8px ${c}`;
   const resetBtn = $("#reset-scene");
@@ -590,7 +604,7 @@ function toast(msg, isErr = false) {
   t.classList.toggle("err", isErr);
   t.classList.add("on");
   clearTimeout(toastT);
-  toastT = setTimeout(() => t.classList.remove("on"), 3800);
+  toastT = setTimeout(() => t.classList.remove("on"), isErr ? 4500 : 2200);
 }
 
 boot().catch((e) => { console.error(e); toast(String(e), true); });
