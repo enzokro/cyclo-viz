@@ -283,8 +283,8 @@ def _fam_index(Np, M, conj, k, l):
     return rows, cols, (rows >= 0) & (rows < n_rows), n_rows
 
 
-def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1):
-    """The FAM pipeline, one block of channel pairs at a time: yields (Z, C, flat grid index, ok).
+def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_range=None):
+    """The FAM pipeline, one block of channel pairs at a time: yields (Z, C, rows, cols, ok, own).
     Every frame of the record is used (P a multiple of 4, its other factors 2, 3, 5); the frame
     FFT is padded to M = pad·P, sampling α every 1/(pad·P·L) at the resolution 1/(P·L): Hamming
     over frames otherwise scallops a cycle frequency between grid lines by up to 0.87 dB."""
@@ -304,8 +304,14 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1):
     g = make_window(twin, P, x.device)
     g = g / g.sum()
     S0 = (g[:, None] * X.abs() ** 2).sum(0)
-    k, l = (v.to(x.device) for v in torch.tril_indices(Np, Np))   # pairs with k ≥ l
-    n_rows = _fam_index(Np, M, conj, k[:1], l[:1])[3]
+    k, l = torch.tril_indices(Np, Np)                       # pairs with k ≥ l
+    n_rows = Np * M // 2 if conj else Np * M // 4
+    if alpha_range is not None:
+        lo, hi = alpha_range
+        c_idx = (k + l - Np) if conj else (k - l)           # strip spans [(c_idx − 1)/Np, (c_idx + 1)/Np)
+        keep = ((c_idx + 1) / Np >= lo - 1e-6) & ((c_idx - 1) / Np <= hi + 1e-6)
+        k, l = k[keep], l[keep]
+    k, l = k.to(x.device), l.to(x.device)
     q = torch.arange(-M // 4, M // 4)
     # reference each product to its frame centre in absolute time: e^{−i2π·q·(n0 + Np/2)/(ML)}
     ph = ((q * (n0 + Np // 2)) % (M * L)).to(torch.float64) * (-2 * math.pi / (M * L))
@@ -331,7 +337,7 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1):
             Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0)[M // 4: 3 * M // 4] * ref
             Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
             rb, cols, okb, _ = _fam_index(Np, M, conj, kb, lb)
-            yield Z, Cz, [(rb * (2 * Np) + col[None, :]) for col in cols], okb
+            yield Z, Cz, rb, cols, okb, (kb == lb)
     return meta, blocks()
 
 
@@ -358,8 +364,9 @@ def fam(x, nchan=64, *, conj=False, frames_=None, window="hann", twin="hamming",
     P, L, M, n_rows = meta["P"], meta["L"], meta["M"], meta["n_rows"]
     Sg = torch.zeros(n_rows * 2 * Np, dtype=torch.complex64, device=x.device)
     Cg = torch.zeros_like(Sg)
-    for Z, Cz, flats, okb in blocks:
-        for flat in flats:
+    for Z, Cz, rb, cols, okb, _ in blocks:
+        for col in cols:
+            flat = rb * (2 * Np) + col[None, :]
             Sg[flat[okb]], Cg[flat[okb]] = Z[okb], Cz[okb]
     alpha, f = _fam_axes(Np, M, L, n_rows, conj)
     return Plane(Sg.reshape(n_rows, 2 * Np), Cg.reshape(n_rows, 2 * Np), alpha[:, None], f[None, :],
@@ -377,51 +384,53 @@ def fam_image(x, nchan=64, *, conj=False, rows=256, cols=None, alpha_range=(0.0,
     Np = nchan
     cols = cols or Np
     lo, hi = alpha_range
-    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad)
+    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad, alpha_range=alpha_range)
     P, L, M, n_rows = meta["P"], meta["L"], meta["M"], meta["n_rows"]
     a_all, f_all = _fam_axes(Np, M, L, n_rows, conj)
     a_all, f_all = a_all.to(torch.float32).to(x.device), f_all.to(torch.float32).to(x.device)
-    S_img = torch.zeros(rows * cols, device=x.device)
-    C_img = torch.zeros(rows * cols, device=x.device)
-    prof = torch.zeros(profile_bins, device=x.device)
-    k_all, l_all = (v.to(x.device) for v in torch.tril_indices(Np, Np))
+    # Extra sentinel slot at the end absorbs out-of-range cells so scatter_reduce_ avoids boolean-mask GPU syncs
+    S_img = torch.zeros(rows * cols + 1, device=x.device)
+    C_img = torch.zeros(rows * cols + 1, device=x.device)
+    prof = torch.zeros(profile_bins + 1, device=x.device)
     q_sum = torch.zeros(M // 2, device=x.device)            # per offset δ (row q): clipped Σ|C|², count
     q_cnt = torch.zeros(M // 2, device=x.device)
-    self_sum = self_cnt = 0.0                                # conjugate k = l cells: X·X, twice the variance
-    seen = 0
-    for Z, Cz, flats, okb in blocks:
-        width = Cz.shape[1]
-        own = (k_all[seen:seen + width] == l_all[seen:seen + width]) if conj else None
-        seen += width
-        ar = a_all[torch.div(flats[0], 2 * Np, rounding_mode="floor").clamp(0, n_rows - 1)]
+    self_sum = torch.zeros((), device=x.device)             # conjugate k = l cells: X·X, twice the variance
+    self_cnt = torch.zeros((), device=x.device)
+    inv_span = 1.0 / (hi - lo)
+    for Z, Cz, rb, col_list, okb, own in blocks:
+        ar = a_all[rb.clamp(0, n_rows - 1)]
         view = okb & (ar >= lo) & (ar < hi)
-        c2 = Cz.abs() ** 2
+        zs = Z.abs()
+        zc = Cz.abs()
+        c2 = zc * zc
         groups = [(view & ~own[None, :], False), (view & own[None, :], True)] if conj else [(view, False)]
         for sel, is_self in groups:
             m1 = (c2 * sel).sum(1) / sel.sum(1).clamp(min=1)
             sel = sel & (c2 < 10 * m1[:, None])              # clip the (sparse) features: an Exp(μ) tail
             if is_self:
-                self_sum, self_cnt = self_sum + float((c2 * sel).sum()), self_cnt + float(sel.sum())
+                self_sum += (c2 * sel).sum()
+                self_cnt += sel.sum()
             else:
                 q_sum += (c2 * sel).sum(1)
                 q_cnt += sel.sum(1)
-        zs, zc = Z.abs()[okb], Cz.abs()[okb]
-        for flat in flats:
-            fl = flat[okb]
-            a, f = a_all[torch.div(fl, 2 * Np, rounding_mode="floor")], f_all[fl % (2 * Np)]
-            r = torch.floor((a - lo) / (hi - lo) * rows).long()
-            c = torch.floor((f + 0.5) * cols).long().clamp(0, cols - 1)
-            good = (r >= 0) & (r < rows)
-            idx = (r * cols + c)[good]
-            S_img.scatter_reduce_(0, idx, zs[good], "amax")
-            C_img.scatter_reduce_(0, idx, zc[good], "amax")
-            pb = torch.floor((a - lo) / (hi - lo) * profile_bins).long()
-            gp = (pb >= 0) & (pb < profile_bins)
-            prof.scatter_reduce_(0, pb[gp], zc[gp], "amax")
+        u = (ar - lo) * inv_span
+        r = torch.floor(u * rows).long()
+        good = okb & (r >= 0) & (r < rows)
+        zs_f, zc_f = zs.reshape(-1), zc.reshape(-1)
+        pb = torch.floor(u * profile_bins).long()
+        gp = okb & (pb >= 0) & (pb < profile_bins)
+        prof.scatter_reduce_(0, torch.where(gp, pb, profile_bins).reshape(-1), zc_f, "amax")
+        for col in col_list:
+            c = torch.floor((f_all[col] + 0.5) * cols).long().clamp(0, cols - 1)
+            idx = torch.where(good, r * cols + c[None, :], rows * cols).reshape(-1)
+            S_img.scatter_reduce_(0, idx, zs_f, "amax")
+            C_img.scatter_reduce_(0, idx, zc_f, "amax")
+    S_img, C_img, prof = S_img[:rows * cols], C_img[:rows * cols], prof[:profile_bins]
     centres = lambda n, a, b: a + (torch.arange(n, dtype=torch.float64) + 0.5) * (b - a) / n
     mu = q_sum / q_cnt.clamp(min=1)
+    sc = float(self_cnt)
     null = dict(mu=float(mu[q_cnt > 0].max()) if bool((q_cnt > 0).any()) else 0.0, cells=float(q_cnt.sum()),
-                mu_self=self_sum / max(self_cnt, 1.0), self_cells=self_cnt)
+                mu_self=float(self_sum) / max(sc, 1.0), self_cells=sc)
     return dict(S=S_img.reshape(rows, cols), C=C_img.reshape(rows, cols), alpha=centres(rows, lo, hi),
                 f=centres(cols, -0.5, 0.5), profile=prof, profile_alpha=centres(profile_bins, lo, hi),
                 df=1 / Np, dalpha=1 / (P * L), dt=P * L, K=P / 4, null=null)

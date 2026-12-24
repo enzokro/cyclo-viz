@@ -145,6 +145,7 @@ export class Hero {
   setColormap(name) {
     this.cmap = name;
     this.lut = lutTexture(this.gl, name);
+    this._ver = (this._ver || 0) + 1;
   }
 
   _mesh() {
@@ -180,12 +181,13 @@ export class Hero {
     this.view = v;
     if (resized || !animate || !this.disp) this.disp = Float32Array.from(v.est);
     this.target = v.est;
+    this._ver = (this._ver || 0) + 1;
     upload(this.gl, this.texEst, v.cols, v.rows, this.disp);
     if (v.th) upload(this.gl, this.texTh, v.thCols, v.thRows, v.th);
     else upload(this.gl, this.texTh, 2, 2, new Float32Array(4));
   }
 
-  setFeatures(theoryFeats, detections) { this.feats = theoryFeats || []; this.dets = detections || []; }
+  setFeatures(theoryFeats, detections) { this.feats = theoryFeats || []; this.dets = detections || []; this._ver = (this._ver || 0) + 1; }
   setSelection(sel) { this.sel = sel; }
   setMode(m) { this.mode = m; this.lastTouch = performance.now(); }
 
@@ -315,11 +317,8 @@ export class Hero {
   // ---------------------------------------------------------------- drawing
   frame(now, dt) {
     const v = this.view;
-    fitCanvas(this.glc, "gl");
-    const ctx = fitCanvas(this.ovl);
-    const r = this.ovl.getBoundingClientRect();
-    ctx.clearRect(0, 0, r.width, r.height);
     if (!v) return;
+    const r = this.ovl.getBoundingClientRect();
     // ease the displayed surface toward the latest data
     const k = 1 - Math.exp(-dt * 9);
     let moved = 0;
@@ -329,12 +328,19 @@ export class Hero {
       moved = Math.max(moved, Math.abs(d));
     }
     if (moved > 1e-4) upload(this.gl, this.texEst, v.cols, v.rows, this.disp);
-    if (this.autoRotate && this.mode === "3d" && now - this.lastTouch > 4000) {
+    const swaying = this.autoRotate && this.mode === "3d" && now - this.lastTouch > 4000;
+    if (swaying) {
       // a slow sway about where the viewer left it — never round to the back
       this.swayT = (this.swayT || 0) + dt;
       if (this.swayBase == null) { this.swayBase = this.cam.yaw; this.swayT = 0; }
       this.cam.yaw = this.swayBase + 0.38 * Math.sin(this.swayT * 0.16);
     } else this.swayBase = null;
+    const drawKey = `${T.id}:${this._ver}:${this.mode}:${this.split.toFixed(4)}:${this.showTheory}:${Math.round(r.width)}x${Math.round(r.height)}:${this.cam.yaw.toFixed(4)}:${this.cam.pitch.toFixed(4)}:${this.cam.dist.toFixed(3)}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.dets.length}:${this.feats.length}:${this.hoverPx ? this.hoverPx[0].toFixed(0) + "," + this.hoverPx[1].toFixed(0) : ""}:${!!this.hover}`;
+    if (moved <= 1e-4 && !swaying && drawKey === this._lastDraw) return;
+    this._lastDraw = drawKey;
+    fitCanvas(this.glc, "gl");
+    const ctx = fitCanvas(this.ovl);
+    ctx.clearRect(0, 0, r.width, r.height);
     const gl = this.gl;
     gl.viewport(0, 0, this.glc.width, this.glc.height);
     gl.clearColor(0, 0, 0, 0);

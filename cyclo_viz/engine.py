@@ -135,7 +135,8 @@ class Session:
             key = "c" if conj else "nc"
             # the chosen estimator's plane on the display grid, and its H₀ guide (`cyclo.registry`)
             E = ESTIMATORS["fast-sc" if A["estimator"] == "fast-sc" else "fam"]
-            img = E.image(x, nchan, conj=conj, rows=ROWS, cols=nchan, alpha_range=ranges[conj], n0=n0)
+            img = E.image(x, nchan, conj=conj, rows=ROWS, cols=nchan, alpha_range=ranges[conj],
+                          n0=n0, pad=1 if draft else 2)
             meta[f"{key}_threshold"] = E.guide(img, A["pfa"])
             arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
             arrays[f"{key}_cdp"] = img["profile"]
@@ -165,10 +166,15 @@ class Session:
         meta["theory_note"] = self.theory_off.get(self._scene())
 
         # --- blind search (SSCA, standardised null) and cycle-domain profiles
+        # Skip heavy blind SSCA search during interactive slider-drag drafts (full snapshot runs on release)
         dets_all = self.dets = {}
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
+            if draft:
+                meta[f"{key}_detections"] = []
+                dets_all[conj] = []
+                continue
             dets, cd_alpha, cd, th = cyclo.search(x_ext, min(nchan, 64), conj=conj, pfa=A["pfa"])
             lo, hi = ranges[conj]
             prof = arrays[f"{key}_cdp"].float().cpu()             # displayed profile: the plane's own (FAM)
@@ -291,21 +297,30 @@ class Session:
             out[key] = dict(alphas=alphas, taus=[int(taus[0]), int(taus[-1])], period=1 / fund)
         return out
 
-    def hos(self):
-        "Higher-order cyclic-cumulant fingerprint, blind: carrier and symbol rate from the data alone."
+    def hos_context(self):
+        "Capture immutable CPU inputs for `hos()` on the torch thread so HOS itself runs lock-free."
         if self.block is None:
             self.snapshot()
         x, n0 = self.block
-        xc = x.cpu()
+        dets = {k: list(v) for k, v in getattr(self, "dets", {}).items()}
+        return dict(xc=x.detach().cpu(), n0=n0, version=self.version, proc=self.proc,
+                    analysis=dict(self.analysis), exact=self._exact(), dets=dets)
+
+    def hos(self, ctx=None):
+        "Higher-order cyclic-cumulant fingerprint, blind: carrier and symbol rate from the data alone."
+        if ctx is None:
+            ctx = self.hos_context()
+        xc, n0, ver = ctx["xc"], ctx["n0"], ctx["version"]
+        proc, exact, dets = ctx["proc"], ctx["exact"], ctx["dets"]
         t0 = time.perf_counter()
         est = cyclo.blind.estimates(xc)                  # many small steps: ~7× faster on the CPU than MPS
-        cands = cyclo.blind.candidates(xc, est) if est["signals"] else []
-        out = self._hos(xc, n0, est)
+        cands = cyclo.blind.candidates(xc, est, conj_dets=dets.get(True)) if est["signals"] else []
+        out = self._hos(xc, n0, est, proc=proc, exact=exact, n_analysis=ctx["analysis"]["n"])
         if out is not None and len(est["signals"]) > 1:  # the fingerprint is the first signal's; name the rest
             out["others"] = [dict(f0=s["f0"], rate=s["rate"], order=s["order"]) for s in est["signals"][1:]]
         if out is not None and cands:
             out["candidates"] = cands
-        tol = 4 / len(x)
+        tol = 4 / len(xc)
         sigs = est["signals"] or [dict(f0=est["f0"], rate=est["rate"])]
 
         def name(alpha, conj):           # the first signal that explains α; numbered when there are several
@@ -315,25 +330,29 @@ class Session:
                     return f"#{i + 1}·{lab}" if len(sigs) > 1 else lab
             return ""
         labels = [dict(alpha=d.alpha, conj=conj, label=name(d.alpha, conj))
-                  for conj, dets in getattr(self, "dets", {}).items() for d in dets]
+                  for conj, dl in dets.items() for d in dl]
         blind = dict(rate=est["rate"], f0=est["f0"], order=est["order"], carrier_stat=est["carrier_stat"],
                      rates=est["rates"], labels=[l for l in labels if l["label"]],
                      signals=[dict(f0=s["f0"], rate=s["rate"], order=s["order"], carrier_stat=s["carrier_stat"])
                               for s in est["signals"]],
                      candidates=cands)
-        return dict(version=self.version, hos=out, blind=blind, ms=_ms(t0)), {}
+        return dict(version=ver, hos=out, blind=blind, ms=_ms(t0)), {}
 
-    def _truth(self, f0, rate):
+    def _truth(self, f0, rate, proc=None, exact=None, n_analysis=None):
         "The scene's finite-alphabet component that the blind estimates found, if it is exactly known."
-        if not self._exact():
+        proc = self.proc if proc is None else proc
+        exact = self._exact() if exact is None else exact
+        n_analysis = self.analysis["n"] if n_analysis is None else n_analysis
+        if not exact:
             return None
-        cand = [a for a in self.proc.atoms
-                if a.tf is not None and getattr(self.proc.sources[a.src], "points", None) is not None]
-        tol = 20 / self.analysis["n"]
+        cand = [a for a in proc.atoms
+                if a.tf is not None and getattr(proc.sources[a.src], "points", None) is not None]
+        tol = 20 / n_analysis
         hits = [a for a in cand if abs(1 / a.T - rate) < tol and abs((a.f0 - f0 + 0.5) % 1 - 0.5) < tol]
         return min(hits, key=lambda a: abs(1 / a.T - rate), default=None)
 
-    def _hos(self, x, n0, est=None):
+    def _hos(self, x, n0, est=None, proc=None, exact=None, n_analysis=None):
+        proc = self.proc if proc is None else proc
         orders = [(2, 0), (2, 1), (4, 0), (4, 1), (4, 2), (6, 0), (6, 1), (6, 2), (6, 3)]
         H = 2
         est = est or cyclo.blind.estimates(x)
@@ -343,9 +362,9 @@ class Session:
         b = dict(f0=est["f0"], rate=est["rate"], order=est["order"],
                  cumulants=cyclo.cyclic_cumulants(x, est["f0"], est["rate"], orders, harmonics=H, zero_mean=zm, n0=n0))
         lam = est.get("carrier_stat")
-        cums, a = b["cumulants"], self._truth(b["f0"], b["rate"])
-        P_ref = theory.cyclic_cumulant(self.proc, 2, 1, 0.0) if a is not None else None
-        noise = self.proc.noise
+        cums, a = b["cumulants"], self._truth(b["f0"], b["rate"], proc=proc, exact=exact, n_analysis=n_analysis)
+        P_ref = theory.cyclic_cumulant(proc, 2, 1, 0.0) if a is not None else None
+        noise = proc.noise
         if P_ref is None or abs(P_ref) < 1e-9:
             P_ref = abs(complex(cums[2, 1][1][H])) - noise
         P_ref = max(abs(P_ref), 1e-9)
@@ -359,7 +378,7 @@ class Session:
             ses = ((spread - spread.mean(0)).abs() ** 2).sum(0).div(B - 1).sqrt() / math.sqrt(B)
             for i, k in enumerate(range(-H, H + 1)):
                 se = float(ses[i]) / P_ref ** (n / 2)
-                th = None if a is None else theory.cyclic_cumulant(self.proc, n, m, (n - 2 * m) * a.f0 + k / a.T)
+                th = None if a is None else theory.cyclic_cumulant(proc, n, m, (n - 2 * m) * a.f0 + k / a.T)
                 at_zero = abs((k * b["rate"] + 0.5) % 1 - 0.5) < 0.5 / len(x)       # k/T ≡ 0: the noise too
                 val = complex(V[i]) - (noise if (n, m) == (2, 1) and at_zero else 0)
                 rows.append(dict(n=n, m=m, k=k, alpha=float(A[i]), est=abs(val) / P_ref ** (n / 2), se=se,
@@ -386,7 +405,9 @@ class Session:
         pow2 = lambda v, lo, hi: int(min(hi, max(lo, 2 ** math.ceil(math.log2(max(v, 1))))))
         sep = abs(alpha) if not conj else abs(2 * f)                # spacing of the two components
         nfft_slice = pow2(4 / max(abs(alpha), 1e-9), 256, 2048)       # resolve the slice's structure
-        fs, S, C, E = scf_slice(x, alpha, nfft_slice, conj=conj, n0=n0, err=True)
+        # Run small 1-D slice & probe ops on CPU (~6 ms cold & warm; avoids MPS shader compile stalls)
+        xc = x.detach().cpu() if self.device.type == "mps" else x
+        fs, S, C, E = scf_slice(xc, alpha, nfft_slice, conj=conj, n0=n0, err=True)
         arrays = {"slice_f": fs, "slice_S": S, "slice_C": C, "slice_E": E}
         meta = dict(self.sel)
         feats = self._theory(theory.features, self.proc, fs, conj, (alpha - 1e-7, alpha + 1e-7)) or []
@@ -396,7 +417,7 @@ class Session:
         meta["f1"] = f + alpha / 2
         meta["f2"] = (alpha / 2 - f) if conj else (f - alpha / 2)
         nfft = pow2(2 / max(sep, 1e-9), min(nchan, 128), 1024)      # channels narrower than their spacing
-        z, mean, k = self._probe(x, n0, meta["f1"], meta["f2"], conj, nfft)
+        z, mean, k = self._probe(xc, n0, meta["f1"], meta["f2"], conj, nfft)
         arrays["probe_z"], arrays["probe_mean"] = z, mean
         meta["probe"] = dict(nfft=nfft, hop=nfft // 2, count=k)
         self.live["probe"] = None
@@ -429,10 +450,13 @@ class Session:
         L["psd"] = ema if L["psd"] is None else 0.9 * L["psd"] + 0.1 * ema
         arrays["psd"] = _db(L["psd"])
 
-        # sliding-window FAM (uses the whole window via smooth_len, not a power-of-two floor)
+        # sliding-window FAM: use power-of-two Pf on MPS (avoids Metal non-pow2 kernel stalls) and pad=1 for fluid 15-24fps
         amax = A["alpha_max"]
         frames_avail = (len(buf) - LIVE_NCHAN) // Lh + 1
-        Pf = smooth_len(frames_avail, 4) if frames_avail >= 16 else 0
+        if frames_avail >= 16:
+            Pf = (1 << (frames_avail.bit_length() - 1)) if self.device.type == "mps" else smooth_len(frames_avail, 4)
+        else:
+            Pf = 0
         if Pf >= 16:
             seg = buf[-((Pf - 1) * Lh + LIVE_NCHAN):]
             seg_n0 = self.cursor - len(seg)
@@ -440,7 +464,7 @@ class Session:
                 key = "c" if conj else "nc"
                 E = ESTIMATORS["fam"]
                 img = E.image(seg, LIVE_NCHAN, conj=conj, rows=ROWS, cols=LIVE_NCHAN,
-                              alpha_range=(-amax, amax) if conj else (0.0, amax), profile_bins=1024, n0=seg_n0)
+                              alpha_range=(-amax, amax) if conj else (0.0, amax), profile_bins=1024, n0=seg_n0, pad=1)
                 arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
                 arrays[f"{key}_cdp"] = img["profile"]
                 meta[f"{key}_threshold"] = E.guide(img, A["pfa"])      # this frame's own H₀ level

@@ -30,7 +30,9 @@ export class Channelizer {
     this.prog = program(gl, QUAD_VS, WF_FS);
     this.quad = quad(gl);
     this.lut = lutTexture(gl, T.wfCmap);
-    onThemeChange((th) => { this.lut = lutTexture(gl, th.wfCmap); });
+    this._wfVer = 0;
+    this._psdVer = 0;
+    onThemeChange((th) => { this.lut = lutTexture(gl, th.wfCmap); this._wfVer++; this._psdVer++; });
     this.rows = 256; this.nfft = 256;
     this.tex = floatTexture(gl, this.nfft, this.rows, null, { wrapT: "repeat" });
     this.head = 0;
@@ -79,6 +81,7 @@ export class Channelizer {
     this.rows = rows; this.nfft = nfft;
     upload(this.gl, this.tex, nfft, rows, this._normalise(db, new Float32Array(db.length)));
     this.head = 0;
+    this._wfVer++;
   }
 
   pushRows(db, k) {
@@ -87,16 +90,28 @@ export class Channelizer {
       uploadRows(this.gl, this.tex, this.head, 1, out.subarray(i * n, (i + 1) * n));
       this.head = (this.head + 1) % this.rows;
     }
+    this._wfVer++;
   }
 
-  setPSD(f, est, th) { this.psd = { f, est, th }; }
+  setPSD(f, est, th) {
+    let mx = -1e9;
+    for (const v of est) mx = Math.max(mx, v);
+    const sorted = Float32Array.from(est).sort();
+    const floor = sorted[Math.floor(sorted.length * 0.1)];
+    this.psd = { f, est, th, mx, floor };
+    this._psdVer++;
+  }
 
   frame() {
     this._drawPSD();
+    const r = this.ovl.getBoundingClientRect();
+    const wfKey = `${T.id}:${this._wfVer}:${Math.round(r.width)}x${Math.round(r.height)}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.pending}:${this.hoverF != null ? this.hoverF.toFixed(3) : ""}`;
+    if (wfKey === this._lastWf) return;
+    this._lastWf = wfKey;
     const gl = this.gl;
     fitCanvas(this.glc, "gl");
     const ctx = fitCanvas(this.ovl);
-    const r = this.ovl.getBoundingClientRect(), dpr = this.glc.width / Math.max(1, r.width);
+    const dpr = this.glc.width / Math.max(1, r.width);
     const B = 20, w = r.width - M.l - M.r, h = r.height - B;
     gl.viewport(Math.round(M.l * dpr), Math.round(B * dpr), Math.round(w * dpr), Math.round(h * dpr));
     gl.useProgram(this.prog.p);
@@ -134,14 +149,15 @@ export class Channelizer {
   }
 
   _drawPSD() {
-    const ax = this.ax, ctx = ax.begin(), d = this.psd;
+    const d = this.psd;
     if (!d) return;
+    const pr = this.psdCanvas.getBoundingClientRect();
+    const key = `${T.id}:${this._psdVer}:${Math.round(pr.width)}x${Math.round(pr.height)}:${this.lines.length}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.pending}:${this.hoverF != null ? this.hoverF.toFixed(3) : ""}`;
+    if (key === this._lastPsd) return;
+    this._lastPsd = key;
+    const ax = this.ax, ctx = ax.begin();
     ax.x = [-0.5, 0.5];
-    let mx = -1e9;
-    for (const v of d.est) mx = Math.max(mx, v);
-    const sorted = Float32Array.from(d.est).sort();
-    const floor = sorted[Math.floor(sorted.length * 0.1)];
-    ax.y = [floor - 6, mx + 9];
+    ax.y = [d.floor - 6, d.mx + 9];
     ax.axes({ xt: [], yfmt: (v) => v.toFixed(0), grid: true });
     if (d.th) ax.line(d.f, d.th, { color: T.theory, width: 1.15, dash: [4, 3] });
     ax.line(d.f, d.est, { color: T.psdLine, width: 1.25, fill: T.psdFill });

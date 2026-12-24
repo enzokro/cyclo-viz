@@ -69,7 +69,7 @@ kbd {
 .topbar {
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center; gap: 12px; padding: 0 14px;
-  border-bottom: 1px solid var(--line); background: var(--bar-bg); backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line); background: var(--bar-bg);
 }
 .top-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .top-center { display: flex; align-items: center; justify-content: center; }
@@ -364,7 +364,6 @@ kbd {
 .hero-hud {
   position: absolute; left: 10px; top: 10px; z-index: 4; display: flex; gap: 3px;
   padding: 2px; border-radius: 8px; background: var(--hud-bg); border: 1px solid var(--line);
-  backdrop-filter: blur(8px);
 }
 .hud-btn {
   border: 0; background: transparent; color: var(--text-3); font: 500 10.5px var(--mono);

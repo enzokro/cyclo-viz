@@ -135,13 +135,24 @@ function connect() {
 const send = (op, payload = {}) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ op, ...payload }));
 const sendDraft = debounce((msg) => msg && send("configure", msg), 70);
 
-function setBusy(on, label = null) {
+let busyTimer = null;
+function setBusy(on, label = null, { immediate = false } = {}) {
   S.busy = on;
+  clearTimeout(busyTimer);
   const b = $("#busy");
-  b.classList.toggle("on", on);
-  if (label) $("#busy-lbl").textContent = label;
-  $("#stage").classList.toggle("loading", on);
-  brief?.render(S, { busy: on });
+  if (!on) {
+    b.classList.remove("on");
+    $("#stage").classList.remove("loading");
+    return;
+  }
+  const show = () => {
+    if (!S.busy) return;
+    if (label) $("#busy-lbl").textContent = label;
+    b.classList.add("on");
+    $("#stage").classList.add("loading");
+  };
+  if (immediate) show();
+  else busyTimer = setTimeout(show, 220);
 }
 
 function configure({ spec, analysis, draft = false, keep_selection = true }) {
@@ -154,7 +165,7 @@ function configure({ spec, analysis, draft = false, keep_selection = true }) {
   }
   const msg = { spec: S.spec, analysis: S.analysis, draft, keep_selection };
   const nLabel = S.analysis?.n >= 1024 ? `${S.analysis.n / 1024}k` : `${S.analysis?.n || ""}`;
-  setBusy(true, draft ? "Drafting…" : `Computing ${nLabel}…`);
+  if (!draft) setBusy(true, `Computing ${nLabel}…`);
   if (draft) sendDraft(msg);
   else { sendDraft(null); send("configure", msg); }
 }
@@ -266,7 +277,7 @@ function onSnapshot(meta, A) {
   if (meta.theory_note && meta.theory_note !== S.theoryNote) toast(`No theory drawn: ${meta.theory_note}`);
   S.theoryNote = meta.theory_note;
   stats(meta);
-  brief.render(S, { busy: false });
+  if (!meta.draft) brief.render(S, { busy: false });
   if (meta.selection && !S.sel) select(meta.selection);
 }
 
@@ -284,7 +295,7 @@ function onSelection(meta, A) {
     coh = cmags(A.slice_C_theory.data)[i];
   }
   probe.set({ ...meta, coherence: coh }, A.probe_z.data, A.probe_mean.data);
-  brief.render(S, { busy: S.busy });
+  if (!S.snap?.meta?.draft) brief.render(S, { busy: S.busy });
 }
 
 function onHos(m) {

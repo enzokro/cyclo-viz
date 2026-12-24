@@ -480,7 +480,8 @@ def estimates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse: int =
                 signals=signals)
 
 
-def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: float = 1e-3, most: int = 4) -> list:
+def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: float = 1e-3, most: int = 4,
+               conj_dets=None) -> list:
     """Further signals the data suggest beyond `estimates`' (which lists only what it can prove: one
     signal, or a proven mixture of two of one order): hypotheses with their evidence, never used to
     name a detection. [dict(f0, order, rate, carrier_stat, why)].
@@ -512,9 +513,16 @@ def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: f
         s["c"], s["m"] = c, m
     xb, _, cut = _prepared(x, True)
     seg = xb[: min(1 << 15, len(xb))]
-    conj = [unaliased(d.alpha, d.f, True, cut) for d in search(seg, nchan, conj=True, pfa=pfa)[0]]
+    conj: list[float] | None = None
     ctol = max(tol, 3 / len(seg))
     n_listed = len(sig)
+
+    def conj_features():
+        nonlocal conj
+        if conj is None:
+            dets = conj_dets if conj_dets is not None else search(seg, nchan, conj=True, pfa=pfa)[0]
+            conj = [unaliased(d.alpha, d.f, True, cut) for d in dets]
+        return conj
 
     def own_rate(at, c):
         """The finest R′ = m·R, apart from every listed signal's rate (and its half/quarter
@@ -563,7 +571,7 @@ def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: f
             got: tuple[float, int, float, str] | None = None
             for c, k, why in sorted(hyps, key=lambda h: h[1]):          # the lowest order first
                 own = [a.freq for a in lines[k][1]] if k in lines else []
-                at = own + (conj if k == 2 else [])
+                at = own + (conj_features() if k == 2 else [])
                 if why != "own":
                     if not any(abs(_wrap(a - c)) < ctol for a in own):
                         continue                                       # its own line must show at x^k

@@ -40,17 +40,21 @@ export class CycleProfile {
 
   set(d) {
     this.data = d;
+    this._ver = (this._ver || 0) + 1;
     if (!this.dispN || this.dispN.length !== d.nc.length) this.dispN = Float32Array.from(d.nc);
     if (!this.dispC || this.dispC.length !== d.c.length) this.dispC = Float32Array.from(d.c);
   }
 
   frame(_now, dt) {
     const d = this.data, ax = this.ax;
-    const ctx = ax.begin();
-    if (!d) return;
+    if (!d) { ax.begin(); return; }
     const k = 1 - Math.exp(-dt * 12);
-    ease(this.dispN, d.nc, k);
-    ease(this.dispC, d.c, k);
+    const moved = ease(this.dispN, d.nc, k) | ease(this.dispC, d.c, k);
+    const rect = this.canvas.getBoundingClientRect();
+    const drawKey = `${T.id}:${this._ver}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.conj}:${this.sel?.alpha}:${this.sel?.conj}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
+    if (!moved && drawKey === this._lastDraw) return;
+    this._lastDraw = drawKey;
+    const ctx = ax.begin();
     const amax = d.amax, conj = this.conj;
     ax.x = conj ? [-amax, amax] : [0, amax];
     const peak = (arr, lo, hi, from) => {
@@ -214,6 +218,12 @@ export class SidePanel {
 
   frame() {
     this._renderMeta();
+    const rect = this.canvas.getBoundingClientRect();
+    const ref = this.tab === "slice" ? this.slice : this.hos;
+    const key = `${T.id}:${this.tab}:${this.q}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.hosLoading}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
+    if (key === this._lastKey && ref === this._lastRef) return;
+    this._lastKey = key;
+    this._lastRef = ref;
     if (this.tab === "slice") this._slice();
     else this._hos();
   }
@@ -394,10 +404,16 @@ export class Probe {
   }
 
   frame(_now, dt) {
-    const ctx = fitCanvas(this.canvas), r = this.canvas.getBoundingClientRect();
-    ctx.clearRect(0, 0, r.width, r.height);
     const m = this.meta;
-    if (!m) return;
+    if (!m) { fitCanvas(this.canvas); return; }
+    const rect = this.canvas.getBoundingClientRect();
+    const revDone = this.reveal >= this.n;
+    const dispDone = revDone && Math.hypot(this.mean[0] - this.disp[0], this.mean[1] - this.disp[1]) < 1e-4;
+    const drawKey = `${T.id}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.count}:${m.f1}:${m.f2}:${m.conj}:${m.coherence}`;
+    if (dispDone && drawKey === this._lastDraw) return;
+    this._lastDraw = drawKey;
+    const ctx = fitCanvas(this.canvas), r = rect;
+    ctx.clearRect(0, 0, r.width, r.height);
     const conj = m.conj, col = kindColor(conj);
     const cx = r.width / 2, cy = r.height / 2, rad = Math.min(r.width, r.height) * 0.44;
     const S = (re, im) => [cx + (re / 1.1) * rad, cy - (im / 1.1) * rad];
