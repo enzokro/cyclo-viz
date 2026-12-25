@@ -9,12 +9,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     CYCLO_DEVICE=auto \
+    CYCLO_ALLOW_UPLOADS=0 \
     CYCLO_MAX_WS=16 \
     CYCLO_IDLE_TIMEOUT=900 \
     CYCLO_STATIC_MAX_AGE=3600 \
-    CYCLO_STORE_DIR=/tmp/cyclo-recordings \
-    CYCLO_STORE_TTL=3600 \
-    CYCLO_MAX_UPLOAD_MB=128 \
     CYCLO_ERRATA_PATH=/app/docs/errata.md \
     CYCLO_WORKERS=1
 
@@ -30,8 +28,7 @@ COPY cyclo_viz ./cyclo_viz
 
 RUN pip install --no-cache-dir ".[viz]" \
     && useradd --create-home --uid 10001 cyclo \
-    && mkdir -p /tmp/cyclo-recordings \
-    && chown -R cyclo:cyclo /app /tmp/cyclo-recordings
+    && chown -R cyclo:cyclo /app
 
 USER cyclo
 

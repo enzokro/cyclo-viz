@@ -1,6 +1,6 @@
 # Deploying CycloViz to https://cycloviz.app (Hetzner CAX21 + Cloudflare DNS + Caddy)
 
-This directory contains the complete, always-warm production stack for **CycloViz** (~$7.50/mo VPS + ~$14/yr domain, zero cold starts, automatic HTTPS, multi-worker WebSockets, and shared disk-backed recording uploads).
+This directory contains the complete, always-warm production stack for **CycloViz** (~$7.50/mo VPS + ~$14/yr domain, zero cold starts, automatic HTTPS, multi-worker WebSockets, zero server-side file uploads, and deterministic SigMF v1.2 export).
 
 ## 1. Accounts & Services Needed
 
@@ -42,7 +42,7 @@ curl -sS https://cycloviz.app/healthz
 curl -sS https://cycloviz.app/api/errata | head -c 120
 ```
 
-Open `https://cycloviz.app/` (and `/#primer`, `/#errata`, `/#data`), confirm WebSocket connects cleanly, test Live play, and test uploading/downloading a SigMF bundle on `/#data`.
+Open `https://cycloviz.app/` (and `/#primer`, `/#errata`, `/#data`), confirm WebSocket connects cleanly, test Live play, and test downloading a deterministic SigMF v1.2 bundle on `/#data`.
 
 ## 5. Updating Later (~20 seconds)
 

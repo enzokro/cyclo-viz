@@ -10,13 +10,12 @@ primary_region = "iad"
 [env]
   PORT = "8000"
   CYCLO_DEVICE = "cpu"
+  CYCLO_ALLOW_UPLOADS = "0"
   CYCLO_WORKERS = "1"
   CYCLO_MAX_WS = "16"
   CYCLO_IDLE_TIMEOUT = "900"
   CYCLO_STATIC_MAX_AGE = "3600"
-  CYCLO_STORE_DIR = "/tmp/cyclo-recordings"
-  CYCLO_STORE_TTL = "3600"
-  CYCLO_MAX_UPLOAD_MB = "128"
+  CYCLO_ERRATA_PATH = "/app/docs/errata.md"
   OMP_NUM_THREADS = "2"
 
 [http_service]

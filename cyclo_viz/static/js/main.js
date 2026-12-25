@@ -78,12 +78,9 @@ async function boot() {
       api.mutateSpec((sp) => { (sp.channel = sp.channel || []).push(op); });
     },
     synthesizeMoments: () => { setPage("instrument"); if (S.view.layout === "bifreq") setLayout("overview"); moments.synthesize(); },
-    promptRecording: () => { setPage("instrument"); composer.promptOpen(); },
     copyPython,
     copyJson,
     toast,
-    openRecordingFile: openRecording,
-    openStoredRecording,
     importSceneJson,
     openPrimer: () => setPage("primer"),
     openErrata: () => setPage("errata"),
@@ -110,7 +107,7 @@ async function boot() {
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
     onSpec: (spec, draft) => { if (!draft) pushHistory(); S.custom = true; updateSceneTrigger(); configure({ spec, draft }); },
     onAnalysis: (a) => { pushHistory(); configure({ analysis: a }); },
-    onOpen: openRecording,
+    onOpenData: () => setPage("data"),
     onColormap: setColormap,
     onTheme: setTheme,
     onCopyPython: copyPython,
@@ -119,10 +116,6 @@ async function boot() {
     onRedo: redo,
     onCollapse: toggleSidebar,
   });
-
-  for (const ev of ["dragenter", "dragover"]) document.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add("dropping"); });
-  for (const ev of ["dragleave", "drop"]) document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) document.body.classList.remove("dropping"); });
-  document.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) { setPage("instrument"); openRecording(f); } });
 
   wireTools(api);
   loadPreset(schema.presets[0], false);
@@ -420,35 +413,6 @@ function explainBlind(m) {
     }
   }
   if (changed) updateDetectionsViews(S.snap.meta, S.snap.arrays);
-}
-
-async function openRecording(file, { stayOnData = false } = {}) {
-  toast(`Reading ${file.name}…`);
-  let info;
-  try {
-    const r = await fetch(`/api/recording?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file,
-      headers: { "Content-Type": "application/octet-stream" } });
-    info = await r.json();
-    if (!r.ok) throw new Error(info.error || `HTTP ${r.status}`);
-  } catch (e) { toast(String(e.message || e), true); return; }
-  if (stayOnData) {
-    toast(`Uploaded ${info.name} to Capture Library`);
-    return;
-  }
-  openStoredRecording(info);
-}
-
-function openStoredRecording(info) {
-  setPage("instrument");
-  S.preset = null; S.custom = false; S.sel = null; S.blind = null;
-  side.hos = null; side.hosLoading = true;
-  S.fs = sampleRate(info.name);
-  side.fs = S.fs;
-  composer.loadRecording({ ...info, fs: S.fs ? hz(S.fs) : null }, S.analysis);
-  updateSceneTrigger(info.name, "Recording", "#f4f1bb");
-  configure({ spec: { recording: info.id }, keep_selection: false });
-  dataPage?.refresh();
-  toast(`Loaded ${info.name} (${info.n.toLocaleString()} samples)`);
 }
 
 function importSceneJson(spec, analysis) {

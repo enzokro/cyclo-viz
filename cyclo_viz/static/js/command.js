@@ -267,13 +267,12 @@ export class CommandPalette {
       { title: "Plane Estimator: FAM", meta: "FFT Accumulation Method", badge: "FAM", keywords: "estimator fam", run: () => api.setAnalysis({ estimator: "fam" }) },
       { title: "Plane Estimator: Fast-SC", meta: "Antoni's Fast Spectral Correlation", badge: "Fast-SC", keywords: "estimator fast-sc antoni", run: () => api.setAnalysis({ estimator: "fast-sc" }) },
       { title: "Toggle Composer Sidebar", meta: "Expand stage width", badge: "[", keywords: "sidebar composer hide collapse", run: () => api.toggleSidebar() },
-      { title: "Open a Recording…", meta: ".tim · .npy · .cf32 capture", badge: "File", keywords: "open recording upload capture tim npy cf32", run: () => api.promptRecording() },
       { title: "Copy reproducible Python code", meta: "cyclo.build(...) snippet", badge: "Python", keywords: "export copy python code snippet", run: () => api.copyPython() },
       { title: "Copy Scene Spec JSON", meta: "Declarative JSON configuration", badge: "JSON", keywords: "export copy json spec", run: () => api.copyJson() },
       { title: "Open Instrument Workbench", meta: "Live 6-panel cyclostationary analyzer", badge: "Page", keywords: "instrument workbench home main", run: () => api.setPage("instrument") },
       { title: "Open Cyclostationarity Primer", meta: "Full-page visual guide & live equations", badge: "?", keywords: "primer help docs equations math guide", run: () => api.openPrimer() },
       { title: "Open Adversarial Errata Ledger", meta: "Pinned literature audit & self-errata", badge: "Errata", keywords: "errata audit verification literature validation credit", run: () => api.openErrata() },
-      { title: "Open Data & Signal Hub", meta: "SigMF export, captures, scene JSON & benchmarks", badge: "Data", keywords: "data export sigmf bundle capture recording tim npy cf32 json", run: () => api.openData() },
+      { title: "Open Data & Provenance Hub", meta: "Data model, SigMF v1.2 bundles, scene JSON & provenance", badge: "Data", keywords: "data export sigmf bundle provenance tim npy cf32 json", run: () => api.openData() },
     ];
     for (const th of THEME_LIST) {
       actions.push({

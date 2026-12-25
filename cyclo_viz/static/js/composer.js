@@ -147,9 +147,9 @@ function closeFloatMenus() {
 }
 
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpenData, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse }) {
     this.root = root;
-    this.onOpen = onOpen;
+    this.onOpenData = onOpenData;
     this.onColormap = onColormap;
     this.onTheme = onTheme;
     this.onCopyPython = onCopyPython;
@@ -276,14 +276,14 @@ export class Composer {
     }
     vis.append(el("div", { class: "card" }, swatches));
 
-    const exp = el("div", { class: "sec" }, el("h3", {}, "Capture & Export"));
+    const exp = el("div", { class: "sec" }, el("h3", {}, "Reproducible Export"));
     const expCard = el("div", { class: "card" },
-      el("div", { class: "doc" }, "Drop any .tim, .npy, or .cf32 recording onto the window, or copy this scene as Python."),
-      el("button", { type: "button", class: "add", onclick: () => this.promptOpen() }, "Open a recording…"),
+      el("div", { class: "doc" }, "Copy this scene as runnable Python or declarative JSON, or download a checksummed SigMF v1.2 bundle."),
       el("div", { class: "btn-grid" },
         el("button", { type: "button", class: "mini-btn", onclick: () => this.onCopyPython?.() }, "Copy Python"),
         el("button", { type: "button", class: "mini-btn", onclick: () => this.onCopyJson?.() }, "Copy JSON"),
       ),
+      el("button", { type: "button", class: "add", style: { marginTop: "6px" }, onclick: () => this.onOpenData?.() }, "Open Data & SigMF Hub →"),
     );
     exp.append(expCard);
     return [an, thSec, vis, exp];

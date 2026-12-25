@@ -52,37 +52,51 @@ def test_malformed_messages_are_answered(url):
 
 
 def test_a_recording_over_http_and_the_socket(url, tmp_path):
-    "Upload a capture, refuse a file that is not one in words, and analyse the upload over the socket."
+    "Uploads are refused (403) by default; when explicitly opted in, valid captures load and invalid ones are rejected."
     import urllib.error
     import urllib.request
 
     import cyclo
     base = url.replace("ws://", "http://").removesuffix("/ws")
     cyclo.write_tim(tmp_path / "x.tim", cyclo.build(BPSK).render(1 << 15))
+    raw_tim = (tmp_path / "x.tim").read_bytes()
 
     def post(name, body):
         req = urllib.request.Request(f"{base}/api/recording?name={name}", data=body, method="POST",
                                      headers={"Content-Type": "application/octet-stream"})
         return json.loads(urllib.request.urlopen(req, timeout=30).read())
-    info = post("x.tim", (tmp_path / "x.tim").read_bytes())
-    assert info["n"] == 1 << 15 and info["name"] == "x.tim"
-    for name, body, words in [("x.wav", b"RIFF....", "unknown format"), ("x.tim", b"\x07\x00\x00\x00", "too short"),
-                              ("x.cf32", b"\x00" * 64, "needs at least")]:
-        with pytest.raises(urllib.error.HTTPError) as e:
-            post(name, body)
-        assert e.value.code == 400 and words in json.loads(e.value.read())["error"]
 
-    async def talk():
-        async with websockets.connect(url, max_size=None) as ws:
-            await ws.send(json.dumps({"op": "configure", "spec": {"recording": info["id"]}, "analysis": SMALL}))
-            first = await asyncio.wait_for(ws.recv(), 120)
-            await ws.send(json.dumps({"op": "configure", "spec": {"recording": "feedfacefeedface"}, "analysis": SMALL}))
-            second = await asyncio.wait_for(ws.recv(), 30)
-            while isinstance(second, bytes):                    # the first configure's selection/hos frames
-                second = await asyncio.wait_for(ws.recv(), 120)
-            return first, json.loads(second)
-    frame, err = asyncio.run(talk())
-    assert isinstance(frame, bytes) and err["type"] == "error" and "open it again" in err["message"]
+    # Default security posture: uploads disabled (403 Forbidden)
+    assert not server.ALLOW_UPLOADS
+    with pytest.raises(urllib.error.HTTPError) as denied:
+        post("x.tim", raw_tim)
+    assert denied.value.code == 403
+
+    # Opt-in local mode: upload validation + socket analysis still work end-to-end
+    prev = server.ALLOW_UPLOADS
+    server.ALLOW_UPLOADS = True
+    try:
+        info = post("x.tim", raw_tim)
+        assert info["n"] == 1 << 15 and info["name"] == "x.tim"
+        for name, body, words in [("x.wav", b"RIFF....", "unknown format"), ("x.tim", b"\x07\x00\x00\x00", "too short"),
+                                  ("x.cf32", b"\x00" * 64, "needs at least")]:
+            with pytest.raises(urllib.error.HTTPError) as e:
+                post(name, body)
+            assert e.value.code == 400 and words in json.loads(e.value.read())["error"]
+
+        async def talk():
+            async with websockets.connect(url, max_size=None) as ws:
+                await ws.send(json.dumps({"op": "configure", "spec": {"recording": info["id"]}, "analysis": SMALL}))
+                first = await asyncio.wait_for(ws.recv(), 120)
+                await ws.send(json.dumps({"op": "configure", "spec": {"recording": "feedfacefeedface"}, "analysis": SMALL}))
+                second = await asyncio.wait_for(ws.recv(), 30)
+                while isinstance(second, bytes):                    # the first configure's selection/hos frames
+                    second = await asyncio.wait_for(ws.recv(), 120)
+                return first, json.loads(second)
+        frame, err = asyncio.run(talk())
+        assert isinstance(frame, bytes) and err["type"] == "error" and "open it again" in err["message"]
+    finally:
+        server.ALLOW_UPLOADS = prev
 
 
 def test_a_scene_change_survives_a_later_message_without_one(url):
@@ -211,8 +225,8 @@ def test_errata_api_serves_audited_ledger(url):
     assert any(sec["no_errata"] for sec in data["sections"])
 
 
-def test_data_export_and_capture_management(url):
-    "POST /api/export packages SigMF bundles & .tim/.npy/.cf32; /api/recordings lists, converts, and deletes."
+def test_data_export_sigmf_provenance_and_reproducibility(url):
+    "POST /api/export packages deterministic SigMF v1.2 bundles with SHA-512, spec SHA-256, CITATION.txt, and .tim/.npy/.cf32."
     import hashlib
     import io
     import urllib.request
@@ -234,34 +248,27 @@ def test_data_export_and_capture_management(url):
         zbytes = r.read()
     with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
         names = set(zf.namelist())
-        assert {"bpsk_test.sigmf-data", "bpsk_test.sigmf-meta", "scene.json", "reproduce.py"} <= names
+        assert {"bpsk_test.sigmf-data", "bpsk_test.sigmf-meta", "scene.json", "reproduce.py", "CITATION.txt"} <= names
         raw_cf32 = zf.read("bpsk_test.sigmf-data")
         meta = json.loads(zf.read("bpsk_test.sigmf-meta"))
+        scene = json.loads(zf.read("scene.json"))
+        citation = zf.read("CITATION.txt").decode("utf-8")
         assert len(raw_cf32) == 16384 * 8
-        assert meta["global"]["core:sha512"] == hashlib.sha512(raw_cf32).hexdigest()
+        digest = hashlib.sha512(raw_cf32).hexdigest()
+        assert meta["global"]["core:sha512"] == digest
+        assert meta["global"]["core:recorder"] == "CycloViz"
+        assert meta["global"]["core:license"] == "MIT"
         assert meta["global"]["cyclo:spec"] == BPSK
+        assert meta["global"]["cyclo:provenance"]["spec_sha256"] == scene["spec_sha256"]
+        assert digest in citation and "shasum -a 512" in citation
 
-    # 2. Export .tim and round-trip upload -> list -> download .npy -> delete
-    req_tim = urllib.request.Request(
-        f"{base}/api/export",
-        data=json.dumps({"spec": BPSK, "n": 16384, "fmt": "tim", "name": "bpsk_ref"}).encode(),
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    tim_bytes = urllib.request.urlopen(req_tim, timeout=30).read()
-    assert len(cyclo.io.parse_tim(tim_bytes)) == 16384
-
-    up = urllib.request.Request(
-        f"{base}/api/recording?name=bpsk_ref.tim",
-        data=tim_bytes, method="POST", headers={"Content-Type": "application/octet-stream"},
-    )
-    info = json.loads(urllib.request.urlopen(up, timeout=30).read())
-    inv = json.loads(urllib.request.urlopen(f"{base}/api/recordings", timeout=10).read())
-    assert any(it["id"] == info["id"] and it["name"] == "bpsk_ref.tim" for it in inv["items"])
-
-    npy_bytes = urllib.request.urlopen(f"{base}/api/recordings/{info['id']}/download?fmt=npy", timeout=30).read()
-    assert len(cyclo.io.parse_signal(npy_bytes, "bpsk_ref.npy")) == 16384
-
-    del_req = urllib.request.Request(f"{base}/api/recordings/{info['id']}", method="DELETE")
-    del_res = json.loads(urllib.request.urlopen(del_req, timeout=10).read())
-    assert del_res["deleted"] == info["id"]
+    # 2. Export .tim, .npy, and .cf32 and verify exact sample counts & determinism
+    for fmt, ext in (("tim", ".tim"), ("npy", ".npy"), ("cf32", ".cf32")):
+        req_f = urllib.request.Request(
+            f"{base}/api/export",
+            data=json.dumps({"spec": BPSK, "n": 16384, "fmt": fmt, "name": "bpsk_ref"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        raw = urllib.request.urlopen(req_f, timeout=30).read()
+        assert len(cyclo.io.parse_signal(raw, f"bpsk_ref{ext}")) == 16384

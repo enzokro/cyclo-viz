@@ -77,15 +77,34 @@ def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
                         analysis: dict | None = None, description: str = "") -> bytes:
     """Package a 1-D signal as a self-contained SigMF v1.2 `.zip` bundle:
       <stem>.sigmf-data  raw little-endian complex float32 (cf32_le)
-      <stem>.sigmf-meta  SigMF JSON sidecar with SHA-512 integrity hash and cyclo spec
-      scene.json         declarative spec + analysis parameters (when provided)
-      reproduce.py       minimal script to regenerate and inspect the signal with `cyclo`
+      <stem>.sigmf-meta  SigMF JSON sidecar with SHA-512 integrity hash & cyclo provenance
+      scene.json         canonical declarative spec + spec SHA-256 (when provided)
+      reproduce.py       standalone script to regenerate and verify the signal with `cyclo`
+      CITATION.txt       human-readable provenance, checksum verification, and references
     """
     safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in stem).strip("_") or "signal"
     data_bytes, _, _ = encode_signal(x, "cf32")
     n_samples = len(data_bytes) // 8
     sha512 = hashlib.sha512(data_bytes).hexdigest()
+    spec_canon = json.dumps(spec, sort_keys=True, separators=(",", ":")) if spec is not None else None
+    spec_sha256 = hashlib.sha256(spec_canon.encode("utf-8")).hexdigest() if spec_canon else None
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    provenance = {
+        "generator": "CycloViz / cyclo",
+        "version": "0.1.0",
+        "license": "MIT",
+        "rng": "counter-based deterministic PRNG f(seed, key, absolute sample index n0=0)",
+        "sample_convention": "normalized discrete-time complex baseband (fs = 1, f in [-0.5, 0.5), alpha in [-1, 1))",
+        "samples": n_samples,
+        **({"spec_sha256": spec_sha256} if spec_sha256 else {}),
+        "references": [
+            "W. A. Gardner, Statistical Spectral Analysis: A Nonprobabilistic Theory (1988)",
+            "R. S. Roberts, W. A. Brown, H. H. Loomis, IEEE SP Magazine (1991) — FAM",
+            "J. Antoni, G. Xin, N. Hamzaoui, MSSP (2017) — Fast Spectral Correlation",
+            "W. A. Gardner & C. M. Spooner, IEEE Trans. SP (1994) — Cyclic Cumulants",
+            "SigMF Specification v1.2.0 (https://sigmf.org/)",
+        ],
+    }
     meta = {
         "global": {
             "core:datatype": "cf32_le",
@@ -93,25 +112,46 @@ def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
             "core:version": "1.2.0",
             "core:num_channels": 1,
             "core:sha512": sha512,
+            "core:license": "MIT",
             "core:recorder": "CycloViz",
             "core:description": description or f"Exported from CycloViz ({n_samples} complex64 samples, fs=1 normalized)",
+            "cyclo:provenance": provenance,
             **({"cyclo:spec": spec} if spec else {}),
             **({"cyclo:analysis": analysis} if analysis else {}),
         },
         "captures": [{"core:sample_start": 0, "core:datetime": now_iso}],
         "annotations": [],
     }
+    citation = (
+        f"CycloViz Signal Package — {safe}\n"
+        f"Generated:   {now_iso}\n"
+        f"Format:      SigMF v1.2.0 (cf32_le, 1 channel, {n_samples} complex64 samples, fs = 1 normalized)\n"
+        f"Data SHA512: {sha512}\n"
+        + (f"Spec SHA256: {spec_sha256}\n" if spec_sha256 else "")
+        + "\nVerify integrity:\n"
+        f"  shasum -a 512 {safe}.sigmf-data\n\n"
+        "Provenance & Attribution:\n"
+        "  Synthesised deterministically from absolute sample index n0 = 0 using cyclo's\n"
+        "  counter-based PRNG and closed-form cyclostationary signal models (MIT License).\n"
+        "  See https://cycloviz.app/#data and https://cycloviz.app/#errata for conventions.\n"
+    )
     buf = _io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{safe}.sigmf-data", data_bytes)
         zf.writestr(f"{safe}.sigmf-meta", json.dumps(meta, indent=2) + "\n")
+        zf.writestr("CITATION.txt", citation)
         if spec is not None:
-            zf.writestr("scene.json", json.dumps({"spec": spec, "analysis": analysis or {}}, indent=2) + "\n")
+            zf.writestr("scene.json", json.dumps({"spec": spec, "analysis": analysis or {}, "spec_sha256": spec_sha256}, indent=2) + "\n")
             repro = (
+                "import hashlib\n"
                 "import cyclo\n\n"
-                f"spec = {json.dumps(spec, indent=2)}\n"
-                f"proc = cyclo.build(spec)\n"
-                f"x = proc.render({n_samples})\n"
+                f"EXPECTED_SHA512 = {sha512!r}\n"
+                f"spec = {json.dumps(spec, indent=2)}\n\n"
+                "proc = cyclo.build(spec)\n"
+                f"x = proc.render({n_samples}, 0, 'cpu')\n"
+                "raw, _, _ = cyclo.io.encode_signal(x, 'cf32')\n"
+                "digest = hashlib.sha512(raw).hexdigest()\n"
+                "print('SHA-512 match:', digest == EXPECTED_SHA512)\n\n"
                 "dets, *_ = cyclo.search(x, 64)\n"
                 "for d in dets:\n"
                 "    print(f'alpha={d.alpha:.5f}  |C|={d.strength:.3f}  score={d.score:.1f}')\n"

@@ -13,17 +13,13 @@ services:
     restart: unless-stopped
     environment:
       CYCLO_DEVICE: cpu
+      CYCLO_ALLOW_UPLOADS: "0"
       CYCLO_WORKERS: "2"
       CYCLO_MAX_WS: "24"
       CYCLO_IDLE_TIMEOUT: "900"
       CYCLO_STATIC_MAX_AGE: "3600"
-      CYCLO_STORE_DIR: /tmp/cyclo-recordings
-      CYCLO_STORE_TTL: "3600"
-      CYCLO_MAX_UPLOAD_MB: "128"
       CYCLO_ERRATA_PATH: /app/docs/errata.md
       OMP_NUM_THREADS: "2"
-    volumes:
-      - recordings:/tmp/cyclo-recordings
     expose:
       - "8000"
 
@@ -48,6 +44,5 @@ services:
       - caddy_config:/config
 
 volumes:
-  recordings:
   caddy_data:
   caddy_config:
