@@ -248,6 +248,19 @@ export function loadSavedTheme() {
   return "obsidian";
 }
 
+function buildFaviconDataUri(th) {
+  const bg = th.isLight ? "#f4f2ec" : (th.id === "phosphor" ? "#07101b" : "#0b0e15");
+  const rim = th.isLight ? "#141824" : "#ffffff";
+  const rimOp = th.isLight ? "0.15" : "0.16";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">` +
+    `<rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="${bg}" stroke="${rim}" stroke-opacity="${rimOp}"/>` +
+    `<path d="M22.24 9.84A9.2 9.2 0 1 0 22.24 22.16" fill="none" stroke="${th.ink}" stroke-width="2.5" stroke-linecap="round"/>` +
+    `<circle cx="15.4" cy="16" r="1.45" fill="${th.ink}" fill-opacity="0.48"/>` +
+    `<circle cx="24.6" cy="16" r="2.55" fill="${th.nc}"/>` +
+    `</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 export function applyTheme(id) {
   const th = THEMES[id] || THEMES.obsidian;
   Object.assign(T, th);
@@ -255,6 +268,8 @@ export function applyTheme(id) {
   root.dataset.theme = th.id;
   root.style.colorScheme = th.isLight ? "light" : "dark";
   for (const [k, v] of Object.entries(th.css)) root.style.setProperty(k, v);
+  const fav = document.getElementById("app-favicon");
+  if (fav) fav.href = buildFaviconDataUri(th);
   try { localStorage.setItem("cyclo-theme", th.id); } catch { /* ignore */ }
   for (const fn of listeners) fn(T);
   return T;

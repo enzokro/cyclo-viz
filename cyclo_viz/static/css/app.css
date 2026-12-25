@@ -96,14 +96,36 @@ kbd {
 .top-sep { width: 1px; height: 18px; background: var(--line-2); flex: none; margin: 0 2px; }
 
 .brand {
-  display: inline-flex; align-items: center; gap: 8px; flex: none;
-  border: 0; background: transparent; padding: 5px 6px 5px 2px; border-radius: 8px; cursor: pointer;
-  transition: opacity 0.14s;
+  display: inline-flex; align-items: center; gap: 8.5px; flex: none;
+  border: 0; background: transparent; padding: 5px 6px 5px 3px; border-radius: 8px; cursor: pointer;
+  color: var(--text); transition: color 0.15s;
 }
-.brand:hover { opacity: 0.86; }
-.logo { width: 23px; height: 23px; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--nc) 28%, transparent)); }
-.wordmark { display: block; font-weight: 700; font-size: 16px; letter-spacing: -0.024em; line-height: 1; color: var(--text); }
-.wordmark b { color: var(--nc); font-weight: 700; }
+.logo { width: 19px; height: 19px; flex: none; overflow: visible; display: block; }
+.logo-arc {
+  fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round;
+  transition: stroke-opacity 0.15s;
+}
+.logo-origin {
+  fill: currentColor; fill-opacity: 0.45;
+  transition: fill-opacity 0.15s;
+}
+.logo-peak {
+  fill: var(--nc);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--nc) 45%, transparent));
+  transition: transform 0.16s ease, filter 0.16s ease;
+  transform-origin: 19.75px 12px;
+}
+[data-theme="paper"] .logo-peak { filter: none; }
+.brand:hover .logo-origin { fill-opacity: 0.78; }
+.brand:hover .logo-peak {
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--nc) 68%, transparent));
+}
+[data-theme="paper"] .brand:hover .logo-peak { filter: none; }
+.wordmark {
+  display: block; font-weight: 600; font-size: 15.5px; letter-spacing: -0.019em;
+  line-height: 1; color: var(--text);
+}
 
 /* Architectural primary navigation tabs */
 .page-nav {
