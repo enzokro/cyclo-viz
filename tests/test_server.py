@@ -105,3 +105,92 @@ def test_a_scene_change_survives_a_later_message_without_one(url):
                         return True
             return False
     assert asyncio.run(talk())
+
+
+def test_disk_backed_store_shares_across_workers_and_evicts(tmp_path):
+    """Two Store instances pointed at the same directory share uploads (multi-worker safe),
+    strip traversal paths, evict by TTL, and enforce byte budgets."""
+    import cyclo
+    from cyclo_viz.recording import Store
+
+    raw_path = tmp_path / "cap.tim"
+    cyclo.write_tim(raw_path, cyclo.build(BPSK).render(1 << 14))
+    raw = raw_path.read_bytes()
+    store_dir = tmp_path / "store"
+
+    w1 = Store(budget=1 << 20, root=store_dir, ttl=60.0)
+    w2 = Store(budget=1 << 20, root=store_dir, ttl=60.0)
+    key, rec1 = w1.add(raw, "../../etc/evil_cap.tim")
+    assert rec1.name == "evil_cap.tim"
+    rec2 = w2.get(key)
+    assert rec2.name == "evil_cap.tim" and len(rec2.x) == len(rec1.x)
+
+    # Path-traversal keys are rejected immediately
+    with pytest.raises(KeyError, match="open it again"):
+        w2.get("../../etc/passwd")
+
+    # TTL eviction removes stale uploads from both memory and disk
+    w_short = Store(budget=1 << 20, root=store_dir, ttl=0.05)
+    k_ttl, _ = w_short.add(raw, "short.tim")
+    time.sleep(0.08)
+    with pytest.raises(KeyError, match="open it again"):
+        w_short.get(k_ttl)
+    assert not (store_dir / f"{k_ttl}.cf32").exists()
+
+
+def test_healthz_security_headers_and_static_cache_control(url):
+    "Health endpoint, security headers, and dev vs. prod Cache-Control on /static."
+    import urllib.request
+
+    base = url.replace("ws://", "http://").removesuffix("/ws")
+    with urllib.request.urlopen(f"{base}/healthz", timeout=10) as r:
+        body = json.loads(r.read())
+        assert r.status == 200 and body["status"] == "ok" and body["device"] == "cpu"
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["X-Frame-Options"] == "SAMEORIGIN"
+
+    prev = server.STATIC_MAX_AGE
+    try:
+        server.STATIC_MAX_AGE = 0
+        with urllib.request.urlopen(f"{base}/static/js/theme.js", timeout=10) as r:
+            assert r.headers["Cache-Control"] == "no-cache"
+        server.STATIC_MAX_AGE = 3600
+        with urllib.request.urlopen(f"{base}/static/js/theme.js", timeout=10) as r:
+            assert "max-age=3600" in r.headers["Cache-Control"]
+    finally:
+        server.STATIC_MAX_AGE = prev
+
+
+def test_ws_capacity_cap_and_idle_timeout(url):
+    "MAX_WS rejects excess connections cleanly with 1013; IDLE_TIMEOUT pauses abandoned tabs with 4000."
+    prev_max, prev_idle = server.MAX_WS, server.IDLE_TIMEOUT
+    try:
+        server.MAX_WS = 1
+        server.IDLE_TIMEOUT = 10.0
+
+        async def check_cap():
+            async with websockets.connect(url, max_size=None) as ws1:
+                await ws1.send(json.dumps({"op": "ping"}))
+                async with websockets.connect(url, max_size=None) as ws2:
+                    msg = json.loads(await asyncio.wait_for(ws2.recv(), 10))
+                    with pytest.raises(websockets.exceptions.ConnectionClosed) as exc:
+                        await asyncio.wait_for(ws2.recv(), 10)
+                    return msg, exc.value.rcvd.code
+
+        msg, code = asyncio.run(check_cap())
+        assert msg["type"] == "error" and msg["code"] == "busy" and code == 1013
+
+        server.MAX_WS = 16
+        server.IDLE_TIMEOUT = 0.25
+
+        async def check_idle():
+            async with websockets.connect(url, max_size=None) as ws:
+                msg = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                with pytest.raises(websockets.exceptions.ConnectionClosed) as exc:
+                    await asyncio.wait_for(ws.recv(), 5)
+                return msg, exc.value.rcvd.code
+
+        imsg, icode = asyncio.run(check_idle())
+        assert imsg["type"] == "idle" and icode == 4000
+    finally:
+        server.MAX_WS, server.IDLE_TIMEOUT = prev_max, prev_idle

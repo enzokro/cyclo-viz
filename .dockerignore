@@ -1,0 +1,15 @@
+.git
+.venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.sesskey
+**/__pycache__
+*.pyc
+tests
+validation
+deploy
+*.tim
+*.cf32
+*.png
+*.jpg

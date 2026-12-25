@@ -113,14 +113,35 @@ async function boot() {
 }
 
 // ------------------------------------------------------------------------------ connection
+let reconnectMs = 1200;
+let idlePaused = false;
+
+function waitForReturn() {
+  const resume = () => {
+    if (document.visibilityState === "hidden") return;
+    window.removeEventListener("pointerdown", resume);
+    window.removeEventListener("keydown", resume);
+    document.removeEventListener("visibilitychange", resume);
+    if (idlePaused) { idlePaused = false; connect(); }
+  };
+  window.addEventListener("pointerdown", resume);
+  window.addEventListener("keydown", resume);
+  document.addEventListener("visibilitychange", resume);
+}
+
 function connect() {
   const ws = (S.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+  ws.onopen = () => {
+    reconnectMs = 1200;
+    idlePaused = false;
+    configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+  };
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
       const m = JSON.parse(e.data);
       if (m.type === "error") { setBusy(false); toast(m.message, true); }
+      else if (m.type === "idle") { setBusy(false); toast(m.message); }
       return;
     }
     const m = decode(e.data);
@@ -129,7 +150,24 @@ function connect() {
     else if (m.type === "live") onLive(m.meta, m.arrays);
     else if (m.type === "hos") onHos(m.meta);
   };
-  ws.onclose = () => { toast("Connection lost — reconnecting…", true); setTimeout(connect, 1200); };
+  ws.onclose = (ev) => {
+    if (S.playing) {
+      S.playing = false;
+      $("#play").classList.remove("on");
+      $("#play .play-lbl").textContent = "Live";
+    }
+    if (ev.code === 4000) {
+      idlePaused = true;
+      waitForReturn();
+      return;
+    }
+    const wait = ev.code === 1013 ? 6000 + Math.round(Math.random() * 3000) : reconnectMs;
+    if (ev.code !== 1013) {
+      toast("Connection lost — reconnecting…", true);
+      reconnectMs = Math.min(10000, reconnectMs * 2);
+    }
+    setTimeout(connect, wait);
+  };
 }
 
 const send = (op, payload = {}) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ op, ...payload }));

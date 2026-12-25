@@ -1,0 +1,46 @@
+# Always-warm VPS deployment (e.g. Hetzner CAX21 / CPX21):
+#   1. Point your domain's A/AAAA record to your VPS IP
+#   2. Set DOMAIN=cyclo.yourdomain.com in .env (next to this file)
+#   3. Run: docker compose -f deploy/docker-compose.yml up -d --build
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      CYCLO_DEVICE: cpu
+      CYCLO_WORKERS: "2"
+      CYCLO_MAX_WS: "24"
+      CYCLO_IDLE_TIMEOUT: "900"
+      CYCLO_STATIC_MAX_AGE: "3600"
+      CYCLO_STORE_DIR: /tmp/cyclo-recordings
+      CYCLO_STORE_TTL: "3600"
+      CYCLO_MAX_UPLOAD_MB: "128"
+      OMP_NUM_THREADS: "2"
+    volumes:
+      - recordings:/tmp/cyclo-recordings
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  recordings:
+  caddy_data:
+  caddy_config:

@@ -6,6 +6,7 @@ builds a backlog; the live stream runs alongside, sharing one compute lock.
 """
 import asyncio
 import json
+import os
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -23,18 +24,28 @@ from .presets import PRESETS
 from .recording import MAX_BYTES, STORE
 from .wire import pack
 
-class _NoStoreStatic(StaticFiles):
+STATIC = Path(__file__).parent / "static"
+DEVICE = os.environ.get("CYCLO_DEVICE") or None          # overridden by __main__ or tests
+LIVE_FPS = 24
+MAX_WS = int(os.environ.get("CYCLO_MAX_WS", "16"))       # 0 = unlimited
+IDLE_TIMEOUT = float(os.environ.get("CYCLO_IDLE_TIMEOUT", "900"))  # seconds; 0 = disabled
+STATIC_MAX_AGE = int(os.environ.get("CYCLO_STATIC_MAX_AGE", "0"))  # 0 = no-cache (ETag/304); >0 = prod max-age
+MAX_N = int(os.environ.get("CYCLO_MAX_N", "0"))          # optional public cap on block length N (0 = uncapped)
+ACTIVE_WS: set[WebSocket] = set()
+
+
+class _CachedStatic(StaticFiles):
     async def get_response(self, path: str, scope):
         resp = await super().get_response(path, scope)
-        resp.headers["Cache-Control"] = "no-store"
+        if STATIC_MAX_AGE > 0:
+            resp.headers["Cache-Control"] = f"public, max-age={STATIC_MAX_AGE}, stale-while-revalidate=86400"
+        else:
+            resp.headers["Cache-Control"] = "no-cache"
         return resp
 
 
-STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="cyclo · viz")
-app.mount("/static", _NoStoreStatic(directory=STATIC), name="static")
-DEVICE = None          # set by __main__
-LIVE_FPS = 24
+app.mount("/static", _CachedStatic(directory=STATIC), name="static")
 # All GPU/MPS work — computing *and* moving results off the accelerator — happens on one thread:
 # MPS/CUDA do not tolerate tensors being touched from several threads. HOS runs 100% on CPU on
 # its own executor so blind carrier/cumulant estimation never blocks clicks, sliders, or live ticks.
@@ -42,14 +53,54 @@ TORCH = ThreadPoolExecutor(max_workers=1, thread_name_prefix="torch")
 HOS_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hos")
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return resp
+
+
 @app.get("/")
 async def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/healthz")
+async def healthz():
+    return JSONResponse({
+        "status": "ok",
+        "device": str(cyclo.get_device(DEVICE)),
+        "active_ws": len(ACTIVE_WS),
+        "max_ws": MAX_WS,
+    })
+
+
+def _analysis_schema():
+    out = [asdict(p) for p in ANALYSIS]
+    if MAX_N > 0:
+        for p in out:
+            if p["name"] == "n" and p.get("choices"):
+                p["choices"] = [c for c in p["choices"] if c <= MAX_N] or [p["choices"][0]]
+                if p["default"] > MAX_N:
+                    p["default"] = p["choices"][-1]
+    return out
+
+
+def _clamp_analysis(analysis: dict | None) -> dict | None:
+    if not analysis or MAX_N <= 0 or "n" not in analysis:
+        return analysis
+    n_param = next(p for p in ANALYSIS if p.name == "n")
+    allowed = [c for c in (n_param.choices or []) if c <= MAX_N]
+    if allowed and int(analysis["n"]) > MAX_N:
+        analysis = {**analysis, "n": allowed[-1]}
+    return analysis
 
 
 @app.get("/api/schema")
 async def api_schema():
-    return JSONResponse({"signals": cyclo.schema(), "analysis": [asdict(p) for p in ANALYSIS],
+    return JSONResponse({"signals": cyclo.schema(), "analysis": _analysis_schema(),
                          "presets": PRESETS, "device": str(cyclo.get_device(DEVICE))})
 
 
@@ -72,7 +123,17 @@ async def api_recording(request: Request, name: str = "recording.tim"):
 @app.websocket("/ws")
 async def ws(sock: WebSocket):
     await sock.accept()
+    if MAX_WS > 0 and len(ACTIVE_WS) >= MAX_WS:
+        await sock.send_text(json.dumps({
+            "type": "error", "code": "busy",
+            "message": f"Server at capacity ({MAX_WS} active sessions) — please retry shortly",
+        }))
+        await sock.close(code=1013, reason="Server busy")
+        return
+    ACTIVE_WS.add(sock)
     sess = Session(DEVICE)
+    if MAX_N > 0 and sess.analysis["n"] > MAX_N:
+        sess.configure(analysis=_clamp_analysis({"n": sess.analysis["n"]}))
     lock = asyncio.Lock()
     send_lock = asyncio.Lock()
     pending: dict[str, dict] = {}
@@ -138,7 +199,7 @@ async def ws(sock: WebSocket):
                     if op in ("configure", "snapshot"):
                         if op == "configure":
                             hos_ctx["ctx"] = None
-                            await run(sess.configure, msg.get("spec"), msg.get("analysis"),
+                            await run(sess.configure, msg.get("spec"), _clamp_analysis(msg.get("analysis")),
                                       msg.get("keep_selection", True))
                         draft = bool(msg.get("draft"))
                         meta, frame = await compute("snapshot", sess.snapshot, state["playing"] or msg.get("from_stream", False), draft)
@@ -171,12 +232,25 @@ async def ws(sock: WebSocket):
     try:
         while True:
             try:
-                msg = json.loads(await sock.receive_text())
+                raw_msg = (await asyncio.wait_for(sock.receive_text(), timeout=IDLE_TIMEOUT)
+                           if IDLE_TIMEOUT > 0 else await sock.receive_text())
+            except asyncio.TimeoutError:
+                state["playing"] = False
+                try:
+                    await send_text(json.dumps({"type": "idle", "message": "Session paused after inactivity — interact to reconnect"}))
+                    await sock.close(code=4000, reason="Idle timeout")
+                except Exception:  # noqa: BLE001
+                    pass
+                break
+            try:
+                msg = json.loads(raw_msg)
                 op = msg.pop("op")
-                if op not in ("play", "pause", "configure", "snapshot", "select"):
+                if op not in ("play", "pause", "configure", "snapshot", "select", "ping"):
                     raise ValueError(f"unknown op {op!r}")
             except (ValueError, KeyError, TypeError, AttributeError) as e:     # malformed: answer, carry on
                 await send_text(json.dumps({"type": "error", "message": f"bad message: {e}"}))
+                continue
+            if op == "ping":
                 continue
             if op == "play":
                 state["playing"] = True
@@ -191,6 +265,7 @@ async def ws(sock: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
+        ACTIVE_WS.discard(sock)
         state["alive"] = False
         wake.set()
         hos_wake.set()
