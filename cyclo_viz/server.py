@@ -14,7 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 import cyclo
@@ -124,6 +124,89 @@ async def api_recording(request: Request, name: str = "recording.tim"):
     except (ValueError, OverflowError) as e:
         return JSONResponse({"error": str(e)}, 400)
     return JSONResponse({"id": key, **rec.info()})
+
+
+@app.get("/api/recordings")
+async def api_recordings():
+    return JSONResponse(await asyncio.to_thread(STORE.list))
+
+
+@app.delete("/api/recordings/{key}")
+async def api_delete_recording(key: str):
+    ok = await asyncio.to_thread(STORE.delete, key)
+    if not ok:
+        return JSONResponse({"error": f"recording {key!r} not found"}, 404)
+    return JSONResponse({"deleted": key})
+
+
+@app.get("/api/recordings/{key}/download")
+async def api_download_recording(key: str, fmt: str = "tim"):
+    try:
+        rec = await asyncio.to_thread(STORE.get, key)
+    except KeyError as e:
+        return JSONResponse({"error": str(e)}, 404)
+    stem = Path(rec.name).stem or "recording"
+    safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in stem).strip("_") or "recording"
+    fmt_l = fmt.lower().lstrip(".")
+    try:
+        if fmt_l == "bundle":
+            payload = await asyncio.to_thread(
+                cyclo.io.encode_sigmf_bundle, rec.x, safe, description=f"Uploaded capture {rec.name} ({len(rec.x)} samples)"
+            )
+            fname, media = f"{safe}_sigmf.zip", "application/zip"
+        else:
+            payload, ext, media = await asyncio.to_thread(cyclo.io.encode_signal, rec.x, fmt_l)
+            fname = f"{safe}{ext}"
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, 400)
+    return Response(content=payload, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+MAX_EXPORT_N = int(os.environ.get("CYCLO_MAX_EXPORT_N", str(1 << 20)))  # 1M samples (~8 MB cf32)
+
+
+@app.post("/api/export")
+async def api_export(request: Request):
+    """Render a declarative scene spec (or package an uploaded recording) and download as
+    `.tim`, `.npy`, `.cf32`, or a reproducible SigMF `.zip` bundle (`fmt="bundle"`)."""
+    try:
+        body = await request.json()
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"error": f"invalid JSON: {e}"}, 400)
+    spec = body.get("spec")
+    analysis = body.get("analysis") or {}
+    fmt = str(body.get("fmt", "bundle")).lower().lstrip(".")
+    stem = str(body.get("name", "cyclo_signal"))
+    safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in stem).strip("_") or "cyclo_signal"
+    n = int(body.get("n", analysis.get("n", 65536)))
+    if not (1 << 10 <= n <= MAX_EXPORT_N):
+        return JSONResponse({"error": f"n must be between 1024 and {MAX_EXPORT_N}"}, 400)
+
+    def build_and_encode():
+        if isinstance(spec, dict) and "recording" in spec:
+            rec = STORE.get(spec["recording"])
+            x = rec.x[:n] if n < len(rec.x) else rec.x
+            desc = f"Capture {rec.name} ({len(x)} samples)"
+            meta_spec = None
+        elif isinstance(spec, dict):
+            proc = cyclo.build(spec)
+            x = proc.render(n, 0, "cpu")
+            desc = f"Synthetic cyclo-viz signal ({len(x)} samples, seed={spec.get('seed', 0)})"
+            meta_spec = spec
+        else:
+            raise ValueError("spec must be a declarative scene object")
+        if fmt == "bundle":
+            return cyclo.io.encode_sigmf_bundle(x, safe, spec=meta_spec, analysis=analysis, description=desc), f"{safe}_sigmf.zip", "application/zip"
+        raw, ext, media = cyclo.io.encode_signal(x, fmt)
+        return raw, f"{safe}{ext}", media
+
+    try:
+        payload, fname, media = await asyncio.to_thread(build_and_encode)
+    except (KeyError, ValueError, TypeError) as e:
+        return JSONResponse({"error": str(e)}, 400)
+    return Response(content=payload, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @app.websocket("/ws")

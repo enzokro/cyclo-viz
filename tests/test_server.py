@@ -209,3 +209,59 @@ def test_errata_api_serves_audited_ledger(url):
     assert s["external_errata"] >= 30 and s["ours_fixed"] >= 20 and s["open_items"] >= 1
     assert any(sec["kind"] == "ours" for sec in data["sections"])
     assert any(sec["no_errata"] for sec in data["sections"])
+
+
+def test_data_export_and_capture_management(url):
+    "POST /api/export packages SigMF bundles & .tim/.npy/.cf32; /api/recordings lists, converts, and deletes."
+    import hashlib
+    import io
+    import urllib.request
+    import zipfile
+
+    import cyclo
+
+    base = url.replace("ws://", "http://").removesuffix("/ws")
+
+    # 1. Export a deterministic SigMF v1.2 bundle from a synthetic spec
+    req = urllib.request.Request(
+        f"{base}/api/export",
+        data=json.dumps({"spec": BPSK, "analysis": SMALL, "n": 16384, "fmt": "bundle", "name": "bpsk_test"}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        assert r.status == 200 and r.headers["Content-Type"] == "application/zip"
+        zbytes = r.read()
+    with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
+        names = set(zf.namelist())
+        assert {"bpsk_test.sigmf-data", "bpsk_test.sigmf-meta", "scene.json", "reproduce.py"} <= names
+        raw_cf32 = zf.read("bpsk_test.sigmf-data")
+        meta = json.loads(zf.read("bpsk_test.sigmf-meta"))
+        assert len(raw_cf32) == 16384 * 8
+        assert meta["global"]["core:sha512"] == hashlib.sha512(raw_cf32).hexdigest()
+        assert meta["global"]["cyclo:spec"] == BPSK
+
+    # 2. Export .tim and round-trip upload -> list -> download .npy -> delete
+    req_tim = urllib.request.Request(
+        f"{base}/api/export",
+        data=json.dumps({"spec": BPSK, "n": 16384, "fmt": "tim", "name": "bpsk_ref"}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    tim_bytes = urllib.request.urlopen(req_tim, timeout=30).read()
+    assert len(cyclo.io.parse_tim(tim_bytes)) == 16384
+
+    up = urllib.request.Request(
+        f"{base}/api/recording?name=bpsk_ref.tim",
+        data=tim_bytes, method="POST", headers={"Content-Type": "application/octet-stream"},
+    )
+    info = json.loads(urllib.request.urlopen(up, timeout=30).read())
+    inv = json.loads(urllib.request.urlopen(f"{base}/api/recordings", timeout=10).read())
+    assert any(it["id"] == info["id"] and it["name"] == "bpsk_ref.tim" for it in inv["items"])
+
+    npy_bytes = urllib.request.urlopen(f"{base}/api/recordings/{info['id']}/download?fmt=npy", timeout=30).read()
+    assert len(cyclo.io.parse_signal(npy_bytes, "bpsk_ref.npy")) == 16384
+
+    del_req = urllib.request.Request(f"{base}/api/recordings/{info['id']}", method="DELETE")
+    del_res = json.loads(urllib.request.urlopen(del_req, timeout=10).read())
+    assert del_res["deleted"] == info["id"]

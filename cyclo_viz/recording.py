@@ -189,5 +189,64 @@ class Store:
                 return rec
         raise KeyError(f"recording {key!r} is not loaded (the server restarted, or it was evicted): open it again")
 
+    def delete(self, key: str) -> bool:
+        if not isinstance(key, str) or not _KEY_RE.match(key):
+            return False
+        removed = False
+        with self.lock:
+            if key in self.items:
+                self.items.pop(key, None)
+                removed = True
+            if self.root is not None and (self.root / f"{key}.cf32").exists():
+                self._unlink(key)
+                removed = True
+        return removed
+
+    def list(self) -> dict:
+        "Inventory of active captures (newest first) and current storage budget/TTL status."
+        now = time.time()
+        rows: dict[str, dict] = {}
+        with self.lock:
+            self._prune_locked(now)
+            for key, (rec, ts) in self.items.items():
+                rows[key] = {
+                    "id": key,
+                    **rec.info(),
+                    "bytes": rec.x.numel() * 8,
+                    "age_s": round(max(0.0, now - ts), 1),
+                    "ttl_s": round(max(0.0, self.ttl - (now - ts)), 1) if self.ttl > 0 else None,
+                }
+            if self.root is not None:
+                for p in self.root.glob("*.cf32"):
+                    key = p.stem
+                    if not _KEY_RE.match(key) or key in rows:
+                        continue
+                    meta_p = self.root / f"{key}.json"
+                    if not meta_p.is_file():
+                        continue
+                    try:
+                        st = p.stat()
+                        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    rows[key] = {
+                        "id": key,
+                        "name": str(meta.get("name", "recording")),
+                        "n": st.st_size // 8,
+                        "power_db": None,
+                        "bytes": st.st_size,
+                        "age_s": round(max(0.0, now - st.st_mtime), 1),
+                        "ttl_s": round(max(0.0, self.ttl - (now - st.st_mtime)), 1) if self.ttl > 0 else None,
+                    }
+        items = sorted(rows.values(), key=lambda r: r["age_s"])
+        used = sum(r["bytes"] for r in items)
+        return {
+            "items": items,
+            "used_bytes": used,
+            "budget_bytes": self.budget,
+            "ttl_s": self.ttl if self.ttl > 0 else None,
+            "backing": "disk" if self.root is not None else "memory",
+        }
+
 
 STORE = Store(budget=MAX_BYTES, root=os.environ.get("CYCLO_STORE_DIR") or None, ttl=STORE_TTL)

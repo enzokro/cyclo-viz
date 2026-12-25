@@ -6,13 +6,18 @@
   .npy           a 1-D NumPy array, real or complex (never unpickled)
   .cf32, .cfile  raw interleaved little-endian float32 re, im: GNU Radio's file sink, and most SDRs
 """
+import hashlib
 import io as _io
+import json
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import torch
 
 RAW = (".cf32", ".cfile", ".fc32")
+EXPORT_FORMATS = ("tim", "npy", "cf32", "bundle")
 
 
 def parse_tim(raw: bytes, name: str = ".tim") -> torch.Tensor:
@@ -34,15 +39,85 @@ def read_tim(path) -> torch.Tensor:
     return parse_tim(Path(path).read_bytes(), str(path))
 
 
-def write_tim(path, x) -> None:
-    "Write a 1-D real or complex signal as a .tim file (float32, little-endian)."
+def encode_tim(x) -> bytes:
+    "Serialise a 1-D real or complex signal as .tim bytes (float32, little-endian)."
     x = torch.as_tensor(x).detach().cpu().flatten()
     if x.is_complex():
         body = torch.stack([x.real, x.imag], 1).flatten().to(torch.float32).numpy()
         kind = 2
     else:
         body, kind = x.to(torch.float32).numpy(), 1
-    Path(path).write_bytes(np.array([kind, x.numel()], dtype="<i4").tobytes() + body.astype("<f4").tobytes())
+    return np.array([kind, x.numel()], dtype="<i4").tobytes() + body.astype("<f4").tobytes()
+
+
+def write_tim(path, x) -> None:
+    "Write a 1-D real or complex signal as a .tim file (float32, little-endian)."
+    Path(path).write_bytes(encode_tim(x))
+
+
+def encode_signal(x, fmt: str = "tim") -> tuple[bytes, str, str]:
+    """Encode a 1-D signal into `(bytes, extension, media_type)` for `tim`, `npy`, or `cf32`."""
+    fmt = fmt.lower().lstrip(".")
+    x = torch.as_tensor(x).detach().cpu().flatten()
+    if fmt == "tim":
+        return encode_tim(x), ".tim", "application/octet-stream"
+    if fmt == "npy":
+        buf = _io.BytesIO()
+        arr = x.to(torch.complex64 if x.is_complex() else torch.float32).numpy()
+        np.save(buf, arr, allow_pickle=False)
+        return buf.getvalue(), ".npy", "application/octet-stream"
+    if fmt in ("cf32", "cfile", "fc32"):
+        xc = x.to(torch.complex64)
+        body = torch.stack([xc.real, xc.imag], 1).flatten().to(torch.float32).numpy().astype("<f4").tobytes()
+        return body, ".cf32", "application/octet-stream"
+    raise ValueError(f"unknown export format {fmt!r}; expected tim, npy, or cf32")
+
+
+def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
+                        analysis: dict | None = None, description: str = "") -> bytes:
+    """Package a 1-D signal as a self-contained SigMF v1.2 `.zip` bundle:
+      <stem>.sigmf-data  raw little-endian complex float32 (cf32_le)
+      <stem>.sigmf-meta  SigMF JSON sidecar with SHA-512 integrity hash and cyclo spec
+      scene.json         declarative spec + analysis parameters (when provided)
+      reproduce.py       minimal script to regenerate and inspect the signal with `cyclo`
+    """
+    safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in stem).strip("_") or "signal"
+    data_bytes, _, _ = encode_signal(x, "cf32")
+    n_samples = len(data_bytes) // 8
+    sha512 = hashlib.sha512(data_bytes).hexdigest()
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    meta = {
+        "global": {
+            "core:datatype": "cf32_le",
+            "core:sample_rate": 1.0,
+            "core:version": "1.2.0",
+            "core:num_channels": 1,
+            "core:sha512": sha512,
+            "core:recorder": "cyclo-viz",
+            "core:description": description or f"Exported from cyclo-viz ({n_samples} complex64 samples, fs=1 normalized)",
+            **({"cyclo:spec": spec} if spec else {}),
+            **({"cyclo:analysis": analysis} if analysis else {}),
+        },
+        "captures": [{"core:sample_start": 0, "core:datetime": now_iso}],
+        "annotations": [],
+    }
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{safe}.sigmf-data", data_bytes)
+        zf.writestr(f"{safe}.sigmf-meta", json.dumps(meta, indent=2) + "\n")
+        if spec is not None:
+            zf.writestr("scene.json", json.dumps({"spec": spec, "analysis": analysis or {}}, indent=2) + "\n")
+            repro = (
+                "import cyclo\n\n"
+                f"spec = {json.dumps(spec, indent=2)}\n"
+                f"proc = cyclo.build(spec)\n"
+                f"x = proc.render({n_samples})\n"
+                "dets, *_ = cyclo.search(x, 64)\n"
+                "for d in dets:\n"
+                "    print(f'alpha={d.alpha:.5f}  |C|={d.strength:.3f}  score={d.score:.1f}')\n"
+            )
+            zf.writestr("reproduce.py", repro)
+    return buf.getvalue()
 
 
 def parse_signal(raw: bytes, name: str) -> torch.Tensor:

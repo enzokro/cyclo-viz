@@ -29,6 +29,7 @@
         <button type="button" role="tab" data-page="instrument" class="on" aria-selected="true">Instrument</button>
         <button type="button" role="tab" data-page="primer" aria-selected="false" title="Cyclostationarity primer &amp; live examples (?)">Primer</button>
         <button type="button" role="tab" data-page="errata" aria-selected="false" title="Adversarial errata &amp; validation ledger">Errata <span class="nav-count" id="errata-count"></span></button>
+        <button type="button" role="tab" data-page="data" aria-selected="false" title="Signal packaging, SigMF export &amp; capture library">Data <span class="nav-count data-cnt" id="data-count"></span></button>
       </nav>
     </div>
 
@@ -53,6 +54,10 @@
 
       <div class="primer-sub-pill primer-only">
         <span>11 visual concepts · click any chapter to launch live</span>
+      </div>
+
+      <div class="primer-sub-pill data-only">
+        <span>SigMF v1.2 · .tim · .npy · .cf32 · declarative JSON</span>
       </div>
     </div>
 
@@ -232,6 +237,7 @@
 
   <section class="doc-page page-primer" id="page-primer" aria-label="Cyclostationarity primer" hidden></section>
   <section class="doc-page page-errata" id="page-errata" aria-label="Errata and validation ledger" hidden></section>
+  <section class="doc-page page-data" id="page-data" aria-label="Signal packaging and capture data hub" hidden></section>
 </div>
 
 <div class="popover" id="popover" role="dialog" aria-modal="false" aria-hidden="true"></div>

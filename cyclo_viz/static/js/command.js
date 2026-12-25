@@ -273,6 +273,7 @@ export class CommandPalette {
       { title: "Open Instrument Workbench", meta: "Live 6-panel cyclostationary analyzer", badge: "Page", keywords: "instrument workbench home main", run: () => api.setPage("instrument") },
       { title: "Open Cyclostationarity Primer", meta: "Full-page visual guide & live equations", badge: "?", keywords: "primer help docs equations math guide", run: () => api.openPrimer() },
       { title: "Open Adversarial Errata Ledger", meta: "Pinned literature audit & self-errata", badge: "Errata", keywords: "errata audit verification literature validation credit", run: () => api.openErrata() },
+      { title: "Open Data & Signal Hub", meta: "SigMF export, captures, scene JSON & benchmarks", badge: "Data", keywords: "data export sigmf bundle capture recording tim npy cf32 json", run: () => api.openData() },
     ];
     for (const th of THEME_LIST) {
       actions.push({

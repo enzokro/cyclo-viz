@@ -4,6 +4,7 @@ import { AgentBrief, toPythonSnippet } from "./agent.js";
 import { Channelizer } from "./channelizer.js";
 import { CommandPalette } from "./command.js";
 import { Composer } from "./composer.js";
+import { DataPage } from "./data.js";
 import { initErrataPage } from "./errata.js";
 import { closePopover, initPopovers, initPrimerPage, showTelemetryPopover } from "./explain.js";
 import { Hero } from "./hero.js";
@@ -22,7 +23,7 @@ const S = {
   history: [], future: [],
 };
 
-let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema, errataApi;
+let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema, errataApi, dataPage;
 
 async function boot() {
   const initTheme = applyTheme(loadSavedTheme());
@@ -80,8 +81,13 @@ async function boot() {
     promptRecording: () => { setPage("instrument"); composer.promptOpen(); },
     copyPython,
     copyJson,
+    toast,
+    openRecordingFile: openRecording,
+    openStoredRecording,
+    importSceneJson,
     openPrimer: () => setPage("primer"),
     openErrata: () => setPage("errata"),
+    openData: () => setPage("data"),
   };
 
   brief = new AgentBrief($("#brief"), api);
@@ -99,6 +105,7 @@ async function boot() {
 
   initPrimerPage($("#page-primer"), { onLaunch: launchFromPrimer, onOpenErrata: () => setPage("errata") });
   initErrataPage($("#page-errata"), { onOpenInstrument: () => setPage("instrument"), onOpenPrimer: () => setPage("primer") }).then((r) => { errataApi = r; });
+  dataPage = new DataPage($("#page-data"), api);
 
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
     onSpec: (spec, draft) => { if (!draft) pushHistory(); S.custom = true; updateSceneTrigger(); configure({ spec, draft }); },
@@ -120,10 +127,10 @@ async function boot() {
   wireTools(api);
   loadPreset(schema.presets[0], false);
   const initialHash = location.hash.replace(/^#/, "").toLowerCase();
-  if (initialHash === "primer" || initialHash === "errata") setPage(initialHash, false);
+  if (["primer", "errata", "data"].includes(initialHash)) setPage(initialHash, false);
   window.addEventListener("hashchange", () => {
     const h = location.hash.replace(/^#/, "").toLowerCase();
-    if (h === "primer" || h === "errata" || h === "instrument") setPage(h, false);
+    if (["instrument", "primer", "errata", "data"].includes(h)) setPage(h, false);
   });
   connect();
 
@@ -343,7 +350,10 @@ function onSnapshot(meta, A) {
   if (meta.theory_note && meta.theory_note !== S.theoryNote) toast(`No theory drawn: ${meta.theory_note}`);
   S.theoryNote = meta.theory_note;
   stats(meta);
-  if (!meta.draft) brief.render(S, { busy: false });
+  if (!meta.draft) {
+    brief.render(S, { busy: false });
+    dataPage?.syncActive();
+  }
   if (meta.selection && !S.sel) select(meta.selection);
 }
 
@@ -403,7 +413,7 @@ function explainBlind(m) {
   if (changed) updateDetectionsViews(S.snap.meta, S.snap.arrays);
 }
 
-async function openRecording(file) {
+async function openRecording(file, { stayOnData = false } = {}) {
   toast(`Reading ${file.name}…`);
   let info;
   try {
@@ -412,6 +422,15 @@ async function openRecording(file) {
     info = await r.json();
     if (!r.ok) throw new Error(info.error || `HTTP ${r.status}`);
   } catch (e) { toast(String(e.message || e), true); return; }
+  if (stayOnData) {
+    toast(`Uploaded ${info.name} to Capture Library`);
+    return;
+  }
+  openStoredRecording(info);
+}
+
+function openStoredRecording(info) {
+  setPage("instrument");
   S.preset = null; S.custom = false; S.sel = null; S.blind = null;
   side.hos = null; side.hosLoading = true;
   S.fs = sampleRate(info.name);
@@ -419,7 +438,22 @@ async function openRecording(file) {
   composer.loadRecording({ ...info, fs: S.fs ? hz(S.fs) : null }, S.analysis);
   updateSceneTrigger(info.name, "Recording", "#f4f1bb");
   configure({ spec: { recording: info.id }, keep_selection: false });
+  dataPage?.refresh();
   toast(`Loaded ${info.name} (${info.n.toLocaleString()} samples)`);
+}
+
+function importSceneJson(spec, analysis) {
+  setPage("instrument");
+  pushHistory();
+  S.preset = null;
+  S.custom = true;
+  S.sel = null;
+  S.spec = structuredClone(spec);
+  if (analysis) S.analysis = { ...S.analysis, ...analysis };
+  composer.load(S.spec, S.analysis, null);
+  updateSceneTrigger("Imported scene", "JSON");
+  configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+  dataPage?.syncActive();
 }
 
 function sampleRate(name) {
@@ -506,20 +540,22 @@ function setExpanded(panelId) {
 }
 
 function setPage(page, updateHash = true) {
-  if (!["instrument", "primer", "errata"].includes(page)) return;
+  if (!["instrument", "primer", "errata", "data"].includes(page)) return;
   closePopover();
   S.page = page;
   $("#app").dataset.page = page;
   $("#body").hidden = page !== "instrument";
   $("#page-primer").hidden = page !== "primer";
   $("#page-errata").hidden = page !== "errata";
+  $("#page-data").hidden = page !== "data";
   for (const b of $$("#page-nav button")) {
     const on = b.dataset.page === page;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   }
+  if (page === "data") dataPage?.refresh();
   if (updateHash) {
-    const next = page === "instrument" ? "#instrument" : `#${page}`;
+    const next = `#${page}`;
     if (location.hash !== next) history.replaceState(null, "", next);
   }
 }
