@@ -1,5 +1,5 @@
-// Data & Provenance page: CycloViz's signal model, SigMF v1.2 / binary export, declarative
-// scene JSON / Python, curated benchmarks, and reference attribution.
+// Signals and export page: discrete-time signal conventions, SigMF / binary downloads,
+// editable scene JSON & Python, benchmark scenes, and literature references.
 import { toPythonSnippet } from "./agent.js";
 import { el } from "./util.js";
 
@@ -11,36 +11,36 @@ const EXPORT_NS = [
   [524288, "512k"],
 ];
 
-const DATA_PILLARS = [
+const MODEL_NOTES = [
   [
-    "Counter-based time series",
-    "Every symbol, jitter, and noise draw is a pure function of (seed, key, n). A block at n₀ = 0 or n₀ = 10⁹ reproduces identically across CPU, MPS, and CUDA.",
+    "Indexed by sample time",
+    "Symbols, timing jitter, and white noise are functions of (seed, stream, n). Rendering any window [n₀, n₀ + N) gives the same samples on CPU, Apple Silicon MPS, and CUDA.",
   ],
   [
-    "Discrete-time baseband",
-    "Signals are complex64 at normalized fs = 1 cycle/sample: f ∈ [−½, ½), α ∈ [−1, 1). Exact theory sums discrete-time aliases explicitly rather than quoting continuous-time formulas.",
+    "Sampled complex baseband",
+    "Signals are complex64 at unit sample rate (fs = 1): spectral frequency f ∈ [−½, ½), cycle frequency α ∈ [−1, 1). Theoretical curves sum discrete-time aliases directly rather than evaluating continuous-time formulas.",
   ],
   [
-    "Paired analytical truth",
-    "Each recipe defines both a sample stream and its exact moments, spectra, and cumulants, so every estimator can be checked directly against theory.",
+    "Analytical ground truth",
+    "Each source and channel operator transforms both the sample generator and its exact moments, spectral correlation, and cyclic cumulants, so every plot compares an estimate against the true sampled process.",
   ],
 ];
 
 const FORMAT_DOCS = [
-  [".sigmf.zip", "SigMF v1.2", "Archive containing .sigmf-data (cf32_le), .sigmf-meta (SHA-512, license, provenance, spec), scene.json, reproduce.py, and CITATION.txt."],
-  [".tim", "CSP Blog", "int32 kind (1 real, 2 complex) · int32 count N · N float32 or interleaved I/Q pairs, little-endian."],
-  [".npy", "NumPy", "1-D complex64 array written with allow_pickle=False."],
-  [".cf32", "Raw I/Q", "Headerless little-endian interleaved float32 (Re, Im) pairs for GNU Radio and SDR tools."],
-  [".json", "Scene spec", "Declarative {spec, analysis} describing sources, channel operators, noise, and seed."],
+  [".sigmf.zip", "SigMF v1.2", "ZIP containing .sigmf-data (cf32_le), .sigmf-meta, scene.json, reproduce.py, and CITATION.txt."],
+  [".tim", "CSP Blog", "Little-endian int32 type (1 real, 2 complex), int32 sample count N, then float32 real or interleaved I/Q samples."],
+  [".npy", "NumPy", "1-D complex64 array saved without pickle."],
+  [".cf32", "Raw I/Q", "Headerless little-endian interleaved float32 (Re, Im) pairs used by GNU Radio and SDR tools."],
+  [".json", "Scene spec", "JSON object {spec, analysis} specifying sources, channel effects, noise floor, and seed."],
 ];
 
-const PROVENANCE_REFS = [
-  ["SigMF Specification v1.2.0", "GNU Radio / MIT", "https://sigmf.org/", "Metadata container, cf32_le datatype, and core:sha512 integrity fields."],
-  ["C. M. Spooner — CSP Blog", "Verification Guide (c8686df7…) · Gallery (4cea806a…)", "https://cyclostationary.blog/2016/01/28/a-gallery-of-spectral-correlation/", "Origin of the .tim format and the 36 textbook / 7 captured signals used in offline validation."],
-  ["J. Antoni — Fast_SC & CPS_W", "FE 60561 (19a8f2d6…) · FE 48909 (fdc17e77…), BSD", "https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt", "Fast Spectral Correlation (MSSP 2017) and Welch cyclic periodogram reference."],
-  ["M. Buzzoni — CMSfun", "FE 71457 (48a0ed27…), BSD", "https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum", "Cyclic modulation spectrum and bearing-fault benchmark."],
-  ["E. L. Da Costa (1996)", "NPS MS Thesis (ea301d1d…)", "https://archive.org/details/detectionndident109458241", "Source of AUTOSSCA and AUTOFAM."],
-  ["Open implementations", "Markowski libcsp (7bc924c) · Leong (3c8c17a) · PySDR (63dbadb) · Casagrande Hirono (0775d79)", "https://github.com/ab3ap/libcsp/tree/7bc924c30bb5cd12272ed34fb45cc05babb15857", "Pinned references compared against exact theory in the Errata ledger."],
+const REFS = [
+  ["SigMF Specification v1.2.0", "GNU Radio · MIT", "https://sigmf.org/", "Standard metadata sidecar and cf32_le binary sample layout."],
+  ["C. M. Spooner — Cyclostationary Signal Processing Blog", "2016–2026", "https://cyclostationary.blog/2016/01/28/a-gallery-of-spectral-correlation/", "Source of the .tim file format, the Second-Order Estimator Verification Guide, and the 36 synthetic and 7 captured gallery signals."],
+  ["J. Antoni — Fast_SC & CPS_W", "MathWorks File Exchange 60561 & 48909 · BSD", "https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt", "Reference MATLAB implementations for Fast Spectral Correlation (MSSP 2017) and the Welch cyclic periodogram."],
+  ["M. Buzzoni — CMSfun", "MathWorks File Exchange 71457 · BSD", "https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum", "Cyclic modulation spectrum and rolling-element bearing fault benchmark."],
+  ["E. L. Da Costa", "Naval Postgraduate School MS Thesis, 1996", "https://archive.org/details/detectionndident109458241", "Original AUTOSSCA and AUTOFAM listings underlying later MATLAB and Python ports."],
+  ["Open Python implementations", "Markowski libcsp · Leong phwl · PySDR · Casagrande Hirono", "https://github.com/ab3ap/libcsp", "Public implementations compared against sampled-signal theory in the Errata appendix."],
 ];
 
 function fmtBytes(b) {
@@ -57,18 +57,6 @@ function fmtSamples(n) {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
 }
 
-function canonicalJson(v) {
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`;
-}
-
-async function shortSha256(str) {
-  if (!window.crypto?.subtle) return "—";
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
-  return [...new Uint8Array(buf)].slice(0, 4).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -81,13 +69,13 @@ function triggerDownload(blob, filename) {
 }
 
 export class DataPage {
-  constructor(root, api) {
+  constructor(root, api, { onJumpSection } = {}) {
     this.root = root;
     this.api = api;
+    this.onJumpSection = onJumpSection;
     this.exportN = 65536;
     this.codeTab = "json";
     this.busyExport = false;
-    this._specHash = "—";
     this._built = false;
     this._tocLinks = [];
     this._build();
@@ -148,27 +136,29 @@ export class DataPage {
     const chapters = [
       ["01", "d-model", "Signal model"],
       ["02", "d-package", "Export"],
-      ["03", "d-spec", "Spec & Python"],
-      ["04", "d-presets", "Benchmarks"],
-      ["05", "d-provenance", "Formats & citations"],
+      ["03", "d-spec", "JSON & Python"],
+      ["04", "d-presets", "Scenes"],
+      ["05", "d-provenance", "Formats & sources"],
     ];
 
     const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Data sections" });
     this._tocLinks = chapters.map(([num, id, label]) => {
       const b = el("button", {
         type: "button", class: "toc-link", "data-target": id,
-        onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+        onclick: () => {
+          if (this.onJumpSection) this.onJumpSection(id);
+          else document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        },
       }, el("span", { class: "toc-num" }, num), el("span", {}, label));
       tocNav.append(b);
       return b;
     });
 
-    this._kpiWrap = el("div", { class: "errata-kpis" });
     this._activeCard = el("div", { class: "data-active-body" });
     this._specArea = el("div", { class: "data-spec-body" });
     this._presetsWrap = el("div", { class: "data-presets-wrap" });
 
-    const pillarGrid = el("div", { class: "data-pillars" }, ...DATA_PILLARS.map(([title, body], idx) =>
+    const pillarGrid = el("div", { class: "data-pillars" }, ...MODEL_NOTES.map(([title, body], idx) =>
       el("div", { class: "pillar-card" },
         el("div", { class: "pillar-num" }, `0${idx + 1}`),
         el("h3", {}, title),
@@ -182,14 +172,14 @@ export class DataPage {
     );
 
     const secPackage = el("article", { class: "errata-sec", id: "d-package" },
-      el("div", { class: "errata-sec-head" }, el("h2", {}, "02 · Export active signal")),
-      el("p", { class: "errata-lead" }, "Rendered from n₀ = 0 as complex64. SigMF bundles include the binary data, metadata with SHA-512, scene JSON, a verification script, and citation text."),
+      el("div", { class: "errata-sec-head" }, el("h2", {}, "02 · Export active scene")),
+      el("p", { class: "errata-lead" }, "Renders samples starting at n₀ = 0 as little-endian complex64. The SigMF archive bundles the raw I/Q data, .sigmf-meta sidecar, scene JSON, a standalone reproduction script, and citation notes."),
       this._activeCard,
     );
 
     const secSpec = el("article", { class: "errata-sec", id: "d-spec" },
-      el("div", { class: "errata-sec-head" }, el("h2", {}, "03 · Scene specification")),
-      el("p", { class: "errata-lead" }, "Edit the JSON directly and apply it to the instrument, or copy the equivalent Python."),
+      el("div", { class: "errata-sec-head" }, el("h2", {}, "03 · Scene JSON and Python")),
+      el("p", { class: "errata-lead" }, "Edit the active specification directly and apply it to the instrument, or copy the equivalent Python script."),
       this._specArea,
     );
 
@@ -202,7 +192,7 @@ export class DataPage {
     );
 
     const fmtTable = el("table", { class: "errata-table" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Format"), el("th", {}, "Standard"), el("th", {}, "Layout"))),
+      el("thead", {}, el("tr", {}, el("th", {}, "Extension"), el("th", {}, "Format"), el("th", {}, "Contents"))),
       el("tbody", {}, ...FORMAT_DOCS.map(([ext, std, desc]) =>
         el("tr", {},
           el("td", { class: "col-id" }, el("span", { class: "id-badge" }, ext)),
@@ -212,7 +202,7 @@ export class DataPage {
       )),
     );
 
-    const provList = el("ul", { class: "prov-list" }, ...PROVENANCE_REFS.map(([name, meta, url, desc]) =>
+    const provList = el("ul", { class: "prov-list" }, ...REFS.map(([name, meta, url, desc]) =>
       el("li", {},
         el("div", { class: "prov-head" },
           el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, name),
@@ -223,28 +213,25 @@ export class DataPage {
     ));
 
     const secProv = el("article", { class: "errata-sec", id: "d-provenance" },
-      el("div", { class: "errata-sec-head" }, el("h2", {}, "05 · Formats and provenance")),
+      el("div", { class: "errata-sec-head" }, el("h2", {}, "05 · Formats and external datasets")),
       el("div", { class: "table-scroll" }, fmtTable),
       el("div", { class: "errata-credit prov-box" },
-        el("div", { class: "credit-title" }, "References & external data"),
+        el("div", { class: "credit-title" }, "Referenced specifications & corpora"),
         provList,
       ),
       el("div", { class: "errata-callout" },
-        "External validation corpora are never hosted or redistributed here; ",
+        "Third-party datasets are not hosted or redistributed here; ",
         el("code", {}, "pytest validation"),
-        " fetches them from their publishers and checks each file's SHA-256 (",
-        el("code", {}, "validation/fetch.py"),
-        "). To analyse local ",
+        " downloads them directly from their publishers when run locally. To inspect your own ",
         el("code", {}, ".tim"), ", ", el("code", {}, ".npy"), ", or ", el("code", {}, ".cf32"),
-        " files offline, use ", el("code", {}, "cyclo.read_tim()"), " or ", el("code", {}, "cyclo.io.parse_signal()"), ".",
+        " captures in Python, use ", el("code", {}, "cyclo.read_tim()"), " or ", el("code", {}, "cyclo.io.parse_signal()"), ".",
       ),
     );
 
     const mainCol = el("div", { class: "doc-main errata-main" },
       el("header", { class: "doc-hero" },
-        el("h1", {}, "Data and provenance"),
-        el("p", { class: "doc-lead" }, "Every signal in CycloViz is synthesised on demand from a declarative recipe and paired with its exact discrete-time theory. Nothing is uploaded to the server; any scene can be exported as a SigMF v1.2 archive, raw binary, or standalone Python."),
-        this._kpiWrap,
+        el("h1", {}, "Signals and export"),
+        el("p", { class: "doc-lead" }, "CycloViz generates signals on the fly from explicit parameter specs rather than stored audio or I/Q files, and computes their exact discrete-time theory from the same parameters. No files are uploaded to the server; any scene can be downloaded as a SigMF v1.2 archive, raw binary, or Python script."),
       ),
       secModel,
       secPackage,
@@ -292,7 +279,7 @@ export class DataPage {
       ));
     }
     const tbl = el("table", { class: "errata-table" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Scene"), el("th", {}, "Category"), el("th", {}, "Description"), el("th", { class: "col-st" }, "Export"))),
+      el("thead", {}, el("tr", {}, el("th", {}, "Scene"), el("th", {}, "Group"), el("th", {}, "Summary"), el("th", { class: "col-st" }, "Actions"))),
       tbody,
     );
     this._presetsWrap.replaceChildren(el("div", { class: "table-scroll" }, tbl));
@@ -300,39 +287,23 @@ export class DataPage {
 
   renderDynamic() {
     const S = this.api.state();
-    const sceneName = S.preset ? S.preset.title : "Custom scene";
+    const sceneName = S.preset ? (S.custom ? `${S.preset.title} (modified)` : S.preset.title) : "Custom scene";
     const stem = (S.preset?.id || "custom_scene").replace(/[^a-z0-9_-]+/gi, "_");
     const seed = S.spec?.seed ?? 0;
-
-    if (S.spec) {
-      shortSha256(canonicalJson(S.spec)).then((h) => {
-        if (h !== this._specHash) {
-          this._specHash = h;
-          const elHash = this.root.querySelector("#data-spec-hash");
-          if (elHash) elHash.textContent = h;
-        }
-      });
-    }
-
-    const nDisp = fmtSamples(S.analysis?.n || 65536);
-    const pwr = S.snap?.meta?.power_db != null ? `${S.snap.meta.power_db.toFixed(1)} dB` : "—";
-    const sceneSub = S.custom ? "Modified" : (S.snap?.meta?.exact === false ? "Estimates only" : "Exact theory");
-    this._kpiWrap.replaceChildren(
-      el("div", { class: "kpi-card nc" }, el("b", {}, sceneName.length > 14 ? `${sceneName.slice(0, 13)}…` : sceneName), el("span", {}, "Active scene"), el("small", {}, sceneSub)),
-      el("div", { class: "kpi-card" }, el("b", {}, nDisp), el("span", {}, "Block length N"), el("small", {}, `${pwr} · complex64`)),
-      el("div", { class: "kpi-card fix" }, el("b", { id: "data-spec-hash" }, this._specHash), el("span", {}, "Spec SHA-256"), el("small", {}, `seed ${seed} · n₀ = 0`)),
-      el("div", { class: "kpi-card open" }, el("b", {}, "SigMF 1.2"), el("span", {}, "Archive format"), el("small", {}, "cf32_le · SHA-512")),
-    );
 
     const nSeg = el("div", { class: "seg" }, ...EXPORT_NS.map(([val, lbl]) =>
       el("button", { type: "button", class: this.exportN === val ? "on" : "", onclick: () => { this.exportN = val; this.renderDynamic(); } }, lbl),
     ));
     const estSize = fmtBytes(this.exportN * 8);
     const exportRow = el("div", { class: "data-export-bar" },
+      el("div", { class: "data-scene-line" },
+        el("strong", {}, sceneName),
+        el("span", { class: "data-size-hint" }, `seed ${seed} · fs = 1`),
+      ),
       el("div", { class: "data-n-pick" },
-        el("span", { class: "data-lbl" }, "Length"),
+        el("span", { class: "data-lbl" }, "Samples"),
         nSeg,
-        el("span", { class: "data-size-hint" }, `${this.exportN.toLocaleString()} samples · ${estSize}`),
+        el("span", { class: "data-size-hint" }, `${this.exportN.toLocaleString()} complex64 (${estSize})`),
       ),
       el("div", { class: "data-fmt-btns" },
         el("button", { type: "button", class: "primer-try primary",
@@ -345,7 +316,7 @@ export class DataPage {
           onclick: () => this._exportSignal({ spec: S.spec, analysis: S.analysis, n: this.exportN, fmt: "cf32", name: stem }) }, "↓ .cf32"),
       ),
       el("div", { class: "bundle-manifest" },
-        el("span", { class: "data-lbl" }, "Archive"),
+        el("span", { class: "data-lbl" }, "SigMF zip"),
         el("code", {}, `${stem}.sigmf-data`),
         el("code", {}, `${stem}.sigmf-meta`),
         el("code", {}, "scene.json"),

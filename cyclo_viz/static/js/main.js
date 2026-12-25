@@ -20,10 +20,94 @@ const S = {
   snap: null, live: null, sel: null, blind: null, fs: null,
   playing: false, busy: false, ws: null, gain: null, floor: null,
   preset: null, custom: false, expanded: null, sidebarOpen: true,
+  docSection: null,
   history: [], future: [],
 };
 
 let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema, errataApi, dataPage;
+let _restoringNav = false;
+
+function activeScrollEl(page = S.page) {
+  if (page === "primer") return $("#page-primer");
+  if (page === "errata") return $("#page-errata");
+  if (page === "data") return $("#page-data");
+  return null;
+}
+
+function buildRouteHash() {
+  if (S.page !== "instrument") {
+    return S.docSection ? `#${S.page}/${S.docSection}` : `#${S.page}`;
+  }
+  const slug = S.custom || !S.preset ? "custom" : S.preset.id;
+  const params = new URLSearchParams();
+  const defConj = Boolean(S.preset?.view?.conj ?? S.preset?.view?.selection?.conj);
+  if (S.view.conj !== defConj) params.set("conj", S.view.conj ? "1" : "0");
+  if (S.view.layout !== "overview") params.set("layout", S.view.layout);
+  if (S.view.tab !== "slice") params.set("tab", S.view.tab);
+  if (S.view.mode !== "3d") params.set("mode", S.view.mode);
+  const defQ = S.preset?.view?.quantity || "C";
+  if (S.view.quantity !== defQ) params.set("q", S.view.quantity);
+  const qs = params.toString();
+  return `#instrument/${slug}${qs ? `?${qs}` : ""}`;
+}
+
+function captureBrowserState(scrollOverride = null) {
+  const sc = activeScrollEl();
+  return {
+    page: S.page,
+    presetId: S.preset?.id || null,
+    custom: S.custom,
+    spec: S.spec ? structuredClone(S.spec) : null,
+    analysis: S.analysis ? { ...S.analysis } : null,
+    view: {
+      mode: S.view.mode,
+      quantity: S.view.quantity,
+      conj: S.view.conj,
+      tab: S.view.tab,
+      layout: S.view.layout,
+    },
+    sel: S.sel ? { ...S.sel } : null,
+    scrollTop: scrollOverride != null ? scrollOverride : (sc ? sc.scrollTop : 0),
+    docSection: S.docSection || null,
+  };
+}
+
+// Snapshot the outgoing page's scrollTop into the current history entry BEFORE hiding it
+function saveOutgoingScroll() {
+  if (_restoringNav) return;
+  const sc = activeScrollEl(S.page);
+  const prev = history.state && typeof history.state === "object" ? history.state : captureBrowserState();
+  try {
+    history.replaceState({ ...prev, scrollTop: sc ? sc.scrollTop : (prev.scrollTop ?? 0) }, "", location.href);
+  } catch { /* ignore */ }
+}
+
+function pushNavState(scrollOverride = null) {
+  if (_restoringNav) return;
+  const nextHash = buildRouteHash();
+  const nextState = captureBrowserState(scrollOverride);
+  try {
+    history.pushState(nextState, "", nextHash);
+  } catch { /* ignore */ }
+}
+
+function syncNavState() {
+  if (_restoringNav) return;
+  try {
+    history.replaceState(captureBrowserState(), "", buildRouteHash());
+  } catch { /* ignore */ }
+}
+
+function jumpDocSection(page, sectionId) {
+  const target = document.getElementById(sectionId);
+  if (!target) return;
+  saveOutgoingScroll();
+  S.docSection = sectionId;
+  const sc = activeScrollEl(page);
+  const destTop = sc ? Math.max(0, target.offsetTop - 18) : 0;
+  pushNavState(destTop);
+  target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 
 async function boot() {
   const initTheme = applyTheme(loadSavedTheme());
@@ -43,14 +127,26 @@ async function boot() {
     state: () => S,
     presets: () => schema.presets,
     setPage,
-    loadPreset: (p, send_) => { setPage("instrument"); loadPreset(p, send_); },
-    loadPresetById: (id) => { const p = schema.presets.find((x) => x.id === id); if (p) { setPage("instrument"); loadPreset(p, true); } },
+    loadPreset: (p, send_) => {
+      if (send_) saveOutgoingScroll();
+      _restoringNav = true;
+      applyPageDom("instrument");
+      S.docSection = null;
+      loadPreset(p, send_);
+      _restoringNav = false;
+      if (send_) pushNavState(0);
+      else syncNavState();
+    },
+    loadPresetById: (id) => {
+      const p = schema.presets.find((x) => x.id === id);
+      if (p) api.loadPreset(p, true);
+    },
     select: (s) => { setPage("instrument"); select(s); },
     peakF,
     togglePlay,
-    setMode: (m) => { setPage("instrument"); S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; },
+    setMode: (m) => { setPage("instrument"); S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; syncNavState(); },
     setKind: (c) => { setPage("instrument"); setKind(c); },
-    setTab: (t) => { side.tab = t; S.view.tab = t; syncSeg('#side2 .seg[data-key="tab"]', t); $('#side2 .seg[data-key="sliceq"]').style.visibility = t === "slice" ? "visible" : "hidden"; },
+    setTab: (t) => { side.tab = t; S.view.tab = t; syncSeg('#side2 .seg[data-key="tab"]', t); $('#side2 .seg[data-key="sliceq"]').style.visibility = t === "slice" ? "visible" : "hidden"; syncNavState(); },
     setSplit,
     showSplit: (v) => { api.setMode("map"); setSplit(v); },
     setLayout: (l) => { setPage("instrument"); setLayout(l); },
@@ -91,18 +187,35 @@ async function boot() {
   cmd = new CommandPalette($("#cmd-modal"), api);
 
   const launchFromPrimer = ({ preset, conj, tab, layout, play }) => {
-    setPage("instrument");
-    if (layout) setLayout(layout);
+    saveOutgoingScroll();
+    _restoringNav = true;
+    applyPageDom("instrument");
+    S.docSection = null;
+    setLayout(layout || "overview");
+    api.setTab(tab || "slice");
     const p = schema.presets.find((x) => x.id === preset);
     if (p) loadPreset(p, true, conj != null ? !!conj : undefined);
     else if (conj != null) setKind(!!conj);
-    if (tab) api.setTab(tab);
+    _restoringNav = false;
+    pushNavState(0);
     if (play && !S.playing) togglePlay();
   };
 
-  initPrimerPage($("#page-primer"), { onLaunch: launchFromPrimer });
-  initErrataPage($("#page-errata")).then((r) => { errataApi = r; });
-  dataPage = new DataPage($("#page-data"), api);
+  initPrimerPage($("#page-primer"), {
+    onLaunch: launchFromPrimer,
+    onJumpSection: (id) => jumpDocSection("primer", id),
+  });
+  initErrataPage($("#page-errata"), {
+    onJumpSection: (id) => jumpDocSection("errata", id),
+  }).then((r) => {
+    errataApi = r;
+    if (S.page === "errata" && S.docSection) {
+      requestAnimationFrame(() => document.getElementById(S.docSection)?.scrollIntoView({ block: "start" }));
+    }
+  });
+  dataPage = new DataPage($("#page-data"), api, {
+    onJumpSection: (id) => jumpDocSection("data", id),
+  });
 
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
     onSpec: (spec, draft) => { if (!draft) pushHistory(); S.custom = true; updateSceneTrigger(); configure({ spec, draft }); },
@@ -118,8 +231,11 @@ async function boot() {
   });
 
   wireTools(api);
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   loadPreset(schema.presets[0], false);
-  // Repaint cached canvases once IBM Plex Mono / Sans finish loading so canvas labels never stick in fallback
+  applyHashRoute(location.hash, { initial: true });
+  syncNavState();
+  // Repaint cached canvases once fonts finish loading so canvas labels never stick in fallback
   document.fonts?.ready.then(() => {
     hero._ver = (hero._ver || 0) + 1;
     chan._wfVer++;
@@ -128,11 +244,13 @@ async function boot() {
     side._lastKey = "";
     probe._lastDraw = "";
   });
-  const initialHash = location.hash.replace(/^#/, "").toLowerCase();
-  if (["primer", "errata", "data"].includes(initialHash)) setPage(initialHash, false);
-  window.addEventListener("hashchange", () => {
-    const h = location.hash.replace(/^#/, "").toLowerCase();
-    if (["instrument", "primer", "errata", "data"].includes(h)) setPage(h, false);
+  window.addEventListener("popstate", (e) => {
+    if (e.state && e.state.page) {
+      restoreBrowserState(e.state);
+    } else {
+      applyHashRoute(location.hash, { initial: false });
+      syncNavState();
+    }
   });
   connect();
 
@@ -244,6 +362,7 @@ function configure({ spec, analysis, draft = false, keep_selection = true }) {
   if (!draft) setBusy(true, `Computing ${nLabel}…`);
   if (draft) sendDraft(msg);
   else { sendDraft(null); send("configure", msg); }
+  if (!draft) syncNavState();
 }
 
 function select(sel) {
@@ -253,6 +372,7 @@ function select(sel) {
   hero.setSelection(sel); cdp.sel = sel; chan.sel = sel;
   brief?.render(S, { busy: S.busy });
   send("select", sel);
+  syncNavState();
 }
 
 function snapSel(s, loose = false) {
@@ -437,7 +557,10 @@ function explainBlind(m) {
 }
 
 function importSceneJson(spec, analysis) {
-  setPage("instrument");
+  saveOutgoingScroll();
+  _restoringNav = true;
+  applyPageDom("instrument");
+  S.docSection = null;
   pushHistory();
   S.preset = null;
   S.custom = true;
@@ -448,6 +571,8 @@ function importSceneJson(spec, analysis) {
   composer.load(S.spec, S.analysis, null);
   updateSceneTrigger("Imported scene", "JSON");
   configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+  _restoringNav = false;
+  pushNavState(0);
   dataPage?.syncActive();
 }
 
@@ -501,6 +626,7 @@ function setKind(conj) {
   syncSeg('#hero .seg[data-key="conj"]', conj ? "1" : "0");
   cdp.conj = conj;
   updateHero(false);
+  syncNavState();
 }
 
 function setSplit(v) {
@@ -520,6 +646,7 @@ function setLayout(layout) {
   S.view.layout = layout;
   $("#app").dataset.layout = layout;
   syncSeg('.workspace-seg', layout);
+  syncNavState();
 }
 
 function setExpanded(panelId) {
@@ -529,9 +656,9 @@ function setExpanded(panelId) {
   $$(".panel").forEach((p) => p.classList.toggle("expanded", p.id === S.expanded));
 }
 
-function setPage(page, updateHash = true) {
-  if (!["instrument", "primer", "errata", "data"].includes(page)) return;
+function applyPageDom(page) {
   closePopover();
+  if (page !== "instrument" && S.playing) togglePlay();
   S.page = page;
   $("#app").dataset.page = page;
   $("#body").hidden = page !== "instrument";
@@ -544,9 +671,124 @@ function setPage(page, updateHash = true) {
     b.setAttribute("aria-selected", on ? "true" : "false");
   }
   if (page === "data") dataPage?.refresh();
-  if (updateHash) {
-    const next = `#${page}`;
-    if (location.hash !== next) history.replaceState(null, "", next);
+}
+
+function setPage(page, push = true) {
+  if (!["instrument", "primer", "errata", "data"].includes(page)) return;
+  if (page === S.page) return;
+  if (push && !_restoringNav) saveOutgoingScroll();
+  S.docSection = null;
+  applyPageDom(page);
+  const sc = activeScrollEl(page);
+  if (sc && push && !_restoringNav) sc.scrollTop = 0;
+  if (push && !_restoringNav) pushNavState(0);
+}
+
+function applyViewControls(v) {
+  if (!v) return;
+  if (v.layout && v.layout !== S.view.layout) setLayout(v.layout);
+  if (v.mode && v.mode !== S.view.mode) {
+    S.view.mode = v.mode;
+    hero.setMode(v.mode);
+    syncSeg('#hero .seg[data-key="mode"]', v.mode);
+    $("#hero-hud").style.display = v.mode === "3d" ? "" : "none";
+  }
+  if (v.quantity && v.quantity !== S.view.quantity) {
+    S.view.quantity = v.quantity;
+    syncSeg('#hero .seg[data-key="quantity"]', v.quantity);
+    $("#hero-title").textContent = v.quantity === "C" ? "Spectral coherence" : "Spectral correlation";
+  }
+  if (v.tab && v.tab !== S.view.tab) {
+    side.tab = v.tab;
+    S.view.tab = v.tab;
+    syncSeg('#side2 .seg[data-key="tab"]', v.tab);
+    $('#side2 .seg[data-key="sliceq"]').style.visibility = v.tab === "slice" ? "visible" : "hidden";
+  }
+  if (v.conj != null && v.conj !== S.view.conj) {
+    S.view.conj = v.conj;
+    syncSeg('#hero .seg[data-key="conj"]', v.conj ? "1" : "0");
+    cdp.conj = v.conj;
+  }
+}
+
+function restoreBrowserState(st) {
+  _restoringNav = true;
+  try {
+    S.docSection = st.docSection || null;
+    applyViewControls(st.view);
+    if (st.spec && st.analysis) {
+      const specChanged = JSON.stringify(st.spec) !== JSON.stringify(S.spec) ||
+        JSON.stringify(st.analysis) !== JSON.stringify(S.analysis);
+      if (specChanged) {
+        S.preset = schema.presets.find((p) => p.id === st.presetId) || null;
+        S.custom = Boolean(st.custom);
+        S.spec = structuredClone(st.spec);
+        S.analysis = { ...st.analysis };
+        S.sel = null;
+        S.blind = null;
+        side.hos = null;
+        side.hosLoading = true;
+        S.pendingView = { conj: st.view?.conj ?? null, selection: st.sel || null };
+        composer.load(S.spec, S.analysis, S.preset);
+        updateSceneTrigger();
+        configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+      } else {
+        updateHero(false);
+        if (st.sel && (!S.sel || st.sel.alpha !== S.sel.alpha || st.sel.f !== S.sel.f || st.sel.conj !== S.sel.conj)) {
+          select(st.sel);
+        }
+      }
+    }
+    applyPageDom(st.page || "instrument");
+    if (st.page && st.page !== "instrument") {
+      const sc = activeScrollEl(st.page);
+      if (sc) {
+        requestAnimationFrame(() => { sc.scrollTop = st.scrollTop ?? 0; });
+      }
+    }
+  } finally {
+    _restoringNav = false;
+  }
+}
+
+function applyHashRoute(rawHash, { initial = false } = {}) {
+  const clean = String(rawHash || "").replace(/^#/, "");
+  if (!clean) return;
+  const [pathPart, queryPart = ""] = clean.split("?");
+  const segs = pathPart.split("/").filter(Boolean);
+  const page = (segs[0] || "instrument").toLowerCase();
+  if (!["instrument", "primer", "errata", "data"].includes(page)) return;
+
+  _restoringNav = true;
+  try {
+    if (page === "instrument") {
+      const presetId = segs[1]?.toLowerCase();
+      const params = new URLSearchParams(queryPart);
+      const conjParam = params.has("conj") ? params.get("conj") === "1" : undefined;
+      const p = presetId && presetId !== "custom" ? schema.presets.find((x) => x.id === presetId) : null;
+      if (p) {
+        loadPreset(p, !initial, conjParam);
+      } else if (conjParam !== undefined) {
+        setKind(conjParam);
+      }
+      applyViewControls({
+        layout: ["overview", "bifreq", "time"].includes(params.get("layout")) ? params.get("layout") : undefined,
+        tab: ["slice", "hos"].includes(params.get("tab")) ? params.get("tab") : undefined,
+        mode: ["3d", "map"].includes(params.get("mode")) ? params.get("mode") : undefined,
+        quantity: ["C", "S"].includes(params.get("q")) ? params.get("q") : undefined,
+        conj: conjParam,
+      });
+      S.docSection = null;
+      applyPageDom("instrument");
+    } else {
+      S.docSection = segs[1] || null;
+      applyPageDom(page);
+      if (S.docSection) {
+        requestAnimationFrame(() => document.getElementById(S.docSection)?.scrollIntoView({ block: "start" }));
+      }
+    }
+  } finally {
+    _restoringNav = false;
   }
 }
 
@@ -624,7 +866,7 @@ function wireTools(api) {
       const key = seg.dataset.key, v = b.dataset.v;
       seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
       if (key === "mode") api.setMode(v);
-      else if (key === "quantity") { S.view.quantity = v; $("#hero-title").textContent = v === "C" ? "Spectral coherence" : "Spectral correlation"; updateHero(false); }
+      else if (key === "quantity") { S.view.quantity = v; $("#hero-title").textContent = v === "C" ? "Spectral coherence" : "Spectral correlation"; updateHero(false); syncNavState(); }
       else if (key === "conj") setKind(v === "1");
       else if (key === "tab") api.setTab(v);
       else if (key === "sliceq") side.q = v;
@@ -654,7 +896,7 @@ function wireTools(api) {
     b.onclick = () => setPage(b.dataset.page);
   }
   $("#cmd-trigger").onclick = () => cmd.show();
-  $("#reset-scene").onclick = () => S.preset && loadPreset(S.preset, true);
+  $("#reset-scene").onclick = () => S.preset && api.loadPreset(S.preset, true);
   $("#play").onclick = togglePlay;
   $("#stats").onclick = () => showTelemetryPopover($("#stats"), S.snap?.meta, S.liveMeta);
 

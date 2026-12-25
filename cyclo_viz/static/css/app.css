@@ -56,7 +56,7 @@ body {
   overflow: hidden;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
-code, kbd, pre, .val, .telemetry, .kpi-card b, .id-badge, .nav-count, .tab-cnt, .toc-num, .primer-num, .brief-summary, .det-pill, .subtag, .errata-match-info {
+code, kbd, pre, .val, .telemetry, .id-badge, .nav-count, .tab-cnt, .toc-num, .primer-num, .brief-summary, .det-pill, .subtag, .errata-match-info, .ef-cnt, .er-subtag, .er-test-chip {
   font-variant-numeric: tabular-nums;
   font-variant-ligatures: none;
 }
@@ -830,8 +830,8 @@ select option { background: var(--option-bg); color: var(--text); }
 .toc-badge.ok { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .toc-badge.ours { color: var(--theory); border-color: color-mix(in srgb, var(--theory) 35%, transparent); background: color-mix(in srgb, var(--theory) 10%, transparent); }
 
-.doc-main { max-width: 820px; min-width: 0; }
-.doc-main.errata-main { max-width: 940px; }
+.doc-main { max-width: 840px; min-width: 0; }
+.doc-main.errata-main { max-width: 1040px; }
 .doc-hero {
   padding: 26px 28px; border-radius: 16px; border: 1px solid var(--line); margin-bottom: 24px;
   background: linear-gradient(180deg, var(--panel-a), var(--panel-b));
@@ -909,27 +909,14 @@ select option { background: var(--option-bg); color: var(--text); }
 .ref-list strong { color: var(--text); font-weight: 600; }
 .ref-venue { color: var(--text-3); }
 
-/* Errata KPIs, filters & scholarly tables */
-.errata-kpis {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
-  margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line);
-}
-.kpi-card {
-  padding: 12px 14px; border-radius: 11px; border: 1px solid var(--line); background: var(--elev-bg);
-}
-.kpi-card b { display: block; font: 700 22px/1.1 var(--mono); color: var(--text); margin-bottom: 4px; }
-.kpi-card.nc b { color: var(--nc); }
-.kpi-card.fix b { color: var(--accent); }
-.kpi-card.open b { color: var(--theory); }
-.kpi-card span { display: block; font-size: 12px; font-weight: 600; color: var(--text); }
-.kpi-card small { display: block; font-size: 11px; color: var(--text-3); margin-top: 2px; }
-
+/* Errata filters & 3-column publication tables */
 .errata-toolbar {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
   margin-bottom: 18px;
 }
-.errata-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.errata-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .ef-pill {
+  display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--line-2); background: var(--elev-bg); color: var(--text-2);
   border-radius: 99px; padding: 5px 11px; font-size: 12px; font-weight: 500; cursor: pointer;
   transition: color 0.12s, background 0.12s, border-color 0.12s;
@@ -940,54 +927,98 @@ select option { background: var(--option-bg); color: var(--text); }
   border-color: color-mix(in srgb, var(--nc) 50%, transparent);
   background: color-mix(in srgb, var(--nc) 14%, transparent);
 }
-.errata-match-info { font: 11px var(--mono); color: var(--text-3); }
+.ef-cnt {
+  font-size: 10.5px; font-weight: 600; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.ef-pill.on .ef-cnt { color: var(--nc); }
+.errata-match-info { font: 11px var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 .errata-sec {
-  padding: 20px 22px; border-radius: 14px; border: 1px solid var(--line); margin-bottom: 18px;
+  padding: 22px 24px; border-radius: 14px; border: 1px solid var(--line); margin-bottom: 18px;
   background: linear-gradient(180deg, var(--card-a), var(--card-b)); scroll-margin-top: 18px;
 }
 .errata-sec.is-ours { border-color: color-mix(in srgb, var(--theory) 30%, var(--line)); }
 [data-theme="paper"] .errata-sec { box-shadow: 0 1px 4px rgba(20, 24, 36, 0.04); }
-.errata-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.errata-sec h2 { margin: 0; font-size: 17px; letter-spacing: -0.015em; color: var(--text); }
+.errata-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.errata-sec h2 { margin: 0; font-size: 17.5px; letter-spacing: -0.015em; color: var(--text); }
 .sec-pill {
   font: 600 10.5px/1 var(--mono); padding: 4px 9px; border-radius: 99px;
   color: var(--nc); background: color-mix(in srgb, var(--nc) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--nc) 30%, transparent);
+  font-variant-numeric: tabular-nums;
 }
 .sec-pill.ok { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
 .sec-pill.ours { color: var(--theory); background: color-mix(in srgb, var(--theory) 12%, transparent); border-color: color-mix(in srgb, var(--theory) 32%, transparent); }
 
-.errata-lead { margin: 0 0 12px; color: var(--text-2); font-size: 13.5px; line-height: 1.65; }
+.errata-lead { margin: 0 0 14px; color: var(--text-2); font-size: 13.5px; line-height: 1.65; }
 
 .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; margin: 12px 0; }
-.errata-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.6; }
+.errata-table {
+  width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
 .errata-table thead { background: var(--elev-bg); }
 .errata-table th {
-  text-align: left; padding: 8px 10px; font: 600 10px/1 var(--mono); letter-spacing: 0.08em;
+  text-align: left; padding: 9px 14px; font: 600 10.5px/1.2 var(--mono); letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); white-space: nowrap;
 }
 .errata-table td {
-  padding: 10px; vertical-align: top; color: var(--text-2); border-bottom: 1px solid var(--line);
+  padding: 13px 14px; vertical-align: top; color: var(--text-2); border-bottom: 1px solid var(--line);
 }
 .errata-table tbody tr:last-child td { border-bottom: 0; }
-.errata-table tbody tr:hover { background: color-mix(in srgb, var(--elev-bg) 80%, transparent); }
+.errata-table tbody tr:hover { background: color-mix(in srgb, var(--elev-bg) 75%, transparent); }
 .errata-table strong { color: var(--text); font-weight: 600; }
-.errata-table .col-id { white-space: nowrap; width: 64px; }
-.errata-table .col-st { white-space: nowrap; width: 88px; text-align: right; }
-.errata-table .col-held { font-size: 11.5px; max-width: 210px; word-break: break-word; }
+.errata-table .col-id { white-space: nowrap; width: 76px; }
+.errata-table .col-st { white-space: nowrap; width: 110px; text-align: right; }
+
+/* 3-column Errata layout: ID | Source & Discrepancy | Measured Effect & Unbroken Test Pills */
+.er-tbl { table-layout: fixed; min-width: 660px; }
+.er-tbl .er-id-col { width: 78px; white-space: nowrap; }
+.er-tbl .er-find-col { width: 52%; }
+.er-tbl .er-eff-col { width: calc(48% - 78px); }
 
 .id-badge {
-  display: inline-block; font: 600 11px/1 var(--mono); padding: 3px 6px; border-radius: 6px;
+  display: inline-block; font: 600 11px/1.1 var(--mono); padding: 3.5px 6.5px; border-radius: 6px;
   color: var(--text); background: var(--elev-bg); border: 1px solid var(--line-2);
 }
-.status-chip {
-  display: inline-block; font: 600 10px/1 var(--mono); padding: 3px 7px; border-radius: 99px; border: 1px solid transparent;
+.er-subtag {
+  display: block; width: fit-content; margin-top: 5px;
+  font: 600 9.5px/1 var(--mono); letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 2.5px 5.5px; border-radius: 4px; border: 1px solid transparent;
 }
-.status-chip.st-ver { color: var(--nc); background: color-mix(in srgb, var(--nc) 12%, transparent); border-color: color-mix(in srgb, var(--nc) 28%, transparent); }
-.status-chip.st-fix { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
-.status-chip.st-read { color: var(--text-2); background: var(--elev-bg); border-color: var(--line-2); }
-.status-chip.st-open { color: var(--theory); background: color-mix(in srgb, var(--theory) 14%, transparent); border-color: color-mix(in srgb, var(--theory) 38%, transparent); }
+.er-subtag.open {
+  color: var(--theory); background: color-mix(in srgb, var(--theory) 13%, transparent);
+  border-color: color-mix(in srgb, var(--theory) 35%, transparent);
+}
+.er-subtag.read {
+  color: var(--text-3); background: var(--elev-bg); border-color: var(--line);
+}
+
+.er-loc {
+  margin-bottom: 5px; font-size: 12px; line-height: 1.5; color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.er-loc a { font-family: var(--mono); font-size: 11.5px; font-weight: 500; }
+.er-loc code { font-size: 11px; }
+.er-origin {
+  margin-bottom: 4px; font: 600 11px/1.3 var(--mono); letter-spacing: 0.02em; color: var(--theory);
+}
+.er-body { color: var(--text); font-size: 13.5px; line-height: 1.62; }
+.er-effect { color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.er-effect.muted { color: var(--text-3); font-style: italic; }
+.er-tests {
+  display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px;
+}
+.er-test-chip {
+  display: inline-block; white-space: nowrap;
+  font: 500 11px/1.25 var(--mono) !important;
+  color: var(--text-3) !important;
+  background: var(--elev-bg) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 5px !important;
+  padding: 2px 6px !important;
+}
 
 .errata-callout {
   margin: 12px 0; padding: 12px 14px; border-radius: 10px; font-size: 13px; line-height: 1.6;
@@ -1019,6 +1050,7 @@ select option { background: var(--option-bg); color: var(--text); }
 .pillar-card p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
 
 .data-export-bar { display: flex; flex-direction: column; gap: 12px; }
+.data-scene-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 13.5px; color: var(--text); }
 .data-n-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .data-lbl { font: 600 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); }
 .data-size-hint { font: 500 11.5px var(--mono); color: var(--text-3); }
@@ -1103,6 +1135,5 @@ select option { background: var(--option-bg); color: var(--text); }
   .brief-row { flex-wrap: wrap; }
   .doc-shell { grid-template-columns: 1fr; gap: 18px; }
   .doc-toc { position: static; max-height: none; }
-  .errata-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .primer-key, .data-pillars { grid-template-columns: 1fr; }
 }

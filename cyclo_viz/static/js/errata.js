@@ -1,19 +1,16 @@
-// Full-page Adversarial Errata & Credit Ledger — fed live from /api/errata (docs/errata.md).
+// Errata appendix — rendered from /api/errata (docs/errata.md) in a 3-column publication layout.
 import { $, el } from "./util.js";
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-// Safe minimal inline Markdown renderer for docs/errata.md (links, code, bold, italic)
 function mdInline(raw) {
   if (!raw) return "";
   const tokens = [];
   const hold = (html) => { tokens.push(html); return `\u0000${tokens.length - 1}\u0000`; };
   let s = String(raw);
-  // Protect inline code first so *, _, [ inside code are untouched
   s = s.replace(/`([^`]+)`/g, (_, c) => hold(`<code>${esc(c)}</code>`));
-  // Links [label](https://...)
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_, label, url) => {
     const inner = label.replace(/\u0000(\d+)\u0000/g, (__, i) => tokens[+i]);
     const clean = inner.includes("<code>") ? inner : esc(inner);
@@ -25,73 +22,90 @@ function mdInline(raw) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[+i]);
 }
 
-const STATUS_META = {
-  verified: { label: "Verified", cls: "st-ver" },
-  fixed: { label: "Resolved", cls: "st-fix" },
-  read: { label: "Source inspection", cls: "st-read" },
-  open: { label: "Open", cls: "st-open" },
-};
+// Split a verification cell ("`test_a::b`, `test_c`") into discrete unbroken test chips
+function parseTestChips(raw) {
+  if (!raw) return [];
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed === "—" || trimmed === "-") return [];
+  const matches = [...trimmed.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
+  if (matches.length) return matches;
+  return trimmed.split(/\s*,\s*/).map((t) => t.trim()).filter((t) => t && t !== "—");
+}
 
-const FILTERS = [
-  ["all", "All"],
-  ["external", "External"],
-  ["ours", "CycloViz"],
-  ["open", "Open"],
-  ["read", "Source inspection"],
-];
+// Extract trailing (`test_...`) citations from an internal resolution cell so they render as clean chips
+function splitTrailingTests(raw) {
+  if (!raw) return { prose: "", tests: [] };
+  const s = String(raw).trim();
+  const m = s.match(/^(.*?)\s*\(((?:`[^`]+`(?:,\s*)?)+)\)\s*$/);
+  if (!m) return { prose: s, tests: [] };
+  return { prose: m[1].trim(), tests: parseTestChips(m[2]) };
+}
 
-export async function initErrataPage(root) {
+function cleanEffectText(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  if (/^\*\*source (?:only|inspection)\*\*$/i.test(s)) return "Inspected in source; not executed.";
+  return s.replace(/^\*\*source (?:only|inspection)\*\*\s*/i, "Inspected in source ");
+}
+
+export async function initErrataPage(root, { onJumpSection } = {}) {
   let data;
   try {
     const r = await fetch("/api/errata");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     data = await r.json();
   } catch (e) {
-    root.replaceChildren(el("div", { class: "doc-empty" }, `Could not load Errata ledger: ${e.message}`));
+    root.replaceChildren(el("div", { class: "doc-empty" }, `Could not load errata appendix: ${e.message}`));
     return null;
   }
 
+  const sum = data.summary;
   const countEl = $("#errata-count");
-  if (countEl) countEl.textContent = `${data.summary.total_entries}`;
+  if (countEl) countEl.textContent = `${sum.total_entries}`;
 
   const state = { filter: "all", query: "" };
   const searchInput = $("#errata-search");
 
-  const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Audited resources" });
+  const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "References" });
   const tocMap = new Map();
   for (const sec of data.sections) {
     const badge = sec.no_errata
-      ? el("span", { class: "toc-badge ok" }, "✓ 0")
+      ? el("span", { class: "toc-badge ok" }, "0")
       : el("span", { class: `toc-badge${sec.kind === "ours" ? " ours" : ""}` }, `${sec.rows.length}`);
+    const targetId = `er-${sec.id}`;
     const btn = el("button", {
-      type: "button", class: "toc-link errata-toc-link", "data-target": `er-${sec.id}`,
-      onclick: () => document.getElementById(`er-${sec.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      type: "button", class: "toc-link errata-toc-link", "data-target": targetId,
+      onclick: () => {
+        if (onJumpSection) onJumpSection(targetId);
+        else document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      },
     }, el("span", { class: "toc-lbl" }, sec.short), badge);
     tocMap.set(sec.id, btn);
     tocNav.append(btn);
   }
 
-  const filterBar = el("div", { class: "errata-filters", role: "tablist", "aria-label": "Filter errata" });
+  const oursTotal = sum.total_entries - sum.external_errata;
+  const FILTERS = [
+    ["all", "All", sum.total_entries],
+    ["external", "External", sum.external_errata],
+    ["ours", "CycloViz", oursTotal],
+    ["open", "Open", sum.open_items],
+    ["read", "Source only", sum.read_only],
+  ];
+
+  const filterBar = el("div", { class: "errata-filters", role: "tablist", "aria-label": "Filter entries" });
   const filterBtns = {};
-  for (const [id, label] of FILTERS) {
+  for (const [id, label, cnt] of FILTERS) {
     const b = el("button", {
       type: "button", class: `ef-pill${id === "all" ? " on" : ""}`,
       onclick: () => { state.filter = id; syncFilters(); renderSections(); },
-    }, label);
+    }, label, el("span", { class: "ef-cnt" }, `${cnt}`));
     filterBtns[id] = b;
     filterBar.append(b);
   }
   const syncFilters = () => {
     for (const [id, b] of Object.entries(filterBtns)) b.classList.toggle("on", state.filter === id);
   };
-
-  const sum = data.summary;
-  const kpis = el("div", { class: "errata-kpis" },
-    el("div", { class: "kpi-card" }, el("b", {}, `${sum.external_resources}`), el("span", {}, "References"), el("small", {}, `${sum.no_errata_resources} with zero errata`)),
-    el("div", { class: "kpi-card nc" }, el("b", {}, `${sum.external_errata}`), el("span", {}, "External errata"), el("small", {}, "Commit & SHA-256 pinned")),
-    el("div", { class: "kpi-card fix" }, el("b", {}, `${sum.ours_fixed}`), el("span", {}, "Resolved in cyclo"), el("small", {}, "Regression-tested")),
-    el("div", { class: "kpi-card open" }, el("b", {}, `${sum.open_items}`), el("span", {}, "Open"), el("small", {}, "Closed-source or offline")),
-  );
 
   const listWrap = el("div", { class: "errata-sections" });
   const matchCount = el("div", { class: "errata-match-info" });
@@ -108,6 +122,69 @@ export async function initErrataPage(root) {
   }
 
   let io = null;
+
+  function renderRow(sec, row) {
+    const isOurs = sec.kind === "ours";
+    const cols = sec.columns.map((c) => c.toLowerCase());
+    const tr = el("tr", { class: `er-row row-${row.status}` });
+
+    // Column 1: ID + optional exception tag (only for "open" or "read" — never repeat "Verified")
+    const tdId = el("td", { class: "er-id-col" }, el("span", { class: "id-badge" }, row.id));
+    if (row.status === "open") {
+      tdId.append(el("span", { class: "er-subtag open" }, "open"));
+    } else if (row.status === "read") {
+      tdId.append(el("span", { class: "er-subtag read" }, "source"));
+    }
+
+    // Column 2: Source location / context header + discrepancy prose
+    const tdFind = el("td", { class: "er-find-col" });
+    // Column 3: Measured effect / resolution + unbroken verification test pills
+    const tdEff = el("td", { class: "er-eff-col" });
+
+    if (isOurs) {
+      const [ctxRaw, findRaw, resRaw] = row.cells;
+      if (ctxRaw && ctxRaw !== "—") {
+        tdFind.append(el("div", { class: "er-origin", html: mdInline(ctxRaw) }));
+      }
+      tdFind.append(el("div", { class: "er-body", html: mdInline(findRaw || "") }));
+
+      const { prose, tests } = splitTrailingTests(resRaw || "");
+      if (prose && prose !== "—") {
+        tdEff.append(el("div", { class: "er-effect", html: mdInline(prose) }));
+      } else {
+        tdEff.append(el("div", { class: "er-effect muted" }, "Pending online capture check."));
+      }
+      if (tests.length) {
+        tdEff.append(el("div", { class: "er-tests" }, ...tests.map((t) => el("code", { class: "er-test-chip" }, t))));
+      }
+    } else {
+      const hasLoc = cols[1] === "where" || cols[1] === "location";
+      const locRaw = hasLoc ? row.cells[1] : "";
+      const findRaw = hasLoc ? row.cells[2] : row.cells[1];
+      const effRaw = hasLoc ? row.cells[3] : row.cells[2];
+      const verRaw = hasLoc ? row.cells[4] : row.cells[3];
+
+      if (locRaw && locRaw !== "—") {
+        tdFind.append(el("div", { class: "er-loc", html: mdInline(locRaw) }));
+      }
+      tdFind.append(el("div", { class: "er-body", html: mdInline(findRaw || "") }));
+
+      const effClean = cleanEffectText(effRaw);
+      if (effClean) {
+        tdEff.append(el("div", {
+          class: `er-effect${row.status === "read" && effClean.startsWith("Inspected") ? " muted" : ""}`,
+          html: mdInline(effClean),
+        }));
+      }
+      const chips = parseTestChips(verRaw);
+      if (chips.length) {
+        tdEff.append(el("div", { class: "er-tests" }, ...chips.map((t) => el("code", { class: "er-test-chip" }, t))));
+      }
+    }
+
+    tr.append(tdId, tdFind, tdEff);
+    return tr;
+  }
 
   function renderSections() {
     const frag = document.createDocumentFragment();
@@ -128,9 +205,9 @@ export async function initErrataPage(root) {
       shownRows += filteredRows.length;
 
       const secBadge = sec.no_errata
-        ? el("span", { class: "sec-pill ok" }, "No discrepancies")
+        ? el("span", { class: "sec-pill ok" }, "0 discrepancies")
         : el("span", { class: `sec-pill${sec.kind === "ours" ? " ours" : ""}` },
-            sec.kind === "ours" ? `${filteredRows.length} entries` : `${filteredRows.length} entr${filteredRows.length === 1 ? "y" : "ies"}`);
+            `${filteredRows.length} ${filteredRows.length === 1 ? "entry" : "entries"}`);
 
       const art = el("article", { class: `errata-sec${sec.kind === "ours" ? " is-ours" : ""}`, id: `er-${sec.id}` },
         el("div", { class: "errata-sec-head" },
@@ -142,31 +219,13 @@ export async function initErrataPage(root) {
 
       if (filteredRows.length) {
         const isOurs = sec.kind === "ours";
-        const table = el("table", { class: `errata-table${isOurs ? " ours-tbl" : ""}` });
+        const table = el("table", { class: `errata-table er-tbl${isOurs ? " ours-tbl" : ""}` });
         const thead = el("thead", {}, el("tr", {},
-          ...sec.columns.map((c) => el("th", {}, c)),
-          el("th", { class: "col-st" }, "status"),
+          el("th", { class: "er-id-col" }, "ID"),
+          el("th", { class: "er-find-col" }, isOurs ? "Context & defect" : "Source & discrepancy"),
+          el("th", { class: "er-eff-col" }, isOurs ? "Resolution & test" : "Measured effect & test"),
         ));
-        const tbody = el("tbody");
-        for (const row of filteredRows) {
-          const st = STATUS_META[row.status] || STATUS_META.verified;
-          const tr = el("tr", { class: `row-${row.status}` });
-          row.cells.forEach((cell, ci) => {
-            const td = el("td", { "data-col": sec.columns[ci] || "" });
-            if (!isOurs && ci === 0) {
-              td.className = "col-id";
-              td.append(el("span", { class: "id-badge" }, cell));
-            } else if (["held by", "verification"].includes(sec.columns[ci]?.toLowerCase())) {
-              td.className = "col-held";
-              td.innerHTML = mdInline(cell);
-            } else {
-              td.innerHTML = mdInline(cell);
-            }
-            tr.append(td);
-          });
-          tr.append(el("td", { class: "col-st" }, el("span", { class: `status-chip ${st.cls}` }, st.label)));
-          tbody.append(tr);
-        }
+        const tbody = el("tbody", {}, ...filteredRows.map((row) => renderRow(sec, row)));
         table.append(thead, tbody);
         art.append(el("div", { class: "table-scroll" }, table));
       }
@@ -190,12 +249,12 @@ export async function initErrataPage(root) {
     }
 
     if (!shownSecs) {
-      frag.append(el("div", { class: "doc-empty" }, "No errata entries match the current filter."));
+      frag.append(el("div", { class: "doc-empty" }, "No entries match the current filter."));
     }
     listWrap.replaceChildren(frag);
     matchCount.textContent = state.filter === "all" && !state.query.trim()
-      ? `${sum.total_entries} entries · ${data.sections.length} sections · docs/errata.md`
-      : `${shownRows} entr${shownRows === 1 ? "y" : "ies"} in ${shownSecs} section${shownSecs === 1 ? "" : "s"}`;
+      ? `${sum.total_entries} entries · ${data.sections.length} sections`
+      : `${shownRows} of ${sum.total_entries} entries`;
 
     io?.disconnect();
     io = new IntersectionObserver((entries) => {
@@ -221,7 +280,6 @@ export async function initErrataPage(root) {
     el("header", { class: "doc-hero" },
       el("h1", {}, data.title),
       ...data.intro.map((p) => el("p", { class: "doc-lead", html: mdInline(p) })),
-      kpis,
     ),
     el("div", { class: "errata-toolbar" }, filterBar, matchCount),
     listWrap,

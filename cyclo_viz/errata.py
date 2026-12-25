@@ -19,8 +19,9 @@ _SHORT_NAMES = {
     "Da Costa": "Da Costa (1996)",
     "MathWorks": "MathWorks · P25",
     "Spooner": "Spooner · CSP Blog",
-    "Ours": "CycloViz (internal)",
-    "Internal errata": "CycloViz (internal)",
+    "Ours": "CycloViz (cyclo)",
+    "Internal errata": "CycloViz (cyclo)",
+    "CycloViz": "CycloViz (cyclo)",
 }
 
 
@@ -66,7 +67,7 @@ def _classify_row(cells: list[str], kind: str) -> str:
     joined = " ".join(cells).lower()
     if "**open" in joined:
         return "open"
-    if "**read**" in joined or "**source inspection**" in joined:
+    if "**read**" in joined or "**source inspection**" in joined or "**source only**" in joined:
         return "read"
     return "fixed" if kind == "ours" else "verified"
 
@@ -97,7 +98,7 @@ def _parse_blocks(lines: list[str], kind: str) -> dict:
                 if len(cells) < len(columns):
                     cells += [""] * (len(columns) - len(cells))
                 status = _classify_row(cells, kind)
-                row_id = cells[0] if kind == "external" and columns and columns[0].lower() == "id" else f"CY-{len(rows) + 1}"
+                row_id = cells[0] if kind == "external" and columns and columns[0].lower() == "id" else f"CY-{len(rows) + 1:02d}"
                 rows.append({"id": row_id, "cells": cells[: len(columns)], "status": status})
                 i += 1
             seen_table = True
@@ -145,7 +146,7 @@ def _parse_blocks(lines: list[str], kind: str) -> dict:
 def _load_cached(path_str: str, mtime_ns: int) -> dict:
     text = Path(path_str).read_text(encoding="utf-8")
     lines = text.splitlines()
-    title = "Technical appendix: estimator errata and theoretical motivation"
+    title = "Estimator errata and discrete-time calibration"
     intro_lines: list[str] = []
     raw_sections: list[tuple[str, list[str]]] = []
 
@@ -170,7 +171,7 @@ def _load_cached(path_str: str, mtime_ns: int) -> dict:
     intro = [p.strip().replace("\n", " ") for p in "\n".join(intro_lines).split("\n\n") if p.strip()]
     sections = []
     for sec_title, sec_lines in raw_sections:
-        kind = "ours" if sec_title.startswith(("Ours", "Internal errata")) else "external"
+        kind = "ours" if sec_title.startswith(("Ours", "Internal errata", "CycloViz")) else "external"
         parsed = _parse_blocks(sec_lines, kind)
         no_errata = kind == "external" and not parsed["rows"]
         sections.append({

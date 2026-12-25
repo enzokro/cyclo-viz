@@ -125,17 +125,16 @@ def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
         "annotations": [],
     }
     citation = (
-        f"CycloViz Signal Package — {safe}\n"
+        f"CycloViz Signal Archive — {safe}\n"
         f"Generated:   {now_iso}\n"
-        f"Format:      SigMF v1.2.0 (cf32_le, 1 channel, {n_samples} complex64 samples, fs = 1 normalized)\n"
+        f"Format:      SigMF v1.2.0 (cf32_le, 1 channel, {n_samples} complex64 samples, fs = 1)\n"
         f"Data SHA512: {sha512}\n"
         + (f"Spec SHA256: {spec_sha256}\n" if spec_sha256 else "")
-        + "\nVerify integrity:\n"
+        + "\nVerify data file:\n"
         f"  shasum -a 512 {safe}.sigmf-data\n\n"
-        "Provenance & Attribution:\n"
-        "  Synthesised deterministically from absolute sample index n0 = 0 using cyclo's\n"
-        "  counter-based PRNG and closed-form cyclostationary signal models (MIT License).\n"
-        "  See https://cycloviz.app/#data and https://cycloviz.app/#errata for conventions.\n"
+        "Notes:\n"
+        "  Rendered from sample index n0 = 0 with cyclo (MIT License).\n"
+        "  See https://cycloviz.app/#data and https://cycloviz.app/#errata for signal conventions.\n"
     )
     buf = _io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:

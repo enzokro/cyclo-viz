@@ -158,44 +158,44 @@ export function initPopovers() {
 const PRIMER = [
   {
     n: "01", id: "p-stationary", short: "Stationary",
-    title: "Stationary: frequencies that ignore each other",
-    body: "A wide-sense stationary signal has statistics that do not change in time. In frequency, its components at distinct frequencies are <em>uncorrelated</em>: at second order, all there is to know is the power at each frequency — the PSD.",
+    title: "Stationary signals: uncorrelated frequencies",
+    body: "A wide-sense stationary process has second-order statistics that do not vary in time. In the frequency domain, distinct spectral components are <em>uncorrelated</em>, so the power spectral density S<sub>x</sub>(f) tells the entire second-order story.",
     eq: String.raw`\mathbb{E}\{X(f_1)X^{*}(f_2)\}=S_x(f_1)\,\delta(f_1-f_2)`,
     try: { preset: "noise", label: "Stationary noise" },
   },
   {
     n: "02", id: "p-cyclostationary", short: "Cyclostationary",
-    title: "Cyclostationary: frequencies that move together",
-    body: "Man-made and rotating systems have clocks — symbol rates, carriers, chip rates, shaft speeds. Their statistics repeat, correlating spectral components separated by discrete <em>cycle frequencies</em> α. Setting α = 0 recovers the PSD.",
+    title: "Cyclostationary signals: correlated frequency pairs",
+    body: "Modulated waveforms and rotating machines carry periodic clocks: symbol rates, carriers, chip rates, shaft speeds. Their statistics repeat periodically, correlating spectral components separated by discrete <em>cycle frequencies</em> α. At α = 0 the spectral correlation reduces to the PSD.",
     eq: String.raw`S_x^{\alpha}(f)=\lim_{\Delta f\to0}\lim_{\Delta t\to\infty}\Delta f\,\big\langle X_{\Delta f}(t,f+\tfrac{\alpha}{2})\,X^{*}_{\Delta f}(t,f-\tfrac{\alpha}{2})\big\rangle_{\Delta t}`,
     try: { preset: "bpsk", label: "BPSK" },
   },
   {
     n: "03", id: "p-gardner", short: "Frequency-shift view",
-    title: "Gardner's frequency-shift picture",
-    body: "Shift one copy of the signal down by α/2 and another up by α/2. The components at f + α/2 and f − α/2 now sit together at f, and their ordinary cross-spectrum is the spectral correlation. Normalised by the two PSDs, it becomes the spectral coherence — a complex correlation coefficient in [0, 1].",
+    title: "Frequency-shift interpretation",
+    body: "Shift one copy of x(t) down by α/2 and another up by α/2. The components originally at f + α/2 and f − α/2 now sit together at f, and their ordinary cross-spectrum is S<sub>x</sub><sup>α</sup>(f). Dividing by the geometric mean of the two PSDs gives the spectral coherence C<sub>x</sub><sup>α</sup>(f), bounded in magnitude by 1.",
     eq: String.raw`u=x\,e^{-i\pi\alpha t},\;v=x\,e^{+i\pi\alpha t}:\quad S_x^{\alpha}(f)=S_{uv}(f),\quad C_x^{\alpha}(f)=\frac{S_x^{\alpha}(f)}{\sqrt{S_x^{0}(f+\frac{\alpha}{2})S_x^{0}(f-\frac{\alpha}{2})}}`,
     try: { preset: "rolloff", label: "Excess bandwidth" },
   },
   {
     n: "04", id: "p-moments", short: "Time-varying moments",
-    title: "The same thing in time: moments that oscillate",
-    body: "Order one is the mean; order two is the autocorrelation. For a cyclostationary signal both oscillate periodically in time, and their Fourier coefficients are the cyclic moments. Cyclic autocorrelation and spectral correlation form a Fourier pair — the cyclic Wiener relation.",
+    title: "Periodic moments in the time domain",
+    body: "For a cyclostationary signal, both the mean m<sub>x</sub>(t) and the autocorrelation R<sub>x</sub>(t, τ) are periodic (or almost periodic) in t. Their Fourier series coefficients are the cyclic mean M<sub>x</sub><sup>β</sup> and cyclic autocorrelation R<sub>x</sub><sup>α</sup>(τ), and R<sub>x</sub><sup>α</sup>(τ) transforms over τ into S<sub>x</sub><sup>α</sup>(f).",
     eq: String.raw`m_x(t)=\sum_{\beta}M_x^{\beta}e^{i2\pi\beta t},\qquad R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)e^{i2\pi\alpha t},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)e^{-i2\pi f\tau}d\tau`,
     try: { preset: "rect", layout: "time", label: "Rectangular pulses (Time)" },
   },
   {
     n: "05", id: "p-conjugate", short: "Conjugate features",
-    title: "Conjugate features",
-    body: "Pair X(f + α/2) with X(α/2 − f) without conjugation and you get the conjugate spectral correlation. It vanishes for circular constellations (E{a²} = 0: QPSK, QAM) and appears for improper ones (BPSK, ASK, AM) — or whenever receiver I/Q imbalance leaks the image.",
+    title: "Conjugate spectral correlation",
+    body: "Correlating X(f + α/2) with X(α/2 − f) without conjugating the second factor measures the conjugate spectral correlation. Circular constellations (E{a²} = 0, such as QPSK and QAM) produce none; improper signals (BPSK, ASK, AM, MSK, GMSK) and receivers with I/Q imbalance produce features near 2f₀ + k/T₀ (or k/T₀ for baseband image leakage).",
     eq: String.raw`S_{x^{*}}^{\alpha}(f)=\lim\,\Delta f\,\big\langle X(t,f+\tfrac{\alpha}{2})\,X(t,\tfrac{\alpha}{2}-f)\big\rangle,\qquad \alpha\approx 2f_0+k/T_0`,
     try: { preset: "bpsk", conj: true, label: "Conjugate BPSK" },
     try2: { preset: "iq", conj: true, label: "I/Q imbalance" },
   },
   {
     n: "06", id: "p-fot", short: "Fraction of time",
-    title: "Two languages for expectation",
-    body: "The stochastic view averages over an ensemble; Gardner's <em>fraction-of-time</em> view works on a single infinite time series and defines expectation as sine-wave extraction. Every signal here is literally one infinite function of absolute time, and the estimators average along it.",
+    title: "Ensemble vs. fraction-of-time expectation",
+    body: "Stochastic models define expectation across an ensemble of realisations; Gardner's <em>fraction-of-time</em> framework works on a single infinite record and defines cyclic expectation as sine-wave extraction. Every source in CycloViz is evaluated as a single function of sample time, and the estimators average along it.",
     eq: String.raw`\hat{\mathbb{E}}^{\{\alpha\}}\{z(t)\}=\sum_{\alpha}\big\langle z(u)\,e^{-i2\pi\alpha u}\big\rangle_u\,e^{i2\pi\alpha t}`,
     try: { preset: "cochannel", label: "Two signals, one band" },
   },
@@ -248,7 +248,7 @@ const REFS = [
   ["C. M. Spooner", "The Cyclostationary Signal Processing Blog", "cyclostationary.blog"],
 ];
 
-export function initPrimerPage(root, { onLaunch }) {
+export function initPrimerPage(root, { onLaunch, onJumpSection }) {
   const tocLinks = [];
   const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Primer chapters" });
   const sections = [];
@@ -256,7 +256,10 @@ export function initPrimerPage(root, { onLaunch }) {
   for (const ch of PRIMER) {
     const link = el("button", {
       type: "button", class: "toc-link", "data-target": ch.id,
-      onclick: () => document.getElementById(ch.id)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      onclick: () => {
+        if (onJumpSection) onJumpSection(ch.id);
+        else document.getElementById(ch.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      },
     }, el("span", { class: "toc-num" }, ch.n), el("span", {}, ch.short));
     tocLinks.push(link);
     tocNav.append(link);
@@ -287,8 +290,11 @@ export function initPrimerPage(root, { onLaunch }) {
 
   const refLink = el("button", {
     type: "button", class: "toc-link", "data-target": "p-refs",
-    onclick: () => document.getElementById("p-refs")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-  }, el("span", { class: "toc-num" }, "→"), el("span", {}, "Further reading"));
+    onclick: () => {
+      if (onJumpSection) onJumpSection("p-refs");
+      else document.getElementById("p-refs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+  }, el("span", { class: "toc-num" }, "→"), el("span", {}, "References"));
   tocLinks.push(refLink);
   tocNav.append(refLink);
 
@@ -305,13 +311,13 @@ export function initPrimerPage(root, { onLaunch }) {
 
   const mainCol = el("div", { class: "doc-main" },
     el("header", { class: "doc-hero" },
-      el("h1", {}, "Cyclostationarity, briefly"),
-      el("p", { class: "doc-lead" }, "Correlation between frequencies — and what follows from it. Each section links directly to the corresponding scene in the instrument."),
+      el("h1", {}, "Cyclostationary signal analysis"),
+      el("p", { class: "doc-lead" }, "Spectral correlation, time-varying moments, higher-order cumulants, and channel effects. Each section opens its corresponding signal directly in the instrument."),
       keyGrid,
     ),
     ...sections,
     el("article", { class: "primer-sec refs-sec", id: "p-refs" },
-      el("div", { class: "primer-sec-head" }, el("span", { class: "primer-num" }, "→"), el("h2", {}, "Further reading")),
+      el("div", { class: "primer-sec-head" }, el("span", { class: "primer-num" }, "→"), el("h2", {}, "References")),
       refList,
     ),
   );
