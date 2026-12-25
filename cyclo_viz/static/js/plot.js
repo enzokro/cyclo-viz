@@ -2,8 +2,8 @@
 import { T } from "./theme.js";
 import { fitCanvas, ticks } from "./util.js";
 
-export const MONO = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace';
-export const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
+export const MONO = '"IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace';
+export const SANS = '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 export class Axes {
   constructor(canvas, margin = { l: 40, r: 12, t: 10, b: 24 }) {
@@ -30,7 +30,7 @@ export class Axes {
 
   axes({ xt, yt, xfmt = (v) => `${v}`, yfmt = (v) => `${v}`, grid = true, xlabel, ylabel } = {}) {
     const ctx = this.ctx, R = this.R;
-    ctx.font = `10px ${MONO}`;
+    ctx.font = `500 10.5px ${MONO}`;
     ctx.lineWidth = 1;
     xt = xt || ticks(this.x[0], this.x[1], Math.max(3, Math.round(R.w / 70)));
     yt = yt || ticks(this.y[0], this.y[1], Math.max(2, Math.round(R.h / 34)));
@@ -43,13 +43,13 @@ export class Axes {
     }
     ctx.strokeStyle = T.axis;
     ctx.beginPath(); ctx.moveTo(R.x + 0.5, R.y); ctx.lineTo(R.x + 0.5, R.y + R.h); ctx.lineTo(R.x + R.w, R.y + R.h + 0.5); ctx.stroke();
-    ctx.fillStyle = T.ink3;
+    ctx.fillStyle = T.ink2;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    for (const v of xt) ctx.fillText(xfmt(v), this.X(v), R.y + R.h + 5);
+    for (const v of xt) ctx.fillText(xfmt(v), Math.round(this.X(v)), Math.round(R.y + R.h + 5));
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (const v of yt) ctx.fillText(yfmt(v), R.x - 6, this.Y(v));
-    if (xlabel) { ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillStyle = T.ink2; ctx.fillText(xlabel, R.x + R.w, R.y + R.h + 15); }
-    if (ylabel) { ctx.save(); ctx.translate(11, R.y + R.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = T.ink2; ctx.fillText(ylabel, 0, 0); ctx.restore(); }
+    for (const v of yt) ctx.fillText(yfmt(v), Math.round(R.x - 6), Math.round(this.Y(v)));
+    if (xlabel) { ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillStyle = T.ink; ctx.fillText(xlabel, Math.round(R.x + R.w), Math.round(R.y + R.h + 15)); }
+    if (ylabel) { ctx.save(); ctx.translate(11, Math.round(R.y + R.h / 2)); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = T.ink; ctx.fillText(ylabel, 0, 0); ctx.restore(); }
   }
 
   clip(fn) {

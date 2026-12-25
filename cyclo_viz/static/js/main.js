@@ -126,6 +126,15 @@ async function boot() {
 
   wireTools(api);
   loadPreset(schema.presets[0], false);
+  // Repaint cached canvases once IBM Plex Mono / Sans finish loading so canvas labels never stick in fallback
+  document.fonts?.ready.then(() => {
+    hero._ver = (hero._ver || 0) + 1;
+    chan._wfVer++;
+    chan._psdVer++;
+    cdp._ver = (cdp._ver || 0) + 1;
+    side._lastKey = "";
+    probe._lastDraw = "";
+  });
   const initialHash = location.hash.replace(/^#/, "").toLowerCase();
   if (["primer", "errata", "data"].includes(initialHash)) setPage(initialHash, false);
   window.addEventListener("hashchange", () => {

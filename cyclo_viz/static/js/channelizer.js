@@ -124,9 +124,9 @@ export class Channelizer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     ctx.clearRect(0, 0, r.width, r.height);
     const X = (f) => M.l + (f + 0.5) * w;
-    ctx.font = `10px ${MONO}`; ctx.fillStyle = T.ink3; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    for (const f of ticks(-0.5, 0.5, 8)) ctx.fillText(f.toFixed(2).replace(/0$/, ""), X(f), h + 5);
-    ctx.save(); ctx.translate(13, h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("time →", 0, 0); ctx.restore();
+    ctx.font = `500 10.5px ${MONO}`; ctx.fillStyle = T.ink2; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (const f of ticks(-0.5, 0.5, 8)) ctx.fillText(f.toFixed(2).replace(/0$/, ""), Math.round(X(f)), Math.round(h + 5));
+    ctx.save(); ctx.translate(13, Math.round(h / 2)); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("time →", 0, 0); ctx.restore();
     this._markers(ctx, X, 0, h);
   }
 

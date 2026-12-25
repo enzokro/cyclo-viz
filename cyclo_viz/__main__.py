@@ -11,7 +11,7 @@ def main():
         from . import server
     except ImportError as e:              # the toolbox needs only torch; the visualizer's server needs more
         raise SystemExit(f"the visualizer needs its web server: pip install 'cyclo-viz[viz]' ({e.name} is missing)")
-    ap = argparse.ArgumentParser(description="cyclo · a living visualizer of cyclostationary signals")
+    ap = argparse.ArgumentParser(description="CycloViz · a living visualizer of cyclostationary signals")
     ap.add_argument("--host", default=os.environ.get("CYCLO_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("CYCLO_PORT", "8777")))
     ap.add_argument("--device", default=os.environ.get("CYCLO_DEVICE", "auto"),

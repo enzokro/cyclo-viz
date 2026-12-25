@@ -435,17 +435,17 @@ export class Hero {
       const px = (q[0] * 0.5 + 0.5) * r.width, py = (0.5 - q[1] * 0.5) * r.height;
       return px < 22 || px > r.width - 22 || py < 12 || py > r.height - 12 ? null : [px, py];
     };
-    ctx.font = `10.5px ${MONO}`;
+    ctx.font = `500 11px ${MONO}`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const f of [-0.4, -0.2, 0, 0.2, 0.4]) {
       const s = proj(f * 2, 0, 1.09);
-      if (s) haloText(ctx, f.toFixed(1), s[0], s[1], T.ink3);
+      if (s) haloText(ctx, f.toFixed(1), s[0], s[1], T.ink2);
     }
     const sF = proj(0, 0, 1.24);
-    if (sF) haloText(ctx, "f  (cycles/sample)", sF[0], sF[1], T.ink2);
+    if (sF) haloText(ctx, "f  (cycles/sample)", sF[0], sF[1], T.ink);
     for (const a of ticks(v.lo, v.hi, 5)) {
       const s = proj(-1.1, 0, (0.5 - this._uvyOf(a)) * 2);
-      if (s) haloText(ctx, fmtTick(a), s[0], s[1], T.ink3);
+      if (s) haloText(ctx, fmtTick(a), s[0], s[1], T.ink2);
     }
     const sA = proj(-1.12, 0, -1.2) || proj(-1.3, 0, 0);
     if (sA) {
@@ -457,7 +457,7 @@ export class Hero {
       const uy = this._uvyOf(this.sel.alpha), ux = this.sel.f + 0.5;
       if (uy >= 0 && uy <= 1) {
         const s = proj((ux - 0.5) * 2, this.valueAt(ux, uy) * H + 0.26, (0.5 - uy) * 2);
-        if (s) { ctx.font = `600 11px ${MONO}`; haloText(ctx, `α ${fmtA(this.sel.alpha)}`, s[0], s[1] - 8, T.detect); }
+        if (s) { ctx.font = `600 11.5px ${MONO}`; haloText(ctx, `α ${fmtA(this.sel.alpha)}`, s[0], s[1] - 8, T.detect); }
       }
     }
   }

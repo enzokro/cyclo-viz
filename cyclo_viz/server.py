@@ -45,7 +45,7 @@ class _CachedStatic(StaticFiles):
         return resp
 
 
-app = FastAPI(title="cyclo · viz")
+app = FastAPI(title="CycloViz")
 app.mount("/static", _CachedStatic(directory=STATIC), name="static")
 # All GPU/MPS work — computing *and* moving results off the accelerator — happens on one thread:
 # MPS/CUDA do not tolerate tensors being touched from several threads. HOS runs 100% on CPU on

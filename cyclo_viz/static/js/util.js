@@ -27,15 +27,15 @@ export function debounce(fn, ms) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
-// Canvas sized to its CSS box at device-pixel resolution. Returns the 2D context (or null for GL).
+// Canvas sized to its CSS box at true device-pixel resolution. Returns the 2D context (or null for GL).
 export function fitCanvas(canvas, ctxType = "2d") {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const r = canvas.getBoundingClientRect();
   const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   if (ctxType !== "2d") return null;
   const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(w / Math.max(1, r.width), 0, 0, h / Math.max(1, r.height), 0, 0);
   return ctx;
 }
 
@@ -67,11 +67,12 @@ export function fmt(x, digits = 3) {
 export const fmtF = (x) => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(4);
 export const fmtA = (x) => (x < 0 ? "−" : "") + Math.abs(x).toFixed(Math.abs(x) < 0.01 ? 5 : 4);
 
-// Draw text with a soft background halo so it reads over any data.
+// Draw text snapped to integer pixels with a crisp halo so it reads sharply over any data.
 export function haloText(ctx, text, x, y, color = T.ink, halo = T.halo) {
-  ctx.lineWidth = 3; ctx.strokeStyle = halo; ctx.lineJoin = "round";
-  ctx.strokeText(text, x, y);
-  ctx.fillStyle = color; ctx.fillText(text, x, y);
+  const rx = Math.round(x), ry = Math.round(y);
+  ctx.lineWidth = 2.4; ctx.strokeStyle = halo; ctx.lineJoin = "round";
+  ctx.strokeText(text, rx, ry);
+  ctx.fillStyle = color; ctx.fillText(text, rx, ry);
 }
 
 export const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
