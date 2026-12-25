@@ -27,17 +27,17 @@ function mdInline(raw) {
 
 const STATUS_META = {
   verified: { label: "Verified", cls: "st-ver" },
-  fixed: { label: "Fixed", cls: "st-fix" },
-  read: { label: "Source read", cls: "st-read" },
+  fixed: { label: "Resolved", cls: "st-fix" },
+  read: { label: "Source inspection", cls: "st-read" },
   open: { label: "Open", cls: "st-open" },
 };
 
 const FILTERS = [
   ["all", "All"],
   ["external", "External"],
-  ["ours", "Ours"],
+  ["ours", "CycloViz"],
   ["open", "Open"],
-  ["read", "Read-only"],
+  ["read", "Source inspection"],
 ];
 
 export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
@@ -87,9 +87,9 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
 
   const sum = data.summary;
   const kpis = el("div", { class: "errata-kpis" },
-    el("div", { class: "kpi-card" }, el("b", {}, `${sum.external_resources}`), el("span", {}, "Resources"), el("small", {}, `${sum.no_errata_resources} with zero errata`)),
-    el("div", { class: "kpi-card nc" }, el("b", {}, `${sum.external_errata}`), el("span", {}, "External findings"), el("small", {}, "Commit & SHA-256 pinned")),
-    el("div", { class: "kpi-card fix" }, el("b", {}, `${sum.ours_fixed}`), el("span", {}, "Fixed in cyclo"), el("small", {}, "Held by regression tests")),
+    el("div", { class: "kpi-card" }, el("b", {}, `${sum.external_resources}`), el("span", {}, "References"), el("small", {}, `${sum.no_errata_resources} with zero errata`)),
+    el("div", { class: "kpi-card nc" }, el("b", {}, `${sum.external_errata}`), el("span", {}, "External errata"), el("small", {}, "Commit & SHA-256 pinned")),
+    el("div", { class: "kpi-card fix" }, el("b", {}, `${sum.ours_fixed}`), el("span", {}, "Resolved in cyclo"), el("small", {}, "Regression-tested")),
     el("div", { class: "kpi-card open" }, el("b", {}, `${sum.open_items}`), el("span", {}, "Open"), el("small", {}, "Closed-source or offline")),
   );
 
@@ -128,9 +128,9 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
       shownRows += filteredRows.length;
 
       const secBadge = sec.no_errata
-        ? el("span", { class: "sec-pill ok" }, "No errata found")
+        ? el("span", { class: "sec-pill ok" }, "No discrepancies")
         : el("span", { class: `sec-pill${sec.kind === "ours" ? " ours" : ""}` },
-            sec.kind === "ours" ? `${filteredRows.length} entries` : `${filteredRows.length} finding${filteredRows.length === 1 ? "" : "s"}`);
+            sec.kind === "ours" ? `${filteredRows.length} entries` : `${filteredRows.length} entr${filteredRows.length === 1 ? "y" : "ies"}`);
 
       const art = el("article", { class: `errata-sec${sec.kind === "ours" ? " is-ours" : ""}`, id: `er-${sec.id}` },
         el("div", { class: "errata-sec-head" },
@@ -156,7 +156,7 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
             if (!isOurs && ci === 0) {
               td.className = "col-id";
               td.append(el("span", { class: "id-badge" }, cell));
-            } else if (sec.columns[ci]?.toLowerCase() === "held by") {
+            } else if (["held by", "verification"].includes(sec.columns[ci]?.toLowerCase())) {
               td.className = "col-held";
               td.innerHTML = mdInline(cell);
             } else {
@@ -177,7 +177,7 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
 
       if (sec.done_well.length) {
         const box = el("div", { class: "errata-credit" },
-          el("div", { class: "credit-title" }, "Done well"),
+          el("div", { class: "credit-title" }, "Verified properties"),
           sec.done_well.length === 1
             ? el("p", { html: mdInline(sec.done_well[0]) })
             : el("ul", {}, ...sec.done_well.map((item) => el("li", { html: mdInline(item) }))),
@@ -228,7 +228,7 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
   );
 
   const rail = el("aside", { class: "doc-toc" },
-    el("div", { class: "doc-toc-title" }, "Resources"),
+    el("div", { class: "doc-toc-title" }, "References"),
     tocNav,
   );
 

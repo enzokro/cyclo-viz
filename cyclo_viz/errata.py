@@ -19,7 +19,8 @@ _SHORT_NAMES = {
     "Da Costa": "Da Costa (1996)",
     "MathWorks": "MathWorks · P25",
     "Spooner": "Spooner · CSP Blog",
-    "Ours": "Ours (cyclo)",
+    "Ours": "CycloViz (internal)",
+    "Internal errata": "CycloViz (internal)",
 }
 
 
@@ -65,7 +66,7 @@ def _classify_row(cells: list[str], kind: str) -> str:
     joined = " ".join(cells).lower()
     if "**open" in joined:
         return "open"
-    if "**read**" in joined:
+    if "**read**" in joined or "**source inspection**" in joined:
         return "read"
     return "fixed" if kind == "ours" else "verified"
 
@@ -122,15 +123,16 @@ def _parse_blocks(lines: list[str], kind: str) -> dict:
             i += 1
         para = " ".join(para_lines)
 
-        if para.startswith("**Done well.**"):
+        if para.startswith(("**Done well.**", "**Verified properties.**")):
             in_done_well = True
-            rest = para[len("**Done well.**") :].strip()
+            prefix = "**Done well.**" if para.startswith("**Done well.**") else "**Verified properties.**"
+            rest = para[len(prefix) :].strip()
             if rest:
                 done_well.append(rest)
-        elif in_done_well and para.startswith("Held by"):
+        elif in_done_well and para.startswith(("Held by", "Verified by")):
             done_well.append(para)
             in_done_well = False
-        elif not seen_table and not para.startswith("**No errata found.**"):
+        elif not seen_table and not para.startswith(("**No errata found.**", "**No discrepancies identified.**")):
             lead.append(para)
         else:
             in_done_well = False
@@ -143,7 +145,7 @@ def _parse_blocks(lines: list[str], kind: str) -> dict:
 def _load_cached(path_str: str, mtime_ns: int) -> dict:
     text = Path(path_str).read_text(encoding="utf-8")
     lines = text.splitlines()
-    title = "Errata and credit, by resource"
+    title = "Technical appendix: estimator errata and theoretical motivation"
     intro_lines: list[str] = []
     raw_sections: list[tuple[str, list[str]]] = []
 
@@ -168,7 +170,7 @@ def _load_cached(path_str: str, mtime_ns: int) -> dict:
     intro = [p.strip().replace("\n", " ") for p in "\n".join(intro_lines).split("\n\n") if p.strip()]
     sections = []
     for sec_title, sec_lines in raw_sections:
-        kind = "ours" if sec_title.startswith("Ours") else "external"
+        kind = "ours" if sec_title.startswith(("Ours", "Internal errata")) else "external"
         parsed = _parse_blocks(sec_lines, kind)
         no_errata = kind == "external" and not parsed["rows"]
         sections.append({
