@@ -2,8 +2,8 @@
 import { T } from "./theme.js";
 import { fitCanvas, ticks } from "./util.js";
 
-export const MONO = '"IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace';
-export const SANS = '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+export const MONO = '"SF Mono", ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, monospace';
+export const SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif';
 
 export class Axes {
   constructor(canvas, margin = { l: 40, r: 12, t: 10, b: 24 }) {
@@ -30,7 +30,7 @@ export class Axes {
 
   axes({ xt, yt, xfmt = (v) => `${v}`, yfmt = (v) => `${v}`, grid = true, xlabel, ylabel } = {}) {
     const ctx = this.ctx, R = this.R;
-    ctx.font = `500 10.5px ${MONO}`;
+    ctx.font = `500 11px ${MONO}`;
     ctx.lineWidth = 1;
     xt = xt || ticks(this.x[0], this.x[1], Math.max(3, Math.round(R.w / 70)));
     yt = yt || ticks(this.y[0], this.y[1], Math.max(2, Math.round(R.h / 34)));

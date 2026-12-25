@@ -2,7 +2,7 @@
 // autocorrelations so each cycle frequency can be switched on and off — Fourier synthesis of a
 // periodically correlated process. Below it: the instantaneous power R(t,0) and the mean m(t).
 import { lutRGB } from "./gl.js";
-import { MONO } from "./plot.js";
+import { MONO, SANS } from "./plot.js";
 import { onThemeChange, rgba, T } from "./theme.js";
 import { clamp, el, fitCanvas, fmtA, haloText, TAU } from "./util.js";
 
@@ -192,8 +192,8 @@ export class Moments {
     ctx.clearRect(0, 0, r.width, r.height);
     const k = this.conj ? 1 : 0, d = this.data[k];
     if (!d || !this.img) {
-      ctx.fillStyle = T.ink3; ctx.font = "12px Inter, system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(this.conj ? "No conjugate cycle frequencies detected." : "Waiting for data…", r.width / 2, r.height / 2);
+      ctx.fillStyle = T.ink3; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(this.conj ? "No conjugate cycle frequencies detected." : "Waiting for data…", Math.round(r.width / 2), Math.round(r.height / 2));
       return;
     }
     const L = 38, Rr = Math.max(76, Math.min(110, r.width * 0.21)), top = 8, bot = 58;
@@ -203,9 +203,9 @@ export class Moments {
     ctx.strokeStyle = T.axis; ctx.strokeRect(L + 0.5, top + 0.5, W - 1, Hh - 1);
     const { nT, spanT } = this.img;
     const t2x = (t) => L + (t / spanT) * W, tau2y = (tau) => top + (1 - (tau - d.taus[0] + 0.5) / nT) * Hh;
-    ctx.font = `10px ${MONO}`; ctx.fillStyle = T.ink3; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (const tau of tauTicks(d.taus[1])) ctx.fillText(`${tau}`, L - 5, tau2y(tau));
-    ctx.save(); ctx.translate(11, top + Hh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillStyle = T.ink2; ctx.fillText("τ", 0, 0); ctx.restore();
+    ctx.font = `500 10.5px ${MONO}`; ctx.fillStyle = T.ink2; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (const tau of tauTicks(d.taus[1])) ctx.fillText(`${tau}`, L - 5, Math.round(tau2y(tau)));
+    ctx.save(); ctx.translate(11, Math.round(top + Hh / 2)); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillStyle = T.ink2; ctx.fillText("τ", 0, 0); ctx.restore();
     // period boundaries
     ctx.strokeStyle = T.axis; ctx.setLineDash([2, 4]);
     for (let p = 1; p < 3; p++) { const x = t2x(p * d.period) + 0.5; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + Hh); ctx.stroke(); }
@@ -255,7 +255,7 @@ export class Moments {
       ctx.stroke(); ctx.setLineDash([]);
     }
     // Non-overlapping labels: measure both and only show right label if clear gap exists
-    ctx.font = `9.5px ${MONO}`;
+    ctx.font = `500 10.5px ${MONO}`;
     const leftTxt = hasMean ? "R(t,0) · ┄ m(t)" : "R(t,0)";
     const rightTxt = `3T = ${(3 * d.period).toFixed(1)}`;
     ctx.textAlign = "left"; ctx.textBaseline = "top";

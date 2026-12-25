@@ -81,8 +81,8 @@ export class CycleProfile {
     const th = conj ? d.thC : d.thN;
     if (th && th < ax.y[1]) {
       ax.hline(th, rgba(T.danger, 0.55), [2, 4]);
-      ctx.font = `9.5px ${MONO}`; ctx.fillStyle = rgba(T.danger, 0.85); ctx.textAlign = "right"; ctx.textBaseline = "bottom";
-      ctx.fillText("H₀ guide", ax.R.x + ax.R.w - 2, ax.Y(th) - 2);
+      ctx.font = `500 10.5px ${MONO}`; ctx.fillStyle = rgba(T.danger, 0.9); ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+      ctx.fillText("H₀ guide", Math.round(ax.R.x + ax.R.w - 2), Math.round(ax.Y(th) - 2));
     }
     ax.clip((c) => {
       const thr = 0.8 * ((conj ? d.thC : d.thN) || 0);
@@ -94,7 +94,7 @@ export class CycleProfile {
     });
     const dets = (conj ? d.dC : d.dN).filter((q) => q.alpha >= ax.x[0] && q.alpha <= ax.x[1]);
     const placed = [];
-    ctx.font = `10px ${MONO}`;
+    ctx.font = `500 10.5px ${MONO}`;
     const hits = (x, ty, w) => placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 && Math.abs(p.y - ty) < 12);
     for (const q of [...dets].sort((a, b) => b.strength - a.strength)) {
       const x = ax.X(q.alpha), y = ax.Y(Math.min(q.strength, ax.y[1]));
@@ -332,8 +332,8 @@ export class SidePanel {
         const ty = ax.Y(warp(r.theory, r.n));
         ctx.strokeStyle = T.theory; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(x - bw / 2 - 4, ty); ctx.lineTo(x + bw / 2 + 4, ty); ctx.stroke(); ctx.lineWidth = 1;
       }
-      ctx.fillStyle = isHov ? T.ink : T.ink2; ctx.font = `10px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "top";
-      ctx.fillText(`${r.n},${r.m}`, x, R.y + R.h + 5);
+      ctx.fillStyle = isHov ? T.ink : T.ink2; ctx.font = `500 11px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText(`${r.n},${r.m}`, Math.round(x), Math.round(R.y + R.h + 5));
     });
     if (hovered) {
       const { r } = hovered;

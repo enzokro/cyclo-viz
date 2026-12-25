@@ -4,6 +4,7 @@ Single source of truth: the web view reads the repository's `docs/errata.md` dir
 scholarly ledger and the live dashboard never drift out of sync.
 """
 import functools
+import os
 import re
 from pathlib import Path
 
@@ -24,10 +25,18 @@ _SHORT_NAMES = {
 
 def _errata_path() -> Path:
     here = Path(__file__).resolve()
-    for p in (here.parent.parent / "docs" / "errata.md", here.parent / "static" / "data" / "errata.md"):
+    candidates = []
+    if env_p := os.environ.get("CYCLO_ERRATA_PATH"):
+        candidates.append(Path(env_p))
+    candidates.extend([
+        Path.cwd() / "docs" / "errata.md",
+        here.parent.parent / "docs" / "errata.md",
+        here.parent / "static" / "data" / "errata.md",
+    ])
+    for p in candidates:
         if p.is_file():
             return p
-    raise FileNotFoundError("docs/errata.md not found")
+    raise FileNotFoundError("docs/errata.md not found (set CYCLO_ERRATA_PATH or run from repo root)")
 
 
 def _slug(text: str) -> str:

@@ -1,7 +1,10 @@
-# Always-warm CycloViz VPS deployment (e.g. Hetzner CAX21: 4 ARM vCPU, 8 GB RAM, ~$7.50/mo):
-#   1. Point your domain's A/AAAA record to your VPS IP
-#   2. Set DOMAIN=cycloviz.yourdomain.com in .env (next to this file)
-#   3. Run: docker compose -f deploy/docker-compose.yml up -d --build
+# Always-warm CycloViz deployment (cycloviz.app) on Hetzner Cloud CAX21
+# (4 ARM64 vCPU, 8 GB RAM, 80 GB NVMe, 20 TB traffic, ~$7.50/mo)
+#
+# Quick start on the server:
+#   1. cp deploy/.env.example deploy/.env   # set DOMAIN=cycloviz.app
+#   2. docker compose -f deploy/docker-compose.yml up -d --build
+#   3. curl https://cycloviz.app/healthz
 services:
   app:
     build:
@@ -17,6 +20,7 @@ services:
       CYCLO_STORE_DIR: /tmp/cyclo-recordings
       CYCLO_STORE_TTL: "3600"
       CYCLO_MAX_UPLOAD_MB: "128"
+      CYCLO_ERRATA_PATH: /app/docs/errata.md
       OMP_NUM_THREADS: "2"
     volumes:
       - recordings:/tmp/cyclo-recordings
@@ -29,8 +33,11 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
     environment:
-      DOMAIN: ${DOMAIN:-localhost}
+      DOMAIN: ${DOMAIN:-cycloviz.app}
     ports:
       - "80:80"
       - "443:443"

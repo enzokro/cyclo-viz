@@ -15,6 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CYCLO_STORE_DIR=/tmp/cyclo-recordings \
     CYCLO_STORE_TTL=3600 \
     CYCLO_MAX_UPLOAD_MB=128 \
+    CYCLO_ERRATA_PATH=/app/docs/errata.md \
     CYCLO_WORKERS=1
 
 WORKDIR /app
