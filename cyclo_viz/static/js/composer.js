@@ -276,14 +276,13 @@ export class Composer {
     }
     vis.append(el("div", { class: "card" }, swatches));
 
-    const exp = el("div", { class: "sec" }, el("h3", {}, "Reproducible Export"));
+    const exp = el("div", { class: "sec" }, el("h3", {}, "Export"));
     const expCard = el("div", { class: "card" },
-      el("div", { class: "doc" }, "Copy this scene as runnable Python or declarative JSON, or download a checksummed SigMF v1.2 bundle."),
-      el("div", { class: "btn-grid" },
+      el("div", { class: "btn-grid", style: { marginTop: 0 } },
         el("button", { type: "button", class: "mini-btn", onclick: () => this.onCopyPython?.() }, "Copy Python"),
         el("button", { type: "button", class: "mini-btn", onclick: () => this.onCopyJson?.() }, "Copy JSON"),
       ),
-      el("button", { type: "button", class: "add", style: { marginTop: "6px" }, onclick: () => this.onOpenData?.() }, "Open Data & SigMF Hub →"),
+      el("button", { type: "button", class: "add", style: { marginTop: "6px" }, onclick: () => this.onOpenData?.() }, "Data & SigMF →"),
     );
     exp.append(expCard);
     return [an, thSec, vis, exp];

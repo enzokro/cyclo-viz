@@ -211,7 +211,7 @@ export class AgentBrief {
         type: "button",
         class: "sug-pill",
         onclick: () => sug.run(this.api),
-      }, el("span", { class: "spark", "aria-hidden": "true" }, "✦"), sug.label));
+      }, sug.label));
     }
 
     const storyDetail = S.preset && !S.custom ? S.preset.story : (meta?.theory_note ? `Exact theory skipped: ${meta.theory_note}` : "");

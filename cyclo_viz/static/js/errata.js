@@ -33,11 +33,11 @@ const STATUS_META = {
 };
 
 const FILTERS = [
-  ["all", "All entries"],
-  ["external", "External literature"],
-  ["ours", "Ours (cyclo)"],
-  ["open", "Open items"],
-  ["read", "Source-read"],
+  ["all", "All"],
+  ["external", "External"],
+  ["ours", "Ours"],
+  ["open", "Open"],
+  ["read", "Read-only"],
 ];
 
 export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
@@ -87,10 +87,10 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
 
   const sum = data.summary;
   const kpis = el("div", { class: "errata-kpis" },
-    el("div", { class: "kpi-card" }, el("b", {}, `${sum.external_resources}`), el("span", {}, "External resources audited"), el("small", {}, `${sum.no_errata_resources} with zero errata`)),
-    el("div", { class: "kpi-card nc" }, el("b", {}, `${sum.external_errata}`), el("span", {}, "External findings"), el("small", {}, "Pinned by commit & SHA-256")),
-    el("div", { class: "kpi-card fix" }, el("b", {}, `${sum.ours_fixed}`), el("span", {}, "Fixed in cyclo"), el("small", {}, "Self-errata caught & held by tests")),
-    el("div", { class: "kpi-card open" }, el("b", {}, `${sum.open_items}`), el("span", {}, "Open items"), el("small", {}, "Explicitly unverified / closed-source")),
+    el("div", { class: "kpi-card" }, el("b", {}, `${sum.external_resources}`), el("span", {}, "Resources"), el("small", {}, `${sum.no_errata_resources} with zero errata`)),
+    el("div", { class: "kpi-card nc" }, el("b", {}, `${sum.external_errata}`), el("span", {}, "External findings"), el("small", {}, "Commit & SHA-256 pinned")),
+    el("div", { class: "kpi-card fix" }, el("b", {}, `${sum.ours_fixed}`), el("span", {}, "Fixed in cyclo"), el("small", {}, "Held by regression tests")),
+    el("div", { class: "kpi-card open" }, el("b", {}, `${sum.open_items}`), el("span", {}, "Open"), el("small", {}, "Closed-source or offline")),
   );
 
   const listWrap = el("div", { class: "errata-sections" });
@@ -130,7 +130,7 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
       const secBadge = sec.no_errata
         ? el("span", { class: "sec-pill ok" }, "No errata found")
         : el("span", { class: `sec-pill${sec.kind === "ours" ? " ours" : ""}` },
-            sec.kind === "ours" ? `${filteredRows.length} self-audit entries` : `${filteredRows.length} finding${filteredRows.length === 1 ? "" : "s"}`);
+            sec.kind === "ours" ? `${filteredRows.length} entries` : `${filteredRows.length} finding${filteredRows.length === 1 ? "" : "s"}`);
 
       const art = el("article", { class: `errata-sec${sec.kind === "ours" ? " is-ours" : ""}`, id: `er-${sec.id}` },
         el("div", { class: "errata-sec-head" },
@@ -194,8 +194,8 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
     }
     listWrap.replaceChildren(frag);
     matchCount.textContent = state.filter === "all" && !state.query.trim()
-      ? `Showing all ${sum.total_entries} entries across ${data.sections.length} sections · source: docs/errata.md`
-      : `Showing ${shownRows} matching entr${shownRows === 1 ? "y" : "ies"} in ${shownSecs} section${shownSecs === 1 ? "" : "s"}`;
+      ? `${sum.total_entries} entries · ${data.sections.length} sections · docs/errata.md`
+      : `${shownRows} entr${shownRows === 1 ? "y" : "ies"} in ${shownSecs} section${shownSecs === 1 ? "" : "s"}`;
 
     io?.disconnect();
     io = new IntersectionObserver((entries) => {
@@ -219,13 +219,8 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
 
   const mainCol = el("div", { class: "doc-main errata-main" },
     el("header", { class: "doc-hero" },
-      el("div", { class: "doc-kicker" }, "ADVERSARIAL AUDIT · REPRODUCIBLE LEDGER"),
       el("h1", {}, data.title),
       ...data.intro.map((p) => el("p", { class: "doc-lead", html: mdInline(p) })),
-      el("div", { class: "doc-hero-acts" },
-        el("button", { type: "button", class: "primer-try primary", onclick: () => onOpenInstrument?.() }, "Verify live in Instrument", el("span", {}, "→")),
-        el("button", { type: "button", class: "primer-try subtle", onclick: () => onOpenPrimer?.() }, "Read Cyclostationarity Primer", el("span", {}, "→")),
-      ),
       kpis,
     ),
     el("div", { class: "errata-toolbar" }, filterBar, matchCount),
@@ -233,7 +228,7 @@ export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
   );
 
   const rail = el("aside", { class: "doc-toc" },
-    el("div", { class: "doc-toc-title" }, "Audited resources"),
+    el("div", { class: "doc-toc-title" }, "Resources"),
     tocNav,
   );
 
