@@ -625,11 +625,12 @@ def psd_interp(proc: Process, n: int = 4096, alias: int = 1):
 
 
 def features(proc: Process, f: torch.Tensor, conj: bool = False, alpha_range=(0.0, 1.0),
-             alias: int = 1, min_strength: float = 1e-4, coherence: bool = True) -> list[Feature]:
+             alias: int = 1, min_strength: float = 1e-4, coherence: bool = True,
+             fundamental: bool = True) -> list[Feature]:
     """Every cycle frequency α in `alpha_range` with its S^α(f) and C^α(f) on the grid `f`. The sampled
     plane repeats, S^{α+1}(f) = S^α(f + ½), so each feature has one copy in the fundamental domain
-    |f| + |α|/2 ≤ ½ (a conjugate α spans (−1, 1)); C, which a cycle profile reads, is zero outside
-    it. The non-conjugate α = 0 'feature' is the PSD (included only if 0 is in range)."""
+    |f| + |α|/2 ≤ ½ (a conjugate α spans (−1, 1)); when `fundamental=True` (default), C is zeroed
+    outside it. Set `fundamental=False` for full periodic 1-D slices across f ∈ [−½, ½)."""
     f = torch.as_tensor(f, dtype=torch.float64)
     lo, hi = alpha_range
     acc = _accumulate(proc, conj, lo, hi, f, alias)
@@ -640,13 +641,17 @@ def features(proc: Process, f: torch.Tensor, conj: bool = False, alpha_range=(0.
             S = S + proc.noise
             label = "PSD"
         C = None
+        in_fund = f.abs() + abs(a) / 2 <= 0.5 + 1e-9
         if S0 is not None:
             f1, f2 = f + a / 2, (a / 2 - f) if conj else (f - a / 2)
             den = torch.sqrt(S0(f1) * S0(f2))
             floor = 1e-4 * S0(f).max()
-            C = torch.where(den > floor, S / den.clamp(min=1e-30), torch.zeros_like(S))
-            C = torch.where(f.abs() + abs(a) / 2 <= 0.5 + 1e-9, C, torch.zeros_like(C))
-        strength = float(C.abs().max()) if C is not None else float(S.abs().max())
+            C_full = torch.where(den > floor, S / den.clamp(min=1e-30), torch.zeros_like(S))
+            C_fund = torch.where(in_fund, C_full, torch.zeros_like(C_full))
+            C = C_fund if fundamental else C_full
+            strength = float(C_fund.abs().max())
+        else:
+            strength = float(S.abs().max())
         if strength >= min_strength or (not conj and abs(a) < 1e-9):
             out.append(Feature(a, conj, S, C, label, strength))
     return out
@@ -726,22 +731,29 @@ def expected(proc: Process, alpha: float, conj: bool, f: torch.Tensor, nchan: in
     F = (f[:, None] - mu[None, :]).flatten()
     if not conj and abs(alpha) < 1e-12:
         S = psd(proc, F).to(torch.complex128)
-        out = (S.reshape(len(f), len(mu)) * K[None, :]).sum(1)
+    else:
+        fe = features(proc, F, conj, (alpha - 1e-9, alpha + 1e-9), coherence=False, min_strength=0)
+        S = fe[0].S if fe else torch.zeros_like(F, dtype=torch.complex128)
+    out = (S.reshape(len(f), len(mu)) * K[None, :]).sum(1)
+    lns = lines(proc)
+    if lns:
         from ._util import window as make_window
         w = make_window(window, nchan).double()
-        sw2 = float((w ** 2).sum())
-        for fl, A, _ in lines(proc):                                       # a line, through the estimator's own kernel
-            df = _wrap(f - fl)
-            if kernel == "ssca":
-                lk = _window_response(nchan, window, df) * torch.exp(2j * math.pi * df * (nchan // 2)) / float(w[nchan // 2])
-            else:
-                lk = _window_response(nchan, window, df - delta / 2) * _window_response(nchan, window, df + delta / 2).conj()
-                lk = lk / (complex((w ** 2 * torch.exp(2j * math.pi * delta * torch.arange(nchan, dtype=torch.float64))).sum()) if delta else sw2)
-            out = out + abs(A) ** 2 * lk
-        return out
-    fe = features(proc, F, conj, (alpha - 1e-9, alpha + 1e-9), coherence=False, min_strength=0)
-    S = fe[0].S if fe else torch.zeros_like(F, dtype=torch.complex128)
-    return (S.reshape(len(f), len(mu)) * K[None, :]).sum(1)
+        denom_rw = (complex((w ** 2 * torch.exp(2j * math.pi * delta * torch.arange(nchan, dtype=torch.float64))).sum())
+                    if delta else float((w ** 2).sum()))
+        for f1, A1, _ in lns:
+            for f2, A2, _ in lns:
+                diff = (f1 + f2 if conj else f1 - f2) - alpha
+                r = round(diff)
+                if abs(diff - r) < 1e-9:
+                    fc = ((f1 - f2) - r) / 2.0 if conj else ((f1 + f2) - r) / 2.0
+                    df = _wrap(f - fc)
+                    if kernel == "ssca":
+                        lk = _window_response(nchan, window, df) * torch.exp(2j * math.pi * df * (nchan // 2)) / float(w[nchan // 2])
+                    else:
+                        lk = _window_response(nchan, window, df - delta / 2) * _window_response(nchan, window, df + delta / 2).conj() / denom_rw
+                    out = out + (A1 * (A2 if conj else A2.conjugate())) * lk
+    return out
 
 
 def expected_coherence(proc: Process, alpha: float, conj: bool, f: torch.Tensor, nchan: int,
@@ -765,10 +777,12 @@ def plane(proc: Process, alpha_edges: torch.Tensor, f: torch.Tensor, conj: bool 
     nrow = len(alpha_edges) - 1
     S_img = torch.zeros(nrow, len(f), dtype=torch.float64)
     C_img = torch.zeros_like(S_img)
+    f_t = torch.as_tensor(f, dtype=torch.float64)
     for ft in feats:
         r = int(torch.searchsorted(alpha_edges, torch.tensor(ft.alpha, dtype=alpha_edges.dtype), right=True)) - 1
         if 0 <= r < nrow:
-            S_img[r] = torch.maximum(S_img[r], ft.S.abs())
+            in_fund = f_t.abs() + abs(ft.alpha) / 2 <= 0.5 + 1e-9
+            S_img[r] = torch.maximum(S_img[r], torch.where(in_fund, ft.S.abs(), torch.zeros_like(S_img[r])))
             if ft.C is not None:
                 C_img[r] = torch.maximum(C_img[r], ft.C.abs())
     return S_img, C_img, feats
@@ -844,7 +858,8 @@ def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e
                     pr = a.tf(t + tau).to(torch.complex128)
                     pw = pw * (pr if r < n - m else pr.conj())
             mean = 0j
-            for r in range(-8, 9):                          # every continuous harmonic landing on β
+            r0 = round(-beta)
+            for r in range(r0 - 8, r0 + 9):                 # every continuous harmonic landing on β
                 k = (beta + r) * a.T
                 if abs(k - round(k)) <= tol * max(1.0, a.T):
                     mean += complex((pw * torch.exp(-1j * TAU * round(k) * t / a.T)).sum()) * dt / a.T

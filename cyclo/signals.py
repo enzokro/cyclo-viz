@@ -29,6 +29,19 @@ SPAN = P("span", 8, "Pulse span", lo=2, hi=24, step=1, unit="symbols", advanced=
          doc="Truncation of infinite pulses (RRC/RC/sinc), in symbols either side.")
 
 
+def _check_pos(name: str, val: float, lo: float = 1e-5, hi: float = 10.0) -> float:
+    if not (lo <= val <= hi):
+        raise ValueError(f"{name} must be in [{lo}, {hi}], got {val}")
+    return val
+
+
+def _check_span(span: int, hi: int = 64) -> int:
+    s = int(span)
+    if not (1 <= s <= hi):
+        raise ValueError(f"span must be in [1, {hi}], got {s}")
+    return s
+
+
 def _finish(x: Process, carrier, phase_deg, power_db, tag) -> Process:
     x = x.mix(carrier, math.radians(phase_deg)) * db2amp(power_db)
     x.name = tag
@@ -59,6 +72,8 @@ def gaussian_band(width: float, alph="gaussian", *, key, seed, rolloff=0.25, spa
                 P("timing", 0.0, "Timing offset t₀", lo=0.0, hi=1.0, step=0.01, unit="T₀", advanced=True),
                 SPAN])
 def linear(constellation, rate, carrier, power_db, pulse, rolloff, phase_deg, timing, span, *, key, seed):
+    _check_pos("rate", rate)
+    span = _check_span(span)
     T = 1 / rate
     tag = f"{constellation.upper()}"
     x = pam(alphabet(constellation), make_pulse(pulse, T, rolloff, span), T, key=key, seed=seed, tag=tag)
@@ -76,6 +91,8 @@ def linear(constellation, rate, carrier, power_db, pulse, rolloff, phase_deg, ti
                 P("rolloff", 0.35, "Roll-off β", lo=0.0, hi=1.0, step=0.01, advanced=True),
                 PHASE, SPAN])
 def offset(rate, carrier, power_db, pulse, rolloff, phase_deg, span, *, key, seed):
+    _check_pos("rate", rate)
+    span = _check_span(span)
     T = 2 / rate                                   # each rail carries every other bit
     p = make_pulse(pulse, T, rolloff, span)
     tag = "MSK" if pulse == "half-sine" else "OQPSK"
@@ -98,6 +115,10 @@ def offset(rate, carrier, power_db, pulse, rolloff, phase_deg, span, *, key, see
                 P("memory", 3, "Pulse length L", lo=1, hi=4, step=1, unit="symbols"),
                 PHASE])
 def cpm_source(index, rate, carrier, power_db, shape, bt, memory, phase_deg, *, key, seed):
+    _check_pos("rate", rate)
+    mem = int(memory)
+    if not (1 <= mem <= 6):
+        raise ValueError(f"CPM memory L must be in [1, 6], got {mem}")
     h = Fraction(index)
     if h == Fraction(1, 2):
         tag = "GMSK" if shape == "gaussian" else "MSK" if (shape == "rec" and memory == 1) else "CPM"
@@ -119,6 +140,10 @@ def cpm_source(index, rate, carrier, power_db, shape, bt, memory, phase_deg, *, 
                 P("constellation", "qpsk", "Subcarrier constellation", choices=_CONST, advanced=True),
                 P("dc_null", True, "Null DC subcarrier", advanced=True)])
 def ofdm(subcarriers, spacing, cp, carrier, power_db, constellation, dc_null, *, key, seed):
+    _check_pos("spacing", spacing, 1e-5, 1.0)
+    sc = int(subcarriers)
+    if not (1 <= sc <= 512):
+        raise ValueError(f"OFDM subcarriers must be in [1, 512], got {sc}")
     Tu = 1 / spacing
     m = torch.arange(subcarriers + int(dc_null)) - subcarriers // 2
     if dc_null:
@@ -157,6 +182,8 @@ def m_sequence(length: int) -> torch.Tensor:
                 P("rolloff", 0.5, "Roll-off β", lo=0.0, hi=1.0, step=0.01, advanced=True),
                 PHASE, SPAN])
 def dsss(chip_rate, code_length, carrier, power_db, constellation, pulse, rolloff, phase_deg, span, *, key, seed):
+    _check_pos("chip_rate", chip_rate)
+    span = _check_span(span)
     Tc, code = 1 / chip_rate, m_sequence(code_length)
     alph, chip = alphabet(constellation), make_pulse(pulse, 1 / chip_rate, rolloff, span)
     data = Stream(alph.draw, seed, source_id(key))
@@ -179,6 +206,8 @@ def dsss(chip_rate, code_length, carrier, power_db, constellation, pulse, rollof
                 PHASE,
                 P("span", 12, "Message filter span", lo=4, hi=32, step=1, advanced=True)])
 def am(bandwidth, carrier, index, power_db, suppressed, phase_deg, span, *, key, seed):
+    _check_pos("bandwidth", bandwidth, 1e-4, 0.5)
+    span = _check_span(span)
     msg = gaussian_band(2 * bandwidth, "gaussian-real", key=key, seed=seed, span=span, tag="AM")  # real, |f| < B
     if suppressed:
         x, norm = msg, 1.0
@@ -205,6 +234,8 @@ def tone(freq, power_db, phase_deg, *, key, seed):
                 P("rolloff", 0.25, "Edge roll-off", lo=0.0, hi=1.0, step=0.01, advanced=True),
                 P("span", 12, "Filter span", lo=4, hi=32, step=1, advanced=True)])
 def noise_band(center, bandwidth, power_db, rolloff, span, *, key, seed):
+    _check_pos("bandwidth", bandwidth, 1e-4, 1.0)
+    span = _check_span(span)
     x = gaussian_band(bandwidth, key=key, seed=seed, rolloff=rolloff, span=span, tag="noise band")
     return _finish(x, center, 0.0, power_db, "Noise band")
 
@@ -222,6 +253,8 @@ def noise_band(center, bandwidth, power_db, rolloff, span, *, key, seed):
                 POWER,
                 P("spread", 0.2, "Amplitude spread", lo=0.0, hi=1.0, step=0.01, advanced=True)])
 def impacts(rate, resonance, damping, jitter, power_db, spread, *, key, seed):
+    _check_pos("rate", rate, 1e-5, 0.5)
+    _check_pos("damping", damping, 1e-4, 1.0)
     T = 1 / rate
     amps = Alphabet("impact", torch.tensor([1 - spread, 1 + spread], dtype=torch.complex128))
     x = pam(amps, Resonance(T, resonance, damping), T, key=key, seed=seed, jitter=jitter * T, tag="Impacts")

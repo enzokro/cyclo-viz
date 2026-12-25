@@ -258,9 +258,39 @@ def test_data_export_sigmf_provenance_and_reproducibility(url):
         assert meta["global"]["core:sha512"] == digest
         assert meta["global"]["core:recorder"] == "CycloViz"
         assert meta["global"]["core:license"] == "MIT"
+        assert meta["global"]["core:extensions"][0]["name"] == "cyclo"
         assert meta["global"]["cyclo:spec"] == BPSK
         assert meta["global"]["cyclo:provenance"]["spec_sha256"] == scene["spec_sha256"]
         assert digest in citation and "shasum -a 512" in citation
+
+    # 1b. Verify reproduce.py executes cleanly even when spec contains Python booleans / None
+    bool_spec = {**BPSK, "noise": True, "sources": [{"type": "ofdm", "subcarriers": 16, "dc_null": True, "enabled": True}]}
+    req_b = urllib.request.Request(
+        f"{base}/api/export",
+        data=json.dumps({"spec": bool_spec, "n": 4096, "fmt": "bundle", "name": "ofdm_bool"}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(req_b, timeout=30).read())) as zfb:
+        ns: dict = {}
+        exec(compile(zfb.read("reproduce.py").decode("utf-8"), "reproduce.py", "exec"), ns)
+        assert ns["digest"] == ns["EXPECTED_SHA512"]
+
+    # 1c. Malformed / out-of-bounds / zero-rate export payloads return clean 400s (never 500s)
+    import urllib.error
+    for bad_payload in [
+        b"null",
+        b"[]",
+        json.dumps({"spec": BPSK, "analysis": 123}).encode(),
+        json.dumps({"spec": BPSK, "n": "bad"}).encode(),
+        json.dumps({"spec": {"sources": [{"type": "linear", "rate": 0}]}}).encode(),
+        json.dumps({"spec": {"sources": [{"type": "cpm", "memory": 30}]}}).encode(),
+    ]:
+        req_bad = urllib.request.Request(f"{base}/api/export", data=bad_payload, method="POST",
+                                         headers={"Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as exc_bad:
+            urllib.request.urlopen(req_bad, timeout=10)
+        assert exc_bad.value.code == 400
 
     # 2. Export .tim, .npy, and .cf32 and verify exact sample counts & determinism
     for fmt, ext in (("tim", ".tim"), ("npy", ".npy"), ("cf32", ".cf32")):

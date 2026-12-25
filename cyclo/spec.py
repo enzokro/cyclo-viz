@@ -101,11 +101,23 @@ def channel(name, label, params, doc="", **extra):
 def build(spec: dict) -> Process:
     "Turn a declarative spec into a Process (sources → channel → noise)."
     from . import channel as _c, signals as _s  # noqa: F401  (populate registries)
+    if not isinstance(spec, dict):
+        raise ValueError("spec must be a dictionary")
     seed = int(spec.get("seed", 0))
+    raw_sources = spec.get("sources", [])
+    raw_channels = spec.get("channel", [])
+    if not isinstance(raw_sources, list) or len(raw_sources) > 16:
+        raise ValueError("sources must be a list of at most 16 items")
+    if not isinstance(raw_channels, list) or len(raw_channels) > 16:
+        raise ValueError("channel must be a list of at most 16 items")
     procs, keys = [], set()
-    for i, src in enumerate(spec.get("sources", [])):
+    for i, src in enumerate(raw_sources):
+        if not isinstance(src, dict):
+            raise ValueError(f"source #{i} must be an object")
         if not src.get("enabled", True):
             continue
+        if src.get("type") not in SOURCES:
+            raise KeyError(f"unknown source type {src.get('type')!r}")
         e = SOURCES[src["type"]]
         key = int(src.get("key", i + 1))
         if key in keys:                     # a key names a source's random streams: two sources sharing
@@ -113,13 +125,20 @@ def build(spec: dict) -> Process:
         keys.add(key)
         procs.append(e.fn(**e.resolve(src), key=key, seed=seed))
     x: Process = sum(procs[1:], procs[0]) if procs else ZERO
-    for i, op in enumerate(spec.get("channel", [])):                  # a seeded op draws its own
+    for i, op in enumerate(raw_channels):                              # a seeded op draws its own
+        if not isinstance(op, dict):
+            raise ValueError(f"channel #{i} must be an object")
         if not op.get("enabled", True):                                 # randomness, keyed by position
             continue
+        if op.get("type") not in CHANNELS:
+            raise KeyError(f"unknown channel type {op.get('type')!r}")
         e = CHANNELS[op["type"]]
         x = e.fn(x, **e.resolve(op), **({"seed": seed, "key": i} if e.extra.get("seeded") else {}))
     if spec.get("noise", True) and spec.get("noise_db") is not None:
-        x = x + awgn(db2pow(float(spec["noise_db"])), seed=seed)
+        ndb = float(spec["noise_db"])
+        if not math.isfinite(ndb):
+            raise ValueError("noise_db must be finite")
+        x = x + awgn(db2pow(ndb), seed=seed)
     return x
 
 

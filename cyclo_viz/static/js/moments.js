@@ -230,7 +230,7 @@ export class Moments {
     sliceLine((q) => Math.hypot(this.img.re[q], this.img.im[q]), rgba(T.ink, 0.34), 1);
     sliceLine((q) => this.img.re[q], col, 1.4);
     ctx.fillStyle = T.ink3; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ctx.fillText("R(t₀,τ)", sx0 + sw / 2, top + Hh + 4);
+    ctx.fillText(this.conj ? "Rx*(t₀,τ)" : "R(t₀,τ)", sx0 + sw / 2, top + Hh + 4);
     // bottom strip: instantaneous power R(t, 0) and first-order mean Re m(t)
     const by = top + Hh + 18, bh = Math.max(16, bot - 24), j0 = -d.taus[0];
     const pw = new Float32Array(NT);
@@ -256,7 +256,7 @@ export class Moments {
     }
     // Non-overlapping labels: measure both and only show right label if clear gap exists
     ctx.font = `500 10.5px ${MONO}`;
-    const leftTxt = hasMean ? "R(t,0) · ┄ m(t)" : "R(t,0)";
+    const leftTxt = this.conj ? "Re Rx*(t,0)" : (hasMean ? "R(t,0) · ┄ m(t)" : "R(t,0)");
     const rightTxt = `3T = ${(3 * d.period).toFixed(1)}`;
     ctx.textAlign = "left"; ctx.textBaseline = "top";
     haloText(ctx, leftTxt, L + 2, top + Hh + 4, T.ink2);

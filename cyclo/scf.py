@@ -261,7 +261,7 @@ def _psd_at(S0, nchan):
     S = S0
 
     def at(fr):
-        u = (fr.to(torch.float32) + 0.5) * nchan
+        u = fr.to(torch.float32) * nchan + (nchan // 2)
         j = torch.floor(u)
         t = u - j
         j = j.long()
@@ -320,11 +320,14 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_r
     # strip's edge, every other column of the grid): equalise, as Fast-SC does (Antoni 2017)
     wd = make_window(window, Np).double() ** 2
     tn = torch.arange(Np, dtype=torch.float64) - Np // 2
-    Rw = (wd[None, :] * torch.cos(2 * math.pi * (q[:, None].double() / (M * L)) * tn[None, :])).sum(1) / wd.sum()
-    ref = ref / Rw.to(ref)[:, None].to(x.device)
+    Rw = (wd[None, :] * cis_cycles((q[:, None].double() / (M * L)) * tn[None, :])).sum(1) / wd.sum()
+    ref = ref / Rw.to(torch.complex64).to(x.device)[:, None]
     floor = 1e-4 * S0.max()
     Xg = X * g[:, None]
-    meta = dict(P=P, L=L, M=M, n_rows=n_rows)
+    neg_idx = (-torch.arange(Np, device=x.device)) % Np
+    Sc0 = (g[:, None] * X * X[:, neg_idx]).sum(0).abs()
+    improper_null = bool(((Sc0 > 0.25 * S0) & (S0 > floor)).any())
+    meta = dict(P=P, L=L, M=M, n_rows=n_rows, improper_null=improper_null)
     # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/M channels off the centres
     off = (2 * q.double() / M).to(torch.float32).to(x.device)[:, None]
     psd_at = _psd_at(S0, Np)
@@ -337,7 +340,8 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_r
             Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0)[M // 4: 3 * M // 4] * ref
             Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
             rb, cols, okb, _ = _fam_index(Np, M, conj, kb, lb)
-            yield Z, Cz, rb, cols, okb, (kb == lb)
+            is_self = (kb == lb) if conj else (((kb + lb) % Np == 0) if improper_null else torch.zeros_like(kb, dtype=torch.bool))
+            yield Z, Cz, rb, cols, okb, is_self
     return meta, blocks()
 
 
@@ -396,17 +400,21 @@ def fam_image(x, nchan=64, *, conj=False, rows=256, cols=None, alpha_range=(0.0,
     q_cnt = torch.zeros(M // 2, device=x.device)
     self_sum = torch.zeros((), device=x.device)             # conjugate k = l cells: X·X, twice the variance
     self_cnt = torch.zeros((), device=x.device)
+    dalpha = 1.0 / (P * L)
+    has_self = conj or bool(meta.get("improper_null"))
     inv_span = 1.0 / (hi - lo)
     for Z, Cz, rb, col_list, okb, own in blocks:
         ar = a_all[rb.clamp(0, n_rows - 1)]
         view = okb & (ar >= lo) & (ar < hi)
+        null_view = view if conj else (view & (ar > 4.0 * dalpha))
         zs = Z.abs()
         zc = Cz.abs()
         c2 = zc * zc
-        groups = [(view & ~own[None, :], False), (view & own[None, :], True)] if conj else [(view, False)]
+        groups = [(null_view & ~own[None, :], False), (null_view & own[None, :], True)] if has_self else [(null_view, False)]
         for sel, is_self in groups:
-            m1 = (c2 * sel).sum(1) / sel.sum(1).clamp(min=1)
-            sel = sel & (c2 < 10 * m1[:, None])              # clip the (sparse) features: an Exp(μ) tail
+            for _ in range(2):                               # two-pass clip rejects dense ridge rows too
+                m1 = (c2 * sel).sum(1) / sel.sum(1).clamp(min=1)
+                sel = sel & (c2 < 10 * m1[:, None])
             if is_self:
                 self_sum += (c2 * sel).sum()
                 self_cnt += sel.sum()
@@ -436,14 +444,24 @@ def fam_image(x, nchan=64, *, conj=False, rows=256, cols=None, alpha_range=(0.0,
                 df=1 / Np, dalpha=1 / (P * L), dt=P * L, K=P / 4, null=null)
 
 
+def _beta_guide(mu: float, cells: float, pfa: float) -> float:
+    "Bounded H₀ coherence² quantile for mean μ = E[|C|²] ∈ [0, 1): reduces to μ·ln(cells/pfa) at small μ."
+    if mu <= 0.0 or cells <= 0.0:
+        return 0.0
+    if mu >= 0.999:
+        return 1.0
+    p = min(max(pfa / max(cells, 1.0), 1e-300), 1.0)
+    return 1.0 - p ** (mu / (1.0 - mu))
+
+
 def fam_guide(img, pfa):
-    """The H₀ level of a FAM coherence profile for overall false-alarm probability `pfa`: noise |C|² is
-    Exp(μ) per cell offset δ (equalisation lifts the off-centre cells, so the largest μ), and the
-    conjugate self-pairs X·X are Exp(2μ); Bonferroni over the cells in view."""
+    """The H₀ level of a FAM coherence profile for overall false-alarm probability `pfa`: noise |C|² has
+    mean μ per cell offset δ (equalisation lifts the off-centre cells, so the largest μ), and self-pairs
+    (conjugate X·X at f = 0, or real/improper X·X* at 2f ≡ 0) have mean 2μ; Bonferroni over in-view cells."""
     n = img["null"]
-    g2 = n["mu"] * math.log(max(n["cells"], 1.0) / pfa)
+    g2 = _beta_guide(n["mu"], n["cells"], pfa)
     if n["self_cells"]:
-        g2 = max(g2, n["mu_self"] * math.log(n["self_cells"] / pfa))
+        g2 = max(g2, _beta_guide(n["mu_self"], n["self_cells"], pfa))
     return math.sqrt(g2)
 
 
@@ -517,8 +535,11 @@ def cms(x, nchan=128, *, hop=None, window="hann", twin="hann", n0=0, equalise=Tr
     alpha = qa.to(torch.float64) / (M * hop)
     if equalise:
         w2d = w.cpu().double() ** 2
-        Rw = (w2d[None, :] * cis_cycles(alpha[:, None] * torch.arange(nfft, dtype=torch.float64))).sum(1).abs()
-        Z = Z / (Rw / w2d.sum()).clamp(min=0.5).to(torch.float32).to(x.device)[:, None]
+        tn = torch.arange(nfft, dtype=torch.float64) - nfft // 2
+        Rw = (w2d[None, :] * cis_cycles(alpha[:, None] * tn[None, :])).sum(1) / w2d.sum()
+        mag = Rw.abs().clamp(min=0.5)
+        eq = torch.where(Rw.abs() > 1e-12, Rw * (mag / Rw.abs().clamp(min=1e-12)), mag.to(torch.complex128))
+        Z = Z / eq.to(torch.complex64).to(x.device)[:, None]
     C = _coherence(Z, S0[None, :], S0[None, :], 1e-4 * S0.max())
     return Plane(Z.to(torch.complex64), C, alpha[:, None], f[None, :], False, "cms", 1 / nfft,
                  1 / (M * hop), M * hop, M * hop / nfft)
@@ -528,12 +549,14 @@ _FSC_STRIPS = {}
 
 
 def _fsc_strip(Nw, conj, p):
-    "Channel pairs (k₁, k₂) of strip p: k₁ − k₂ = p (non-conjugate) or k₁ + k₂ − Nw = p. Cached."
+    "Channel pairs (k₁, k₂) of strip p: k₁ − k₂ = p (non-conjugate) or k₁ + k₂ − 2⌊Nw/2⌋ = p. Cached."
     key = (Nw, conj, p)
     if key not in _FSC_STRIPS:
         if conj:
-            k1 = torch.arange(max(0, p + 1), min(Nw - 1, p + Nw) + 1)
-            k2 = p + Nw - k1
+            c2 = 2 * (Nw // 2)
+            khi = Nw if (Nw % 2 == 0 and p >= Nw - 1) else Nw - 1   # k = Nw wraps channel 0 (−½) to +½
+            k1 = torch.arange(max(0, p + c2 - khi), min(khi, p + c2) + 1)
+            k2 = p + c2 - k1
         else:
             k2 = torch.arange(max(0, -p), min(Nw, Nw - p))
             k1 = k2 + p
@@ -543,8 +566,8 @@ def _fsc_strip(Nw, conj, p):
 
 def _fsc_pairs(Nw, conj, lo, hi):
     "All pairs of the strips whose α-band [p/Nw − Δf/2, p/Nw + Δf/2) meets [lo, hi), with their p."
-    ps = [p for p in (range(-Nw, Nw - 1) if conj else range(-(Nw - 1), Nw))
-          if (p + 0.5) / Nw > lo and (p - 0.5) / Nw < hi]
+    p_rng = range(-Nw, Nw + 1) if conj else range(-(Nw - 1), Nw)
+    ps = [p for p in p_rng if (p + 0.5) / Nw > lo and (p - 0.5) / Nw < hi and len(_fsc_strip(Nw, conj, p)[0])]
     if not ps:
         raise ValueError(f"no Fast-SC strip meets α ∈ [{lo}, {hi})")
     k1, k2 = zip(*(_fsc_strip(Nw, conj, p) for p in ps))
@@ -601,7 +624,7 @@ def fast_sc(x, nchan=128, *, conj=False, hop=None, window="hann", alpha_range=No
         rows = (q % M).to(dev)
         S = torch.empty(2 * Q, len(k1), dtype=torch.complex64, device=dev)
         for b in range(0, len(k1), block):
-            a_, b_ = k1[b:b + block].to(dev), k2[b:b + block].to(dev)
+            a_, b_ = (k1[b:b + block] % Nw).to(dev), (k2[b:b + block] % Nw).to(dev)
             Y = X[:, a_] * (X[:, b_] if conj else X[:, b_].conj()) * g[:, None]
             S[:, b:b + block] = torch.fft.fft(Y, n=M, dim=0)[rows] * eq
         alpha = (pp.to(torch.float64) / Nw)[None, :] + delta[:, None]
@@ -615,13 +638,15 @@ def fast_sc(x, nchan=128, *, conj=False, hop=None, window="hann", alpha_range=No
             d = torch.tensor([al - p / Nw], dtype=torch.float64)
             e = cis_cycles(-d * si) * g.cpu().double()
             e = (e / (Rw(d)[0] if equalise else w64sq.sum())).to(torch.complex64).to(dev)
-            a_, b_ = k1.to(dev), k2.to(dev)
+            a_, b_ = (k1 % Nw).to(dev), (k2 % Nw).to(dev)
             Ss.append(e @ (X[:, a_] * (X[:, b_] if conj else X[:, b_].conj())))
             As.append(torch.full((len(k1),), al, dtype=torch.float64))
             idx.append((k1, k2))
         S, alpha = torch.cat(Ss), torch.cat(As)
         k1, k2 = (torch.cat(v) for v in zip(*idx))
-    nu1, nu2 = fk[k1], fk[k2]
+    c_off = Nw // 2
+    nu1 = (k1.to(fk.dtype) - c_off) / Nw
+    nu2 = (k2.to(fk.dtype) - c_off) / Nw
     f = ((nu1 - nu2) / 2 if conj else (nu1 + nu2) / 2)
     f = f[None, :] if alphas is None else f
     A32, F32 = alpha.to(torch.float32).to(dev), f.to(torch.float32).to(dev)
@@ -642,9 +667,14 @@ def fast_sc_image(x, nchan=128, *, conj=False, rows=256, cols=None, alpha_range=
     lo, hi = alpha_range
     centres = lambda n, a, b: a + (torch.arange(n, dtype=torch.float64) + 0.5) * (b - a) / n
     c2 = pl.C.abs() ** 2
-    in_view = ((pl.alpha >= lo) & (pl.alpha < hi)).to(c2.device)
-    if conj:
-        self_col = (pl.f[0].abs() < 0.5 / nchan).to(c2.device)
+    in_view = ((pl.alpha >= lo) & (pl.alpha < hi) & (pl.alpha > 4.0 * pl.dalpha if not conj else True)).to(c2.device)
+    improper_nc = False
+    if not conj:
+        xc = as_signal(x)
+        improper_nc = float((xc * xc).mean().abs() / (xc.abs() ** 2).mean().clamp(min=1e-30)) > 0.25
+    if conj or improper_nc:
+        f_row = pl.f[0]
+        self_col = ((f_row.abs() < 0.5 / nchan) | ((f_row + 0.5).abs() < 0.5 / nchan)).to(c2.device)
         other = in_view & ~self_col[None, :]
         own = in_view & self_col[None, :]
         med = max((float(row[m].median()) for row, m in zip(c2, other) if bool(m.any())), default=0.0)
@@ -663,13 +693,12 @@ def fast_sc_guide(img, pfa):
     """The H₀ level of a Fast-SC coherence image for overall false-alarm probability `pfa`: each
     strip offset δ has its own null level (the equalisation lifts strip edges), and the largest
     per-δ median of |C|² over non-self cells estimates μ = median/ln 2 (features are sparse);
-    conjugate self-pairs (f = 0, X·X) have twice the variance (2μ), just as in `fam_guide`;
-    Bonferroni counts every cell in view."""
+    self-pairs (f = 0 or −½, twice the variance 2μ) are bounded separately; Bonferroni over in-view cells."""
     n = img["null"]
     mu = n["median"] / math.log(2)
-    g2 = mu * math.log(max(n["cells"], 1.0) / pfa)
+    g2 = _beta_guide(mu, n["cells"], pfa)
     if n.get("self_cells"):
-        g2 = max(g2, 2 * mu * math.log(n["self_cells"] / pfa))
+        g2 = max(g2, _beta_guide(min(2 * mu, 0.999), n["self_cells"], pfa))
     return math.sqrt(g2)
 
 

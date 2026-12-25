@@ -94,14 +94,14 @@ async function boot() {
     setPage("instrument");
     if (layout) setLayout(layout);
     const p = schema.presets.find((x) => x.id === preset);
-    if (p) loadPreset(p, true);
-    if (conj != null) setKind(!!conj);
+    if (p) loadPreset(p, true, conj != null ? !!conj : undefined);
+    else if (conj != null) setKind(!!conj);
     if (tab) api.setTab(tab);
     if (play && !S.playing) togglePlay();
   };
 
-  initPrimerPage($("#page-primer"), { onLaunch: launchFromPrimer, onOpenErrata: () => setPage("errata") });
-  initErrataPage($("#page-errata"), { onOpenInstrument: () => setPage("instrument"), onOpenPrimer: () => setPage("primer") }).then((r) => { errataApi = r; });
+  initPrimerPage($("#page-primer"), { onLaunch: launchFromPrimer });
+  initErrataPage($("#page-errata")).then((r) => { errataApi = r; });
   dataPage = new DataPage($("#page-data"), api);
 
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
@@ -356,7 +356,24 @@ function onSnapshot(meta, A) {
     brief.render(S, { busy: false });
     dataPage?.syncActive();
   }
-  if (meta.selection && !S.sel) select(meta.selection);
+  if (!S.sel) {
+    const pv = S.pendingView;
+    S.pendingView = null;
+    if (pv?.selection) {
+      select(pv.selection);
+    } else if (pv?.conj != null) {
+      const dets = meta[pv.conj ? "c_detections" : "nc_detections"] || [];
+      if (dets.length) {
+        const best = [...dets].sort((a, b) => b.strength - a.strength)[0];
+        select({ alpha: best.alpha, f: best.f ?? 0, conj: pv.conj });
+      } else if (meta.selection) {
+        select(meta.selection);
+        setKind(pv.conj);
+      }
+    } else if (meta.selection) {
+      select(meta.selection);
+    }
+  }
 }
 
 function onSelection(meta, A) {
@@ -394,7 +411,11 @@ function onLive(meta, A) {
   chan.pushRows(A.wf_rows.data, A.wf_rows.shape[0]);
   const n = A.psd.data.length, f = new Float32Array(n);
   for (let i = 0; i < n; i++) f[i] = (i - n / 2) / n;
-  chan.setPSD(f, A.psd.data, null);
+  const thFull = S.snap?.arrays?.psd_theory?.data;
+  const thLive = thFull && thFull.length % n === 0
+    ? Float32Array.from({ length: n }, (_, i) => thFull[i * (thFull.length / n)])
+    : null;
+  chan.setPSD(f, A.psd.data, thLive);
   if (A.nc_cdp && cdp.data) cdp.set({ ...cdp.data, nc: A.nc_cdp.data, c: A.c_cdp.data,
     thN: meta.nc_threshold ?? cdp.data.thN, thC: meta.c_threshold ?? cdp.data.thC });
   if (A.probe_z) probe.push(A.probe_z.data, A.probe_mean.data, A.probe_count.data[0]);
@@ -421,17 +442,13 @@ function importSceneJson(spec, analysis) {
   S.preset = null;
   S.custom = true;
   S.sel = null;
+  S.pendingView = null;
   S.spec = structuredClone(spec);
   if (analysis) S.analysis = { ...S.analysis, ...analysis };
   composer.load(S.spec, S.analysis, null);
   updateSceneTrigger("Imported scene", "JSON");
   configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
   dataPage?.syncActive();
-}
-
-function sampleRate(name) {
-  const m = /fs[_-]?(\d+(?:\.\d+)?)\s*([kMG]?)Hz/i.exec(name);
-  return m ? +m[1] * ({ "": 1, k: 1e3, K: 1e3, m: 1e6, M: 1e6, g: 1e9, G: 1e9 }[m[2]] ?? 1) : null;
 }
 
 // ------------------------------------------------------------------------------ hero data
@@ -687,7 +704,7 @@ function togglePlay() {
   brief.render(S, { busy: S.busy });
 }
 
-function loadPreset(p, send_ = false) {
+function loadPreset(p, send_ = false, conjOverride = undefined) {
   if (send_ && S.spec) pushHistory();
   S.preset = p;
   S.custom = false;
@@ -701,6 +718,12 @@ function loadPreset(p, send_ = false) {
   S.spec = structuredClone(p.spec);
   S.analysis = analysis;
   S.sel = null;
+  const wantConj = conjOverride !== undefined ? conjOverride : (p.view?.conj != null ? Boolean(p.view.conj) : null);
+  S.pendingView = { conj: wantConj, selection: conjOverride !== undefined ? null : (p.view?.selection || null) };
+  const cFlag = wantConj != null ? wantConj : Boolean(p.view?.selection?.conj);
+  S.view.conj = cFlag;
+  syncSeg('#hero .seg[data-key="conj"]', cFlag ? "1" : "0");
+  cdp.conj = cFlag;
   const q = p.view?.quantity || "C";
   S.view.quantity = q;
   syncSeg('#hero .seg[data-key="quantity"]', q);

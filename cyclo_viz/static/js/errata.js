@@ -40,7 +40,7 @@ const FILTERS = [
   ["read", "Source inspection"],
 ];
 
-export async function initErrataPage(root, { onOpenInstrument, onOpenPrimer }) {
+export async function initErrataPage(root) {
   let data;
   try {
     const r = await fetch("/api/errata");

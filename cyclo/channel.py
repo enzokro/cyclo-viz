@@ -28,6 +28,8 @@ def cfo(x, offset):
          doc="Two-ray channel h(t) = δ(t) + ρ·δ(t − d). Frequency-selective fading reshapes S^α(f) by "
              "H(f+α/2)·H*(f−α/2), but cycle frequencies are untouched.")
 def multipath(x, delay, level_db, phase_deg):
+    if delay < 0 or delay > 4096:
+        raise ValueError(f"multipath delay must be in [0, 4096], got {delay}")
     rho = 10 ** (level_db / 20) * cmath.exp(1j * math.radians(phase_deg))
     return x.filter([(0.0, 1.0), (delay, rho)])
 
@@ -35,7 +37,10 @@ def multipath(x, delay, level_db, phase_deg):
 @channel("doppler", "Doppler scale", [P("scale_pct", 0.5, "Time compression", lo=-5.0, hi=5.0, step=0.01, unit="%")],
          doc="x(a·t) with a = 1 + ε: every cycle frequency is multiplied by a.")
 def doppler(x, scale_pct):
-    return x.timescale(1 + scale_pct / 100)
+    a = 1 + scale_pct / 100
+    if not (0.1 <= a <= 10.0):
+        raise ValueError(f"doppler scale factor 1 + ε must be in [0.1, 10], got {a}")
+    return x.timescale(a)
 
 
 @channel("wobble", "Oscillating Doppler",
@@ -45,6 +50,8 @@ def doppler(x, scale_pct):
              "cycle frequency α grows Bessel sidebands α + n/P (FM index ≈ αDP). Short P: you see the "
              "comb. Long P: the comb is too fine to resolve and α breathes instead — press play.")
 def wobble(x, depth_pct, period):
+    if period <= 0:
+        raise ValueError(f"wobble period must be positive, got {period}")
     D = depth_pct / 100
     return x.vibrate(D * period / (2 * math.pi), period)
 
@@ -56,12 +63,14 @@ def wobble(x, depth_pct, period):
              "and spectral lines see the phase itself and vanish — in the long run: a record shorter than "
              "~1/(2πβ) still shows them.", seeded=True)
 def phase_noise(x, linewidth, *, seed, key=0):
+    if linewidth < 0:
+        raise ValueError(f"phase_noise linewidth must be ≥ 0, got {linewidth}")
     return x.phase_noise(linewidth, seed=seed, key=7777 + key)                   # each op its own oscillator
 
 
 @channel("iq", "I/Q imbalance",
          [P("gain_db", 1.0, "Gain mismatch", lo=-3.0, hi=3.0, step=0.05, unit="dB"),
           P("phase_deg", 5.0, "Phase mismatch", lo=-20.0, hi=20.0, step=0.1, unit="°")],
-         doc="y = K₁x + K₂x*. The conjugate image gives even QPSK a conjugate feature at 2f₀.")
+         doc="y = K₁x + K₂x*. The conjugate image gives even QPSK conjugate features at α = k/T₀ (centred at f = ±f₀).")
 def iq(x, gain_db, phase_deg):
     return x.iq_imbalance(gain_db, phase_deg)

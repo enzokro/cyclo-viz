@@ -245,7 +245,7 @@ def main():
     print("|---|---|---|")
     for name, (off, sd, shape) in our_fsm().items():
         print(f"| {name} | {off:+.3f} ± {sd:.3f} | {shape:.3f} |")
-    print("\n## Why his FSM's level grows with α: his estimator as his post describes it, on our rendering (dB)\n")
+    print("\n## Why his FSM's level attenuates with |α| (loss in theory − estimate, dB)\n")
     print("Whole-bin shifts of a 2×-padded transform, the separation α·2N rounded down; losses from each one's α = 0.\n")
     print("| feature | his published loss | his FSM, simulated | the same with exact shifts |")
     print("|---|---|---|---|")

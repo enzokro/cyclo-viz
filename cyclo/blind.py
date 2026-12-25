@@ -183,7 +183,7 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
                      multiples are detections (with every peak over the threshold reported, GSM's
                      TDMA lines include one at its symbol rate / 12) — or, for a waveform that repeats whole
                      (identical pulses: every harmonic is there, all of coherence ≈ 1, so the
-                     strongest may be any, Spooner's chirp train's 573rd), its repetition rate in
+                     strongest may be any, Spooner's chirp train's 637th), its repetition rate in
                      the lag domain (`lag_period`), when the strongest is a multiple of it and the
                      comb is there all the way up (`complete_comb`; not a TDMA frame's). The
                      refinement is the ML frequency of that member's lag products over all of x,
@@ -422,16 +422,24 @@ def label(alpha: float, conj: bool, f0: float | None, rate: float | None, tol: f
     near = lambda pred: abs(_wrap(alpha - pred)) < tol
     sign = lambda k: f"{k:+d}"                      # as theory writes it: '2f₀-1/T', '2f₀+1/(2T)'
     if not conj:
-        k = round(abs(alpha) / rate)
-        return f"{k}/T" if k and near(k * rate * (1 if alpha >= 0 else -1)) else ""
+        for r in (0, -1, 1, -2, 2):                     # prefer direct k/T in [0, 1) before mod-1 aliases
+            au = alpha + r
+            k = round(abs(au) / rate)
+            if k and near(k * rate * (1 if au >= 0 else -1)):
+                return f"{k}/T"
+        return ""
     if f0 is None:
         return ""
-    k = round((alpha - 2 * f0) / rate)
-    if near(2 * f0 + k * rate):
-        return "2f₀" + (f"{sign(k)}/T" if k else "")
-    h = round(2 * (alpha - 2 * f0) / rate)
-    if h % 2 and near(2 * f0 + h * rate / 2):
-        return f"2f₀{sign(h)}/(2T)"
+    for r in (0, -1, 1, -2, 2):                         # prefer unaliased r = 0 before mod-1 wraps
+        au = alpha + r
+        k = round((au - 2 * f0) / rate)
+        if near(2 * f0 + k * rate):
+            return "2f₀" + (f"{sign(k)}/T" if k else "")
+    for r in (0, -1, 1, -2, 2):
+        au = alpha + r
+        h = round(2 * (au - 2 * f0) / rate)
+        if h % 2 and near(2 * f0 + h * rate / 2):
+            return f"2f₀{sign(h)}/(2T)"
     return ""
 
 
@@ -491,9 +499,10 @@ def candidates(x: torch.Tensor, est: dict | None = None, nchan: int = 64, pfa: f
     two. It is a new signal's own line at order n (`why` 'own'), or the cross term of a listed
     signal's line with a new one's at a lower order k (BPSK beside QPSK: QPSK's x⁴ line is buried
     in BPSK's x⁴ self-noise, but x⁸ holds C(8,4)·x_b⁴x_q⁴ at their sum; then the new signal's own
-    line must show at x^k at the single-bin level). Either way it needs its own rate lattice: a
-    line of x^k, or at k = 2 a conjugate feature, at c' ± R′ or ± 3R′ for an R′ = m·R (R a family,
-    m ≤ 4) that is neither a listed signal's rate nor in integer ratio with one. It is centred on
+    line must show at x^k at the single-bin level). Either way it needs its own rate lattice: at
+    least two distinct odd lattice points (c' ± R′ or ± 3R′) of x^k lines or (at k = 2) conjugate
+    features for an R′ = m·R (R a family, m ≤ 4) that is neither a listed signal's rate nor its
+    half/quarter subharmonic. It is centred on
     the strongest line of its lattice within ±2.5R′ by power (a PAM's |∫pⁿe^{−i2πkt/T}| peaks at
     k = 0), or between two equal ones R′ apart (the offset family).
 

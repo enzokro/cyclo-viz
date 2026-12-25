@@ -90,14 +90,14 @@ PRESETS = [
          spec={"seed": 10, "noise_db": -10, "sources": [
              {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05}],
              "channel": [{"type": "wobble", "depth_pct": 3.0, "period": 2 ** 19}]},
-         view={"alpha_max": 0.15}),
+         view={"alpha_max": 0.15, "selection": {"alpha": 0.1, "f": 0.05, "conj": False}}),
     dict(id="iq", title="I/Q imbalance", category="Channels", tagline="A conjugate feature from nowhere",
          story="QPSK has no conjugate features — until the receiver's I and Q arms mismatch. The image "
                "y = K₁x + K₂x* correlates mirrored frequencies: conjugate features at α = k/T₀.",
          spec={"seed": 11, "noise_db": -15, "sources": [
              {"type": "linear", "constellation": "qpsk", "rate": 0.125, "carrier": -0.08, "rolloff": 0.5}],
              "channel": [{"type": "iq", "gain_db": 1.5, "phase_deg": 8}]},
-         view={"alpha_max": 0.5}),
+         view={"alpha_max": 0.5, "conj": True}),
     dict(id="phasenoise", title="Phase noise", category="Channels", tagline="What a free-running oscillator erases",
          story="The oscillator's phase random-walks. Non-conjugate features see only its change over the lag τ: "
                "they survive, blurred by a Lorentzian of width β. Conjugate features and the pilot tone's spectral "

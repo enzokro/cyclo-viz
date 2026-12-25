@@ -93,28 +93,54 @@ def synthesize(coef: torch.Tensor, alphas, n: int, n0: int = 0) -> torch.Tensor:
     return E @ coef
 
 
+def project_sines(z: torch.Tensor, alphas, n0: int = 0) -> torch.Tensor:
+    """Orthogonal L² projection coefficients onto span{e^{i2παt} : α ∈ alphas}.
+    Solves G·c = ⟨z·e^{−i2παt}⟩ using the closed-form Dirichlet Gram matrix G_{pq} in O(|A|²),
+    preventing correlated or near-aliased cycle frequencies from double-counting a moment."""
+    y = sine_waves(z, alphas, n0)
+    m = len(alphas)
+    if m <= 1 or m > 512:
+        return y
+    N = len(z)
+    a = torch.as_tensor(alphas, dtype=torch.float64)
+    d = ((a[:, None] - a[None, :] + 0.5) % 1.0) - 0.5
+    small = d.abs() < 1e-12
+    ds = torch.where(small, torch.ones_like(d) * 0.25, d)
+    ratio = torch.where(small, torch.ones_like(d), torch.sin(math.pi * ds * N) / (N * torch.sin(math.pi * ds)))
+    G = cis_cycles(-d * (n0 + 0.5 * (N - 1))) * ratio
+    G = G + 1e-10 * torch.eye(m, dtype=G.dtype)
+    c = torch.linalg.solve(G, y.cpu().to(torch.complex128))
+    return c.to(torch.complex64).to(z.device)
+
+
 def cycle_set(k: int, j: int, f0: float, rate: float, harmonics: int):
     "Cycle frequencies of a k-th order, j-conjugate lag product of a PAM-type signal."
     return [(k - 2 * j) * f0 + h * rate for h in range(-harmonics, harmonics + 1)]
 
 
-def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: float = 1e-9):
-    """Every sampled cycle frequency that lag product can have, each once mod 1. A sampled signal
-    lives in |f| < ½, so its k-th power in |f| < k/2: |h·rate| ≤ k/2 (at integer T, the whole
-    DFT set of T frequencies). Short pulses fill it — a Gaussian pulse of BT = 1 has 4th-order
-    harmonics far past |h| = k. Once each: a moment built from two copies of one sine wave
-    (2/3 ≡ −1/3 at T = 3) counts it twice. `tol` is the record's resolution: an estimated rate a
-    hair off 1/4 puts h = ±2 1e-7 apart, one sine wave to any record shorter than 10⁷."""
-    out = []
-    for a in cycle_set(k, j, f0, rate, max(harmonics, math.ceil(k / (2 * rate)))):
-        if all(abs((a - b + 0.5) % 1 - 0.5) > tol for b in out):
-            out.append(a)
+def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: float = 1e-9,
+               extra_signals: list[tuple[float, float]] | None = None):
+    """Every sampled cycle frequency that lag product can have, each once mod 1. Harmonics are
+    ordered by ascending |h| (0, 1, −1, 2, −2, …) so low-order terms with minimal rate-error
+    magnification win as canonical representatives rather than ±H splitting a single alias."""
+    sigs = [(f0, rate)] + [s for s in (extra_signals or ()) if s[0] is not None and s[1]]
+    out: list[float] = []
+    for f_s, r_s in sigs:
+        if not r_s or r_s <= 0:
+            continue
+        H = max(harmonics, math.ceil(k / (2 * r_s)))
+        ordered_h = sorted(range(-H, H + 1), key=lambda h: (abs(h), h < 0))
+        for h in ordered_h:
+            a = (k - 2 * j) * f_s + h * r_s
+            if all(abs((a - b + 0.5) % 1 - 0.5) > tol for b in out):
+                out.append(a)
     return out
 
 
 @estimator("cyclic_cumulants", "moments", legacy=("harmonics", "zero_mean", "n0"))
 def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2, 1), (4, 0), (4, 1), (4, 2)), *,
-                     harmonics: int = 3, zero_mean: bool | None = None, n0: int = 0, taus=None) -> dict:
+                     harmonics: int = 3, zero_mean: bool | None = None, n0: int = 0, taus=None,
+                     extra_signals: list[tuple[float, float]] | None = None) -> dict:
     """Cyclic cumulants C_x^α(n, m; τ) at α = (n−2m)f₀ + h·rate, |h| ≤ harmonics.
 
     Method (time-domain, after Spooner): estimate each lower-order temporal moment function by
@@ -128,9 +154,19 @@ def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2
     `zero_mean=None` (default) skips odd-order partitions only when x has no significant
     first-order spectral lines, so non-zero-mean signals (OOK, AM) automatically subtract their
     time-varying mean while symmetric constellations (PSK, QAM) avoid odd-order estimation noise."""
+    from .caf import find_lines, ml_frequency
+    found_lines = find_lines(x, n0=n0) if (zero_mean is None or not zero_mean) else []
+    if found_lines and all(n >= 2 for n, _ in orders):
+        lat1 = moment_set(1, 0, f0, rate, harmonics, 1.0 / len(x), extra_signals=extra_signals)
+        off = [ml_frequency(x, l.freq, 1.5 / len(x)) for l in found_lines
+               if all(abs((l.freq - b + 0.5) % 1 - 0.5) > 2.0 / len(x) for b in lat1)]
+        if off:
+            x = x - synthesize(project_sines(x, off, n0), off, len(x), n0)
+            if zero_mean is None:
+                found_lines = [l for l in found_lines
+                               if any(abs((l.freq - b + 0.5) % 1 - 0.5) <= 2.0 / len(x) for b in lat1)]
     if zero_mean is None:
-        from .caf import find_lines
-        zero_mean = not bool(find_lines(x))
+        zero_mean = not bool(found_lines)
     out, tmf = {}, {}
 
     def lags_of(n, m):
@@ -144,8 +180,8 @@ def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2
 
     def moment_zero(k, j):
         if (k, j) not in tmf:
-            A = moment_set(k, j, f0, rate, harmonics, 0.5 / len(x))
-            coef = sine_waves(lag_power(x, k, j), A, n0)
+            A = moment_set(k, j, f0, rate, harmonics, 1.0 / len(x), extra_signals=extra_signals)
+            coef = project_sines(lag_power(x, k, j), A, n0)
             tmf[k, j] = synthesize(coef, A, len(x), n0)
         return tmf[k, j]
 
@@ -166,8 +202,8 @@ def cyclic_cumulants(x: torch.Tensor, f0: float, rate: float, orders=((2, 0), (2
             def moment_lag(spec):
                 if spec not in local:
                     k, j = len(spec), sum(c for _, c in spec)
-                    Am = moment_set(k, j, f0, rate, harmonics, 0.5 / M)
-                    coef = sine_waves(lag_product(x, spec, lo, hi), Am, n0 + lo)
+                    Am = moment_set(k, j, f0, rate, harmonics, 1.0 / M, extra_signals=extra_signals)
+                    coef = project_sines(lag_product(x, spec, lo, hi), Am, n0 + lo)
                     local[spec] = synthesize(coef, Am, M, n0 + lo)
                 return local[spec]
 

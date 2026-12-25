@@ -88,10 +88,26 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
     a band edge erring safe through the Welch PSD's own smoothing.)"""
     dev, c, M = x.device, nchan // 2, pad * N
     n_psd = min(1024, 1 << (len(x).bit_length() - 1))
-    f_w, S_w = psd(x, n_psd, hop=max(1, n_psd // 4))
+    hop_psd = max(1, n_psd // 4)
+    f_w, S_w = psd(x, n_psd, hop=hop_psd)
     nu = (torch.arange(M, dtype=torch.float64) - M // 2) / M                  # fine grid ν_j
-    S0 = torch.from_numpy(__import__("numpy").interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
-                                                     period=1.0)).to(dev, torch.float32)
+    np_mod = __import__("numpy")
+    S0 = torch.from_numpy(np_mod.interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
+                                        period=1.0)).to(dev, torch.float32)
+    Sc0: torch.Tensor | None = None
+    if not conj:
+        from .spectral import stft
+        Xw, _, _ = stft(x, n_psd, hop_psd, "hann", absolute=False)
+        w2_p = float((make_window("hann", n_psd, dev) ** 2).sum())
+        neg_p = (-torch.arange(n_psd, device=dev)) % n_psd
+        Sc_w = (Xw * Xw[:, neg_p]).mean(0) / w2_p
+        K_p = max(1, Xw.shape[0])
+        sig_mask = Sc_w.abs() ** 2 > (4.0 / K_p) * S_w * S_w[neg_p]
+        if bool(sig_mask.any()):
+            sc_np = torch.where(sig_mask, Sc_w, torch.zeros_like(Sc_w)).cpu().to(torch.complex128).numpy()
+            re_i = np_mod.interp(nu.numpy(), f_w.numpy(), sc_np.real, period=1.0)
+            im_i = np_mod.interp(nu.numpy(), f_w.numpy(), sc_np.imag, period=1.0)
+            Sc0 = torch.complex(torch.from_numpy(re_i), torch.from_numpy(im_i)).to(dev, torch.complex64)
     w = make_window(window, nchan, dev)
     wc = torch.zeros(M, device=dev)
     wc[:nchan] = w
@@ -103,7 +119,7 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
     V = torch.empty(M, nchan, device=dev)
     q = torch.arange(M, device=dev) - M // 2
     for k in range(nchan):
-        sh = (k - c) * M // nchan                                             # f_k on the fine grid
+        sh = round((k - c) * M / nchan)                                       # f_k on the fine grid
         Wk = torch.roll(Wc, sh)
         A = Wk ** 2 * S0
         if conj:
@@ -112,6 +128,8 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
             R = R + torch.fft.ifft(F(B) ** 2).real                             # X·X self-term
         else:
             R = torch.fft.ifft(F(A) * fS0.conj()).real                         # Σ_j A(j)·S0(j − a)
+            if Sc0 is not None:                                                # improper / real pairing
+                R = R + torch.fft.ifft(F(Wk * Sc0) * F(Wk * Sc0.conj())).real
         a = (sh + q) % M                                                       # α-index of each strip cell
         V[:, k] = R[a].clamp(min=0)
     return V * scale

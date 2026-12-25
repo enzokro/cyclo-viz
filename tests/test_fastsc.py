@@ -244,3 +244,26 @@ def test_fast_sc_guide_is_calibrated(conj):
     img = cyclo.scf.fast_sc_image(cyclo.build(scene("bpsk-rrc")).render(1 << 15), 64, conj=conj, rows=256, cols=64,
                                   alpha_range=rng)
     assert float(img["profile"].max()) > 2 * cyclo.scf.fast_sc_guide(img, 1e-3)
+
+
+def test_guides_at_narrow_alpha_and_real_noise_and_odd_nchan():
+    """H₀ guides exclude the α = 0 PSD main lobe at narrow alpha_max (bearing/OFDM spans), calibrate
+    real-valued non-conjugate f = 0 self-pairs, and Fast-SC handles odd nchan and α → 1."""
+    noise = cyclo.build({"seed": 12, "noise_db": -10, "sources": [{"type": "noise_band", "center": 0.0, "bandwidth": 0.3}]}).render(1 << 16)
+    for amax in (0.05, 0.01):
+        fg = cyclo.scf.fam_guide(cyclo.scf.fam_image(noise, 128, alpha_range=(0.0, amax)), 1e-3)
+        sg = cyclo.scf.fast_sc_guide(cyclo.scf.fast_sc_image(noise, 128, alpha_range=(0.0, amax)), 1e-3)
+        assert 0.10 < fg < 0.35 and 0.10 < sg < 0.35, (amax, fg, sg)
+
+    torch.manual_seed(0)
+    rw = torch.randn(1 << 16)
+    pl_r = cyclo.ssca(rw, 64, conj=False, pad=1)
+    V_r = cyclo.detect.null_variance(rw, 64, pl_r.S.shape[0], False, pad=1)
+    f0_mask = (pl_r.f.abs() < 1e-6) & (pl_r.alpha.abs() > 0.02) & (pl_r.alpha.abs() < 0.98)
+    assert 0.80 < float((pl_r.S.abs() ** 2 / V_r)[f0_mask].mean()) < 1.20
+
+    bp = cyclo.build(scene("bpsk-rrc")).render(1 << 14)
+    s64 = float(cyclo.fast_sc(bp, 64, conj=True, alphas=[0.2]).S.abs().max())
+    s65 = float(cyclo.fast_sc(bp, 65, conj=True, alphas=[0.2]).S.abs().max())
+    assert abs(s64 - s65) / s64 < 0.06
+    assert cyclo.fast_sc(bp, 64, conj=True, alpha_range=(0.98, 1.0)).S.numel() > 0

@@ -18,7 +18,7 @@ const INFO = {
       "Coherence |C| normalises correlation to [0, 1]; |S| is its unnormalised level (dB). Conjugate pairs correlate X(f + α/2) with X(α/2 − f) and vanish unless E{a²} ≠ 0 (BPSK, ASK, MSK, GMSK, AM) or I/Q imbalance is present.",
       "Use the <em>est / th</em> wipe to compare against exact theory. Drag to orbit, scroll to zoom, double-click to reset, click any peak to link views.",
     ],
-    eq: String.raw`C^{\alpha}(f)=\frac{S^{\alpha}(f)}{\sqrt{S^{0}(f{+}\frac{\alpha}{2})\,S^{0}(f{-}\frac{\alpha}{2})}},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)\,e^{-i2\pi f\tau}\,d\tau`,
+    eq: String.raw`C^{\alpha}(f)=\frac{S^{\alpha}(f)}{\sqrt{S^{0}(f{+}\frac{\alpha}{2})\,S^{0}(\pm(f{-}\frac{\alpha}{2}))}},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)\,e^{-i2\pi f\tau}\,d\tau`,
     how: "FAM (Roberts, Brown & Loomis 1991) or Fast-SC (Antoni et al. 2017), full-record smooth_len, 2× padded in α, equalised by R_w(δ). Theory sums discrete-time aliases explicitly.",
   },
   cdp: {
@@ -36,8 +36,8 @@ const INFO = {
       "One cycle frequency α plotted across spectral frequency f. Shift the signal by −α/2 and +α/2 so both components land on f, then take their Welch cross-spectrum.",
       "The shaded band is ±2σ Welch standard error (including Isserlis' improper pairing |S<sub>c</sub>(2f)|²). For bandlimited PSK, non-conjugate features live solely in the roll-off overlap.",
     ],
-    eq: String.raw`S_x^{\alpha}(f)=S_{uv}(f),\quad u(t)=x(t)e^{-i\pi\alpha t},\ v(t)=x^{(*)}(t)e^{+i\pi\alpha t}`,
-    how: "Time-smoothed cyclic periodogram (`scf_slice(..., err=True)`); exact theory dashed.",
+    eq: String.raw`S_{x^{(*)}}^{\alpha}(f)=S_{uv}(f),\quad u(t)=x(t)e^{-i\pi\alpha t},\ v(t)=x^{(*)}(t)e^{+i\pi\alpha t}`,
+    how: "Time-smoothed cyclic periodogram (`scf_slice(..., err=True)`); v uses x(t) for S_x^α and x*(t) for conjugate S_{x*}^α.",
   },
   hos: {
     title: "Higher-order cyclic cumulants",
@@ -45,7 +45,7 @@ const INFO = {
       "Cumulants strip out every lower-order moment contribution. Gaussian noise vanishes above order two, so the pattern over (n, m) identifies the constellation even in heavy noise.",
       "Carrier f₀ and rate 1/T are estimated blind before sine-wave extraction; non-zero-mean signals subtract first-order lines automatically.",
     ],
-    eq: String.raw`C_x^{\alpha}(n,m)=\Big\langle\sum_{P}(-1)^{p-1}(p-1)!\prod_{\nu\in P}R_{\nu}(t)\,e^{-i2\pi\alpha t}\Big\rangle`,
+    eq: String.raw`C_x^{\alpha}(n,m)=\Big\langle\Big[\sum_{P}(-1)^{|P|-1}(|P|-1)!\prod_{\nu\in P}R_{\nu}(t)\Big]e^{-i2\pi\alpha t}\Big\rangle_t`,
     how: "Sine-wave extraction → moment-to-cumulant formula (Gardner & Spooner 1994), plotted as |C(n,m)|^{2/n}/P with 8-block batch-means standard errors.",
   },
   wf: {
@@ -61,7 +61,7 @@ const INFO = {
     title: "Sub-band probe",
     body: [
       "Demodulates sub-bands f₁ and f₂ to baseband and multiplies frame by frame. Each dot is one product; their running mean (gold vector) converges to C<sup>α</sup>(f).",
-      "Under H₀ the cloud is circular and the mean stays inside the red 1/√K circle. At a true cycle frequency the mean locks onto the violet theory radius.",
+      "Under H₀ the cloud is circular and the mean hovers around the red ~1/√K null-expectation circle. At a true cycle frequency the mean locks onto the violet theory radius.",
     ],
     eq: String.raw`\hat C^{\alpha}(f)=\frac{1}{K}\sum_{m=1}^{K}\frac{X_m(f_1)\,X_m^{(*)}(f_2)}{\sqrt{P_1 P_2}}`,
     how: "`cyclo.subband_probe` / `cyclo.ProbeStream` at exact frequencies f₁, f₂ (Hann window, 50% overlap).",
@@ -210,14 +210,14 @@ const PRIMER = [
     n: "08", id: "p-hos", short: "Higher order",
     title: "Higher-order cyclic cumulants",
     body: "Cyclic cumulants extend this picture to orders three and above. Gaussian noise has zero cumulants beyond order two, so their pattern across (n, m) separates modulations that look alike at second order.",
-    eq: String.raw`C_x^{\alpha}(n,m)=\Big\langle \sum_{P}(-1)^{p-1}(p-1)!\prod_{\nu\in P}R_x(t;\nu)\;e^{-i2\pi\alpha t}\Big\rangle`,
+    eq: String.raw`C_x^{\alpha}(n,m)=\Big\langle\Big[\sum_{P}(-1)^{|P|-1}(|P|-1)!\prod_{\nu\in P}R_x(t;\nu)\Big]e^{-i2\pi\alpha t}\Big\rangle_t`,
     try: { preset: "qpsk", tab: "hos", label: "QPSK cumulants" },
   },
   {
     n: "09", id: "p-cpm", short: "CPM & Laurent",
     title: "Beyond independent symbols",
     body: "Continuous-phase modulations like GMSK are nonlinear: the phase remembers every bit sent. Laurent showed they decompose <em>exactly</em> into sums of PAM trains with correlated pseudo-symbols. For h = ½, alternating real and imaginary pseudo-symbols place conjugate features at 2f₀ ± 1/(2T).",
-    eq: String.raw`S_x^{\alpha}(f)=\frac{1}{T}\sum_{K,K'}C_K\big(f+\tfrac{\alpha}{2}\big)C^{*}_{K'}\big(f-\tfrac{\alpha}{2}\big)\sum_{l}c^{KK'}_{m}(l)\,e^{-i2\pi(f-\frac{\alpha}{2})lT}`,
+    eq: String.raw`S_x^{\alpha}(f)=\frac{1}{T}\sum_{K,K'}C_K\big(f+\tfrac{\alpha}{2}\big)C^{*}_{K'}\big(f-\tfrac{\alpha}{2}\big)\sum_{l}c^{KK'}(l)\,e^{-i2\pi(f-\frac{\alpha}{2})lT}`,
     try: { preset: "gmsk", conj: true, label: "GMSK" },
   },
   {
@@ -248,7 +248,7 @@ const REFS = [
   ["C. M. Spooner", "The Cyclostationary Signal Processing Blog", "cyclostationary.blog"],
 ];
 
-export function initPrimerPage(root, { onLaunch, onOpenErrata }) {
+export function initPrimerPage(root, { onLaunch }) {
   const tocLinks = [];
   const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Primer chapters" });
   const sections = [];

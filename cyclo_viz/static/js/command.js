@@ -190,7 +190,7 @@ export class CommandPalette {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         this.open ? this.hide() : this.show();
-      } else if (!e.target.closest("input, select, textarea") && e.key === "/") {
+      } else if (!e.target.closest("input, select, textarea") && e.key === "/" && this.api.state().page !== "errata") {
         e.preventDefault();
         this.show();
       }

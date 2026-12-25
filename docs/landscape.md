@@ -91,8 +91,9 @@ as f_c = 0.05 and 1/T₀ = 0.1. Blind analysis (`cyclo.blind`) of all of them:
 ### Spooner's gallery of cyclic cumulants
 
 The [gallery of cyclic cumulants](https://cyclostationary.blog/2023/08/14/a-gallery-of-cyclic-cumulants/)
-gives rect BPSK with rate 1/8, where our theory agrees on |C⁰(4,2)| = 2. His estimates use
-non-zero lag vectors τ; ours are zero-lag only. That is a gap.
+gives rect BPSK with rate 1/8, where our theory agrees on |C⁰(4,2)| = 2. Both `cyclic_cumulants(..., taus=...)`
+and `theory.cyclic_cumulant(..., taus=...)` now evaluate general non-zero lag vectors τ; automated cross-checking
+against the post's plotted curves remains a follow-up.
 
 ### Spooner's captured signals, against the standards
 
@@ -474,7 +475,7 @@ code; **docs** = read only the documentation or paper.
 | [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's whole-bin shift loses 7 dB at an off-grid α; the coherence is not one (it divides by the raw transform). Its examples are good onboarding presets. |
 | [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus a TSM cyclic periodogram and coherence (acoustics) | **compared** | A correct TSM up to a time axis stretched by Ndft/(Ndft − 1) (0.1 dB) and a rectangular window's leakage. Overlaps our vibration and impacts scenarios. |
 | [phwl/cyclostationary](https://github.com/phwl/cyclostationary) | Python | FAM; S3CA, a sparse-FFT SSCA (Li, …, Spooner, Leong) | **compared** (FAM) | The FAM (Da Costa's AUTOFAM by way of avian2's, as PySDR's is Da Costa's) is calibrated and places features right, but drops half the record when its frame count is just under a power of two (a slip of the ports, not of AUTOFAM). S3CA (Sep 2026) not compared: a speed method for top-κ peaks. |
-| [gr-CycloDSP](https://github.com/krono-i2/gr-CycloDSP) ([paper](https://arxiv.org/abs/2405.16911)) | C++/Python, GNU Radio | streaming cyclic cross-correlation (direct method) | docs | No FAM/SSCA; compares to GMSK theory visually. Streaming is a direction we do not cover. |
+| [gr-CycloDSP](https://github.com/krono-i2/gr-CycloDSP) ([paper](https://arxiv.org/abs/2405.16911)) | C++/Python, GNU Radio | streaming cyclic cross-correlation (direct method) | docs | No FAM/SSCA; compares to GMSK theory visually. GNU Radio flowgraph integration is a direction we do not cover (`cyclo` provides PyTorch `CAFStream` and `ProbeStream`). |
 | [SSTGroup/Cyclostationary-Signal-Processing](https://github.com/SSTGroup/Cyclostationary-Signal-Processing) | MATLAB | detection papers' code | docs | Multi-antenna CS detectors; a source for detection baselines. |
 | [Screeen/cMWF](https://github.com/Screeen/cMWF), [Screeen/cmpdr](https://github.com/Screeen/cmpdr) | Python | cyclic multichannel Wiener filter, MPDR beamforming for almost-cyclostationary processes | docs | FRESH-type filtering and beamforming. We have none yet. |
 | [efsierraa/PyCycloVarREB](https://github.com/efsierraa/PyCycloVarREB) | Python | angular-domain cyclostationarity for bearing faults | docs | Order tracking / angular resampling: a gap for our bearing scenario under speed variation. |
@@ -533,9 +534,10 @@ both are limited by Δf. CPS_W is as correct as our TSM, and libcsp's FSM, TSM a
 Where ours is slower, it says so (the whole-plane timings above).
 
 **From the data to the instrument:** any of the gallery's files (or a capture in `.npy` or raw
-complex float32) opens in the visualizer, where each detection is named by what the blind
-estimates find, and, when the file name states fs, read out in hertz: the WCDMA capture shows
-its chip rate as 3.8400 MHz without being told it is WCDMA. Its "carrier", by contrast, rests on
+complex float32) loads directly via `cyclo.read_tim` / `cyclo.io.parse_signal`, and every synthetic
+scene in `CycloViz` exports as a reproducible SigMF v1.2 archive, `.tim`, `.npy`, or `.cf32`. Under
+blind analysis (`cyclo.blind.estimates`), the WCDMA capture shows its chip rate as 3.8400 MHz (at
+stated fs) without being told it is WCDMA. Its "carrier", by contrast, rests on
 a single x⁴ line at λ = 25 (the threshold is 21; 0.1% of the x⁴ power) far from 4× the band
 centre: WCDMA's many code channels sum to nearly Gaussian, so the line is significant but not a
 carrier. The panel shows each carrier's λ, so a reader can see when one rests on a whisker.

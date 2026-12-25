@@ -5,7 +5,6 @@ import { onThemeChange, T, THEME_LIST } from "./theme.js";
 import { el } from "./util.js";
 
 const COLORMAPS = ["obsidian", "phosphor", "magma", "inferno", "viridis", "cividis"];
-export const FORMATS = ".tim,.npy,.cf32,.cfile,.fc32";
 
 const SVG_SHUFFLE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h2.4l5.2 6H14M11.8 8.8 14 11l-2.2 2.2M2 11h2.4l1.4-1.6M9.6 5H14M11.8 2.8 14 5l-2.2 2.2"/></svg>`;
 const SVG_CLOSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`;
@@ -190,26 +189,9 @@ export class Composer {
     this.render();
   }
 
-  loadRecording(info, analysis) {
-    this.recording = info;
-    this.preset = null;
-    this.spec = { recording: info.id };
-    this.analysis = { ...analysis };
-    this.render();
-  }
-
   setColormap(cmap) {
     this.cmap = cmap;
     if (this.tab === "engine") this.render();
-  }
-
-  promptOpen() {
-    if (!this._fileInput) {
-      this._fileInput = el("input", { type: "file", accept: FORMATS, style: { display: "none" } });
-      this._fileInput.onchange = () => { if (this._fileInput.files[0]) this.onOpen(this._fileInput.files[0]); this._fileInput.value = ""; };
-      document.body.append(this._fileInput);
-    }
-    this._fileInput.click();
   }
 
   emit(draft) { this.onSpec(structuredClone(this.spec), draft); }
@@ -289,20 +271,7 @@ export class Composer {
   }
 
   _signalTab() {
-    const s = this.spec, r = this.recording;
-    if (r) {
-      const n = r.n >= 1 << 20 ? `${(r.n / (1 << 20)).toFixed(1)} M` : r.n >= 1024 ? `${Math.round(r.n / 1024)} k` : `${r.n}`;
-      const card = el("div", { class: "card" },
-        el("div", { class: "head" }, el("span", { class: "dot", style: { color: "#f4f1bb", background: "#f4f1bb" } }),
-          el("span", { class: "name", title: r.name }, r.name)),
-        el("div", { class: "doc" }, `${n} samples · ${r.power_db.toFixed(1)} dB · looped live` + (r.fs ? ` · fs ${r.fs}` : "")),
-        el("div", { class: "doc", style: { margin: 0 } }, "Blind capture mode: detections are named from blind carrier and symbol-rate estimates."));
-      return [
-        el("div", { class: "sec" }, el("h3", {}, "Recording"), card,
-          el("button", { type: "button", class: "add", onclick: () => this.promptOpen() }, "Open another recording…")),
-      ];
-    }
-
+    const s = this.spec;
     const srcSec = el("div", { class: "sec" }, el("h3", {}, "Sources", el("span", {}, `${s.sources.length}`)));
     s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], T.sources[i % T.sources.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); }, true)));
     srcSec.append(this._adder("+ Add source", this.recipes, (name) => { s.sources.push(defaults(this.recipes[name])); this.render(); this.emit(false); }));

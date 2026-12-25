@@ -469,3 +469,44 @@ def test_two_constructions_agree():
             mp.setattr(theory, "_sampled", lambda *a, **k: None)
             freq = _plane(x, f)
         assert _distance(sampled, freq) < 3e-5 and _distance(freq, sampled) < 3e-5
+
+
+def test_hos_resists_blind_rate_jitter_off_lattice_tones_and_cochannel():
+    """Canonical |h|-ordered moment_set + Dirichlet Gram projection prevents sub-bin blind rate error
+    from splitting ±H aliases, subtracts off-lattice additive tones, and tracks co-channel mixtures."""
+    # 1. Sub-bin perturbed rate (+4e-7 off 0.1) + off-lattice tone at -0.2 must not inflate C(4,2) or C(6,3)
+    x = cyclo.build({"seed": 0, "noise_db": -15, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05},
+        {"type": "tone", "freq": -0.2, "power_db": -3},
+    ]})
+    x_clean = cyclo.build({"seed": 0, "noise_db": -15, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": 0.05},
+    ]})
+    s = x.render(1 << 16)
+    est = cyclo.cyclic_cumulants(s, 0.05, 0.1 + 4e-7, ((2, 1), (4, 0), (4, 2), (6, 3)), harmonics=0)
+    for nm in ((4, 0), (4, 2), (6, 3)):
+        th = theory.cyclic_cumulant(x_clean, nm[0], nm[1], (nm[0] - 2 * nm[1]) * 0.05)
+        assert abs(abs(complex(est[nm][1][0])) - abs(th)) < 0.12 * max(abs(th), 1.0), (nm, est[nm][1][0], th)
+
+    # 2. Co-channel dual-signal cumulants with extra_signals match joint theory at n = 2m
+    co = cyclo.build({"seed": 7, "noise_db": -12, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": 0.1, "carrier": -0.04},
+        {"type": "linear", "constellation": "qpsk", "rate": 0.0625, "carrier": 0.03, "power_db": -2},
+    ]})
+    sc = co.render(1 << 16)
+    be = cyclo.blind.estimates(sc)
+    extra = [(sg["f0"], sg["rate"]) for sg in be["signals"][1:] if sg["f0"] is not None and sg["rate"]]
+    c_co = cyclo.cyclic_cumulants(sc, be["f0"], be["rate"], ((4, 2), (6, 3)), harmonics=0, extra_signals=extra)
+    for nm in ((4, 2), (6, 3)):
+        th = theory.cyclic_cumulant(co, nm[0], nm[1], 0.0)
+        assert abs(abs(complex(c_co[nm][1][0])) - abs(th)) < 0.15 * abs(th), (nm, c_co[nm][1][0], th)
+
+
+def test_expected_coherence_includes_general_spectral_line_pairs():
+    "theory.expected and expected_coherence include first-order line pairs at α ≠ 0 and conj=True (AM carrier at 2f₀)."
+    am = cyclo.build({"seed": 6, "noise_db": -15, "sources": [
+        {"type": "am", "carrier": 0.1, "bandwidth": 0.03, "index": 0.7}]})
+    ec = float(theory.expected_coherence(am, 0.2, True, torch.tensor([0.0]), 128).abs()[0])
+    assert ec > 0.95
+    assert cyclo.blind.label(0.04, True, f0=0.40, rate=0.12, tol=1e-3) == "2f₀+2/T"
+    assert cyclo.blind.label(0.9269, False, f0=0.0, rate=0.0731, tol=1e-3) == "1/T"

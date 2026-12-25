@@ -10,7 +10,7 @@ view is checked against the **exact theory** of the signal you built.
 ```bash
 uv venv && uv pip install -e ".[dev]"        # or: pip install -e ".[dev]"  (the toolbox alone: ".", the app: ".[viz]")
 python -m cyclo_viz --open                   # http://127.0.0.1:8777   (--device cpu|mps|cuda)
-pytest                                        # 270 checks against theory, the literature and the null
+pytest                                        # unit & server checks against exact theory and H₀
 ```
 
 Needs Python ≥ 3.11 and torch ≥ 2.10. The CPU paths run back to torch 2.2, but Apple-GPU (MPS)
@@ -267,15 +267,15 @@ Against data nobody here produced, fetched on demand and pinned by SHA-256, neve
 
 - **Spooner's estimator verification guide.** His own FSM estimates of rect BPSK follow our
   theory of the *sampled* signal to 0.06–0.10 dB median shape error, 3–7× closer than his
-  published (continuous-time) theory. His FSM's level drifts with |α| (+0.62 dB at α = 0.3);
-  ours, with his settings, does not. The cause is his estimator: as his own post describes it, it
-  shifts by whole bins of a 2×-padded transform, and run on our rendering of his signal it
-  reproduces all six of his losses within 0.035 dB.
-- **Spooner's gallery.** Blind rate and carrier for all 36 textbook signals against what is
-  stated. The captured CDMA, GSM, WCDMA (3.84 Mchip/s, above fs/2) and ATSC (from its conjugate
-  spacing) signals match their standards' rates to 2 ppm, and LTE's 0.5 ms slots show in the lag
-  domain. The EV-DO capture runs 1025/1024 fast. A known gap is marked as a strict xfail, so its
-  fix announces itself.
+  published (continuous-time) theory. His FSM's level attenuates with |α| (−0.62 dB at α = 0.3,
+  i.e. 0.62 dB loss); ours (`cyclo.scf_fsm`), with his settings, does not. The cause is his estimator:
+  as his own post describes it, it shifts by whole bins of a 2×-padded transform, and run on our
+  rendering of his signal it reproduces all six of his losses within 0.035 dB.
+- **Spooner's gallery.** Blind rate matches all 34 specified synthetic rate cases (29 rates + 5
+  clockless signals; `gfsk` measures 0.2 vs. stated 0.1 and `fm` has no stated message) and all 35
+  defined carrier cases (`chirp` undefined). The captured CDMA, GSM, WCDMA (3.84 Mchip/s, above
+  fs/2) and ATSC (from its conjugate spacing) signals match their standards' rates to 2 ppm, and
+  LTE's 0.5 ms slots show in the lag domain. The EV-DO capture runs 1025/1024 fast.
 - **The field, side by side** (`python -m validation.field`). Markowski's libcsp, Leong's FAM,
   PySDR's chapter code and fchirono's cyclic periodogram, each run as published (pinned by
   commit and SHA-256) on the same signals, judged by the exact theory. Ours: calibrated within
@@ -341,10 +341,11 @@ publishing is opt-in, through a trusted publisher).
   - **Colour:** perceptual colormaps (magma, aurora in OKLab, berlin).
   - **Typesetting:** KaTeX for the equations. KaTeX and the fonts load from public CDNs, and fall
     back to plain text offline.
-- **Recordings:** *Open a recording…* (or drop a file anywhere on the page) analyses a capture
-  instead of a recipe: `.tim` (Spooner's gallery and datasets), `.npy`, or raw complex float32
-  (`.cf32`, `.cfile`). No theory is drawn. Each detection is named from what the blind estimates
-  find (k/T, 2f₀ + k/T, 2f₀ + (2k+1)/(2T)), and the record plays in a loop when live.
+- **Data & SigMF packaging:** public file uploads are disabled by default (`CYCLO_ALLOW_UPLOADS=0`);
+  the **Data** view documents the discrete-time signal model and exports any scene deterministically
+  from `n₀ = 0` as a SigMF v1.2 archive (`.sigmf-data`, `.sigmf-meta` with SHA-512 & `cyclo:provenance`,
+  `scene.json`, `reproduce.py`, `CITATION.txt`), `.tim`, `.npy`, or `.cf32`. Offline captures load
+  in Python via `cyclo.read_tim()` and `cyclo.io.parse_signal()`.
 - **Extending:** to add a signal, write a recipe in `cyclo/signals.py` and decorate it with
   `@source(...)`, declaring its `Param`s. The UI picks it up, and its theory comes free if it is
   built from atoms.
@@ -360,7 +361,7 @@ publishing is opt-in, through a trusted publisher).
 - W. A. Gardner, A. Napolitano, L. Paura, "Cyclostationarity: half a century of research",
   Signal Processing (2006).
 - J. Antoni, "Cyclic spectral analysis in practice", MSSP (2007); "Cyclostationarity by
-  examples", MSSP (2009); with S. Xin and Y. Hamzaoui, "Fast computation of the spectral
+  examples", MSSP (2009); with G. Xin and N. Hamzaoui, "Fast computation of the spectral
   correlation", MSSP (2017).
 - P. A. Laurent, "Exact and approximate construction of digital phase modulations by superposition
   of amplitude modulated pulses (AMP)", IEEE Trans. Comm. (1986).

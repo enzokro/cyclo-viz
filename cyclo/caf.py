@@ -119,7 +119,8 @@ class Line(NamedTuple):
     stat: float
 
 
-def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 257, max_lines: int | None = 32):
+def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 257,
+               max_lines: int | None = 32, *, n0: int = 0):
     """First-order cycle frequencies: additive sine waves standing out of the local noise floor.
     Periodogram (zero-padded, Blackman) vs. a running-median floor; under 'no sine wave' the ratio
     λ is Exp(1)-distributed, so the threshold is ln(n_bins/pfa). Returns [Line], strongest first,
@@ -148,7 +149,7 @@ def find_lines(x: torch.Tensor, pfa: float = 1e-4, pad: int = 2, smooth: int = 2
     d = torch.where(den != 0, 0.5 * (a - c).double() / torch.where(den != 0, den, 1.0), 0.0)
     freq = ((idx.double() + d) / len(P)) % 1 - 0.5                     # bin 0 of the shifted axis is −½
     xc = x if x.is_complex() else x.to(torch.complex64)
-    t = torch.arange(N, dtype=torch.float64)
+    t = torch.arange(N, dtype=torch.float64) + n0
     amp = torch.cat([(cis_cycles(-fr[:, None] * t[None, :]).to(xc.dtype).to(x.device) @ xc).cpu() / N
                      for fr in freq.split(32)])                         # exact phases, 32 lines at a time
     stat = Pc[idx] / floor[idx]

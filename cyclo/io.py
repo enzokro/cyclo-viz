@@ -9,6 +9,7 @@
 import hashlib
 import io as _io
 import json
+import pprint
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -110,6 +111,7 @@ def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
             "core:datatype": "cf32_le",
             "core:sample_rate": 1.0,
             "core:version": "1.2.0",
+            "core:extensions": [{"name": "cyclo", "version": "0.1.0", "optional": True}],
             "core:num_channels": 1,
             "core:sha512": sha512,
             "core:license": "MIT",
@@ -146,7 +148,7 @@ def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
                 "import hashlib\n"
                 "import cyclo\n\n"
                 f"EXPECTED_SHA512 = {sha512!r}\n"
-                f"spec = {json.dumps(spec, indent=2)}\n\n"
+                f"spec = {pprint.pformat(spec, indent=2, sort_dicts=False)}\n\n"
                 "proc = cyclo.build(spec)\n"
                 f"x = proc.render({n_samples}, 0, 'cpu')\n"
                 "raw, _, _ = cyclo.io.encode_signal(x, 'cf32')\n"

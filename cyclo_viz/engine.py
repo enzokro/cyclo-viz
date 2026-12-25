@@ -198,7 +198,7 @@ class Session:
         tm["moments"] = _ms(t0)
 
         # --- first-order: additive sine waves
-        lines = cyclo.find_lines(x)
+        lines = cyclo.find_lines(x, n0=n0)
         power = float((x.abs() ** 2).mean())
         meta["lines"] = [dict(f=fl, re=a.real, im=a.imag, db=10 * math.log10(abs(a) ** 2 + 1e-30))
                          for fl, a, _ in lines if abs(a) ** 2 > 1e-4 * power]
@@ -250,12 +250,14 @@ class Session:
     def _default_selection(self, meta):
         if self.sel is not None:
             return self.sel
-        for key, conj in (("nc", False), ("c", True)):
-            d = meta.get(f"{key}_detections")
-            if d:
-                best = max(d, key=lambda v: v["strength"])
-                f_sel = best["f"] if (not conj or abs(best.get("f", 0.0)) >= 4 / 256) and "f" in best else self._peak_f(best["alpha"], conj)
-                return dict(alpha=best["alpha"], f=f_sel, conj=conj)
+        for non_zero_only in (True, False):
+            for key, conj in (("nc", False), ("c", True)):
+                d = meta.get(f"{key}_detections") or []
+                cand = [v for v in d if abs(v["alpha"]) > 1e-6] if non_zero_only else d
+                if cand:
+                    best = max(cand, key=lambda v: v["strength"])
+                    f_sel = best["f"] if (not conj or abs(best.get("f", 0.0)) >= 4 / 256) and "f" in best else self._peak_f(best["alpha"], conj)
+                    return dict(alpha=best["alpha"], f=f_sel, conj=conj)
         return dict(alpha=0.1, f=0.0, conj=False)
 
     def _peak_f(self, alpha, conj):
@@ -358,9 +360,12 @@ class Session:
         est = est or cyclo.blind.estimates(x)
         if est["rate"] is None or est["f0"] is None:
             return None
-        zm = not bool(cyclo.find_lines(x))
+        zm = not bool(cyclo.find_lines(x, n0=n0))
+        extra = [(s["f0"], s["rate"]) for s in est.get("signals", [])[1:]
+                 if s.get("f0") is not None and s.get("rate")]
         b = dict(f0=est["f0"], rate=est["rate"], order=est["order"],
-                 cumulants=cyclo.cyclic_cumulants(x, est["f0"], est["rate"], orders, harmonics=H, zero_mean=zm, n0=n0))
+                 cumulants=cyclo.cyclic_cumulants(x, est["f0"], est["rate"], orders, harmonics=H, zero_mean=zm,
+                                                  n0=n0, extra_signals=extra))
         lam = est.get("carrier_stat")
         cums, a = b["cumulants"], self._truth(b["f0"], b["rate"], proc=proc, exact=exact, n_analysis=n_analysis)
         P_ref = theory.cyclic_cumulant(proc, 2, 1, 0.0) if a is not None else None
@@ -371,7 +376,8 @@ class Session:
         rows = []
         B, L = 8, len(x) // 8                # standard errors by batch means: the same f₀ and 1/T on
         parts = [cyclo.cyclic_cumulants(x[i * L:(i + 1) * L], b["f0"], b["rate"], orders,   # 8 blocks,
-                                        harmonics=H, zero_mean=zm, n0=n0 + i * L) for i in range(B)]   # sd/√B
+                                        harmonics=H, zero_mean=zm, n0=n0 + i * L, extra_signals=extra)
+                 for i in range(B)]          # sd/√B
         for (n, m) in orders:
             A, V = cums[n, m]
             spread = torch.stack([p[n, m][1] for p in parts]).to(torch.complex128)
@@ -410,7 +416,8 @@ class Session:
         fs, S, C, E = scf_slice(xc, alpha, nfft_slice, conj=conj, n0=n0, err=True)
         arrays = {"slice_f": fs, "slice_S": S, "slice_C": C, "slice_E": E}
         meta = dict(self.sel)
-        feats = self._theory(theory.features, self.proc, fs, conj, (alpha - 1e-7, alpha + 1e-7)) or []
+        feats = self._theory(theory.features, self.proc, fs, conj, (alpha - 1e-7, alpha + 1e-7),
+                             fundamental=False) or []
         if feats:
             arrays["slice_S_theory"], arrays["slice_C_theory"] = feats[0].S, feats[0].C
             meta["theory_label"] = feats[0].label

@@ -276,16 +276,18 @@ export class DataPage {
     const presets = this.api.presets();
     const tbody = el("tbody");
     for (const p of presets) {
+      const nExp = p.view?.n || 65536;
+      const nLbl = fmtSamples(nExp);
       tbody.append(el("tr", {},
         el("td", {}, el("strong", {}, p.title)),
         el("td", { class: "col-id" }, el("span", { class: "id-badge" }, p.category || "Scene")),
         el("td", {}, p.tagline || ""),
         el("td", { class: "data-row-acts" },
           el("button", { type: "button", class: "mini-pill primary", onclick: () => this.api.loadPreset(p, true) }, "Open →"),
-          el("button", { type: "button", class: "mini-pill", title: `Download 64k SigMF bundle for ${p.title}`,
-            onclick: () => this._exportSignal({ spec: p.spec, analysis: p.view || {}, n: 65536, fmt: "bundle", name: p.id }) }, "SigMF"),
-          el("button", { type: "button", class: "mini-pill", title: `Download 64k .tim for ${p.title}`,
-            onclick: () => this._exportSignal({ spec: p.spec, analysis: p.view || {}, n: 65536, fmt: "tim", name: p.id }) }, ".tim"),
+          el("button", { type: "button", class: "mini-pill", title: `Download ${nLbl} SigMF bundle for ${p.title}`,
+            onclick: () => this._exportSignal({ spec: p.spec, analysis: p.view || {}, n: nExp, fmt: "bundle", name: p.id }) }, "SigMF"),
+          el("button", { type: "button", class: "mini-pill", title: `Download ${nLbl} .tim for ${p.title}`,
+            onclick: () => this._exportSignal({ spec: p.spec, analysis: p.view || {}, n: nExp, fmt: "tim", name: p.id }) }, ".tim"),
         ),
       ));
     }
@@ -314,8 +316,9 @@ export class DataPage {
 
     const nDisp = fmtSamples(S.analysis?.n || 65536);
     const pwr = S.snap?.meta?.power_db != null ? `${S.snap.meta.power_db.toFixed(1)} dB` : "—";
+    const sceneSub = S.custom ? "Modified" : (S.snap?.meta?.exact === false ? "Estimates only" : "Exact theory");
     this._kpiWrap.replaceChildren(
-      el("div", { class: "kpi-card nc" }, el("b", {}, sceneName.length > 14 ? `${sceneName.slice(0, 13)}…` : sceneName), el("span", {}, "Active scene"), el("small", {}, S.custom ? "Modified" : "Exact theory")),
+      el("div", { class: "kpi-card nc" }, el("b", {}, sceneName.length > 14 ? `${sceneName.slice(0, 13)}…` : sceneName), el("span", {}, "Active scene"), el("small", {}, sceneSub)),
       el("div", { class: "kpi-card" }, el("b", {}, nDisp), el("span", {}, "Block length N"), el("small", {}, `${pwr} · complex64`)),
       el("div", { class: "kpi-card fix" }, el("b", { id: "data-spec-hash" }, this._specHash), el("span", {}, "Spec SHA-256"), el("small", {}, `seed ${seed} · n₀ = 0`)),
       el("div", { class: "kpi-card open" }, el("b", {}, "SigMF 1.2"), el("span", {}, "Archive format"), el("small", {}, "cf32_le · SHA-512")),

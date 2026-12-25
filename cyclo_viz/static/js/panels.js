@@ -244,7 +244,8 @@ export class SidePanel {
         loBand = new Float32Array(n);
         hiBand = new Float32Array(n);
         for (let i = 0; i < n; i++) {
-          const sc = smag[i] > 1e-12 ? (cmag[i] / smag[i]) * s.E[i] * 2 : 0;
+          const bp = Math.max(0, 1 - cmag[i] * cmag[i]);
+          const sc = smag[i] > 1e-12 ? (cmag[i] / smag[i]) * s.E[i] * Math.SQRT2 * bp : 0;
           loBand[i] = Math.max(0, cmag[i] - sc);
           hiBand[i] = Math.min(1.02, cmag[i] + sc);
         }
@@ -289,7 +290,8 @@ export class SidePanel {
       const idx = clamp(Math.round(((f - s.f[0]) / (s.f[n - 1] - s.f[0])) * (n - 1)), 0, n - 1);
       ax.vline(s.f[idx], T.cursor, [1, 3]);
       const valStr = this.q === "C" ? `|C| ${est[idx].toFixed(3)}` : `|S| ${est[idx].toFixed(1)} dB`;
-      const errStr = s.E ? (this.q === "C" ? ` ± ${(2 * (smag[idx] > 1e-12 ? (cmag[idx] / smag[idx]) * s.E[idx] : 0)).toFixed(3)}` : ` (±2σ)`) : "";
+      const coh2s = smag[idx] > 1e-12 ? (cmag[idx] / smag[idx]) * s.E[idx] * Math.SQRT2 * Math.max(0, 1 - cmag[idx] * cmag[idx]) : 0;
+      const errStr = s.E ? (this.q === "C" ? ` ± ${coh2s.toFixed(3)}` : ` (±2σ)`) : "";
       const thStr = th ? `<div class="th">theory ${this.q === "C" ? th[idx].toFixed(3) : `${th[idx].toFixed(1)} dB`}</div>` : "";
       this.tip.innerHTML = `<div><b>f</b> ${fmtF(s.f[idx])}</div><div class="dim">${valStr}${errStr}</div>${thStr}`;
       placeTip(this.tip, h[0], h[1], ax.W, ax.H);

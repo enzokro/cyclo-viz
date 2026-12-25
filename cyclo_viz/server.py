@@ -140,12 +140,24 @@ async def api_export(request: Request):
         body = await request.json()
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"error": f"invalid JSON: {e}"}, 400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "request body must be a JSON object"}, 400)
     spec = body.get("spec")
-    analysis = body.get("analysis") or {}
+    analysis = body.get("analysis")
+    if analysis is None:
+        analysis = {}
+    elif not isinstance(analysis, dict):
+        return JSONResponse({"error": "analysis must be a JSON object"}, 400)
     fmt = str(body.get("fmt", "bundle")).lower().lstrip(".")
     stem = str(body.get("name", "cycloviz_signal"))
     safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in stem).strip("_") or "cycloviz_signal"
-    n = int(body.get("n", analysis.get("n", 65536)))
+    raw_n = body.get("n")
+    if raw_n is None:
+        raw_n = analysis.get("n", 65536)
+    try:
+        n = int(raw_n)
+    except (TypeError, ValueError, OverflowError):
+        return JSONResponse({"error": f"invalid sample count n: {raw_n!r}"}, 400)
     if not (1 << 10 <= n <= MAX_EXPORT_N):
         return JSONResponse({"error": f"n must be between 1024 and {MAX_EXPORT_N}"}, 400)
 
@@ -162,7 +174,7 @@ async def api_export(request: Request):
 
     try:
         payload, fname, media = await asyncio.to_thread(build_and_encode)
-    except (KeyError, ValueError, TypeError) as e:
+    except (KeyError, ValueError, TypeError, AttributeError, ZeroDivisionError, OverflowError) as e:
         return JSONResponse({"error": str(e)}, 400)
     return Response(content=payload, media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
