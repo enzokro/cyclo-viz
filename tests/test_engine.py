@@ -127,3 +127,33 @@ def test_a_scene_whose_theory_is_too_costly_goes_without(monkeypatch):
     assert not meta["exact"] and len(s.theory_cache) == 0
     m, a = s.select(0.0, 0.1, False)
     assert "slice_C_theory" not in a
+
+
+def test_replacing_source_matches_preset_and_flushes_live_buffer():
+    """Starting in BPSK, playing live, then replacing BPSK with default Impacts and adapted analysis
+    flushes the old BPSK live buffer and produces the exact same theoretical coherences as Bearing fault."""
+    import cyclo
+    pmap = {p["id"]: p for p in PRESETS}
+    schema_src = {e["name"]: {p["name"]: p["default"] for p in e["params"]} for e in cyclo.schema()["sources"]}
+
+    # Session A: BPSK -> live_tick -> remove BPSK -> add default Impacts with adapted (alpha_max=0.05, n=16384)
+    sA = Session("cpu")
+    sA.configure(pmap["bpsk"]["spec"], {**pmap["bpsk"]["view"], "n": 16384}, keep_selection=False)
+    sA.snapshot()
+    sA.live_tick()
+    assert sA.live["buf"] is not None
+
+    composed_spec = {"seed": 1, "noise_db": pmap["bpsk"]["spec"]["noise_db"], "noise": True,
+                     "sources": [{"type": "impacts", **schema_src["impacts"]}]}
+    sA.configure(composed_spec, {"alpha_max": 0.05, "n": 16384}, keep_selection=False)
+    assert sA.live["buf"] is None                                  # old BPSK live samples flushed immediately
+    mA, aA = sA.snapshot()
+
+    # Session B: direct Bearing fault preset at same N
+    sB = Session("cpu")
+    sB.configure(pmap["bearing"]["spec"], {**pmap["bearing"]["view"], "n": 16384}, keep_selection=False)
+    mB, aB = sB.snapshot()
+
+    assert torch.allclose(aA["nc_C_theory"], aB["nc_C_theory"], atol=1e-6)
+    assert [round(t["strength"], 4) for t in mA["nc_theory"]] == [round(t["strength"], 4) for t in mB["nc_theory"]]
+    assert abs(mA["selection"]["alpha"] - 0.008) < 1e-3 and abs(mB["selection"]["alpha"] - 0.008) < 1e-3

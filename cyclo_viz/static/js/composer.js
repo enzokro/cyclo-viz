@@ -42,29 +42,33 @@ function cmapGradient(name) {
   return `linear-gradient(90deg, ${stops.join(", ")})`;
 }
 
-function sourceTitle(obj, entry) {
+export function sourceTitle(obj, entry = null) {
   if (obj.type === "linear") {
     const c = (obj.constellation || "bpsk").toUpperCase();
     const p = (obj.pulse || "rrc").toUpperCase();
-    return { title: `${c} · ${p}`, sub: `1/T ${(+(obj.rate ?? 0.1)).toPrecision(3)}` };
+    return { title: `${c} · ${p}`, short: c, sub: `1/T ${(+(obj.rate ?? 0.1)).toPrecision(3)}` };
   }
   if (obj.type === "offset") {
     const tag = (obj.pulse || "half-sine") === "half-sine" ? "MSK" : "OQPSK";
-    return { title: tag, sub: `Rb ${(+(obj.rate ?? 0.1)).toPrecision(3)}` };
+    return { title: tag, short: tag, sub: `Rb ${(+(obj.rate ?? 0.1)).toPrecision(3)}` };
   }
   if (obj.type === "cpm") {
     const h = obj.index || "1/2";
     const sh = obj.shape || "gaussian";
-    const tag = h === "1/2" && sh === "gaussian" ? "GMSK" : `CPM h=${h}`;
-    return { title: tag, sub: `L=${obj.memory ?? 3}` };
+    const tag = h === "1/2" && sh === "gaussian" ? "GMSK" : (h === "1/2" && sh === "rec" && (obj.memory ?? 3) === 1 ? "MSK" : `CPM h=${h}`);
+    return { title: tag, short: tag, sub: `L=${obj.memory ?? 3}` };
   }
-  if (obj.type === "ofdm") return { title: "OFDM", sub: `${obj.subcarriers ?? 32} sc` };
-  if (obj.type === "dsss") return { title: "DSSS", sub: `N=${obj.code_length ?? 31}` };
-  if (obj.type === "am") return { title: obj.suppressed ? "DSB-SC" : "AM", sub: `f₀ ${(+(obj.carrier ?? 0.1)).toFixed(2)}` };
-  if (obj.type === "tone") return { title: "Tone", sub: `f ${(+(obj.freq ?? 0.15)).toFixed(2)}` };
-  if (obj.type === "impacts") return { title: "Impacts", sub: `f_r ${(+(obj.resonance ?? 0.22)).toFixed(2)}` };
-  if (obj.type === "noise_band") return { title: "Band noise", sub: `BW ${(+(obj.bandwidth ?? 0.25)).toFixed(2)}` };
-  return { title: entry.label, sub: "" };
+  if (obj.type === "ofdm") return { title: "OFDM", short: "OFDM", sub: `${obj.subcarriers ?? 32} sc` };
+  if (obj.type === "dsss") return { title: "Spread spectrum", short: "DSSS", sub: `N=${obj.code_length ?? 31}` };
+  if (obj.type === "am") {
+    const tag = obj.suppressed ? "DSB-SC" : "AM";
+    return { title: tag, short: tag, sub: `f₀ ${(+(obj.carrier ?? 0.1)).toFixed(2)}` };
+  }
+  if (obj.type === "tone") return { title: "Tone", short: "Tone", sub: `f ${(+(obj.freq ?? 0.15)).toFixed(2)}` };
+  if (obj.type === "impacts") return { title: "Bearing fault", short: "Impacts", sub: `f_r ${(+(obj.resonance ?? 0.22)).toFixed(2)}` };
+  if (obj.type === "noise_band") return { title: "Band noise", short: "Noise", sub: `BW ${(+(obj.bandwidth ?? 0.25)).toFixed(2)}` };
+  const lbl = entry?.label || obj.type || "Source";
+  return { title: lbl, short: lbl, sub: "" };
 }
 
 function control(p, value, { input, commit, accent = null }) {
@@ -194,7 +198,14 @@ export class Composer {
     if (this.tab === "engine") this.render();
   }
 
-  emit(draft) { this.onSpec(structuredClone(this.spec), draft); }
+  setAnalysisValues(analysis) {
+    this.analysis = { ...analysis };
+    if (this.tab === "engine") this.render();
+  }
+
+  emit(draft, { reselect = false, structural = false } = {}) {
+    this.onSpec(structuredClone(this.spec), { draft: Boolean(draft), reselect: Boolean(reselect), structural: Boolean(structural) });
+  }
 
   _tabs() {
     const bSig = el("button", { type: "button", class: this.tab === "signal" ? "on" : "", onclick: () => { this.tab = "signal"; this.render(); } },
@@ -273,12 +284,33 @@ export class Composer {
   _signalTab() {
     const s = this.spec;
     const srcSec = el("div", { class: "sec" }, el("h3", {}, "Sources", el("span", {}, `${s.sources.length}`)));
-    s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], T.sources[i % T.sources.length], () => { s.sources.splice(i, 1); this.render(); this.emit(false); }, true)));
-    srcSec.append(this._adder("+ Add source", this.recipes, (name) => { s.sources.push(defaults(this.recipes[name])); this.render(); this.emit(false); }));
+    if (!s.sources.length) {
+      srcSec.append(el("div", { class: "empty-note" }, s.noise === false
+        ? "No sources enabled — zero signal."
+        : "No active sources — receiver white noise only."));
+    }
+    s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], T.sources[i % T.sources.length], () => {
+      s.sources.splice(i, 1);
+      this.render();
+      this.emit(false, { reselect: true, structural: true });
+    }, true)));
+    srcSec.append(this._adder("+ Add source", this.recipes, (name) => {
+      s.sources.push(defaults(this.recipes[name]));
+      this.render();
+      this.emit(false, { reselect: true, structural: true });
+    }));
 
     const chSec = el("div", { class: "sec" }, el("h3", {}, "Channel", el("span", {}, `${(s.channel || []).length}`)));
-    (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], T.theory, () => { s.channel.splice(i, 1); this.render(); this.emit(false); }, false)));
-    chSec.append(this._adder("+ Add channel effect", this.ops, (name) => { (s.channel = s.channel || []).push(defaults(this.ops[name])); this.render(); this.emit(false); }));
+    (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], T.theory, () => {
+      s.channel.splice(i, 1);
+      this.render();
+      this.emit(false, { reselect: true, structural: true });
+    }, false)));
+    chSec.append(this._adder("+ Add channel effect", this.ops, (name) => {
+      (s.channel = s.channel || []).push(defaults(this.ops[name]));
+      this.render();
+      this.emit(false, { reselect: true, structural: true });
+    }));
 
     const rx = el("div", { class: "sec" }, el("h3", {}, "Receiver"));
     const noiseCard = el("div", { class: `card${s.noise ? "" : " off"}` });
@@ -313,7 +345,7 @@ export class Composer {
     const card = el("div", { class: `card${isSource ? " src-card" : ""}${obj.enabled === false ? " off" : ""}` });
     if (isSource) card.style.setProperty("--card-accent", dot);
     const en = el("input", { type: "checkbox" }); en.checked = obj.enabled !== false;
-    en.onchange = () => { obj.enabled = en.checked; card.classList.toggle("off", !en.checked); this.emit(false); };
+    en.onchange = () => { obj.enabled = en.checked; card.classList.toggle("off", !en.checked); this.emit(false, { reselect: true, structural: isSource }); };
     const info = isSource ? sourceTitle(obj, entry) : { title: entry.label, sub: "" };
     const nameEl = el("span", { class: "name", title: entry.doc }, info.title);
     const subEl = info.sub ? el("span", { class: "subtag" }, info.sub) : null;
@@ -331,10 +363,19 @@ export class Composer {
       nameEl.textContent = upd.title;
       if (subEl) subEl.textContent = upd.sub;
     };
+    const RESELECT_PARAMS = new Set(["constellation", "rate", "chip_rate", "spacing", "cp", "carrier", "freq", "resonance", "pulse", "shape", "index", "suppressed", "code_length", "offset", "scale_pct"]);
+    const SPAN_PARAMS = new Set(["rate", "spacing", "cp", "chip_rate", "carrier", "power_db"]);
     for (const p of entry.params) {
       const c = control(p, obj[p.name] ?? p.default, {
         input: (v) => { obj[p.name] = v; refreshHeader(); this.emit(true); },
-        commit: (v) => { obj[p.name] = v; refreshHeader(); this.emit(false); },
+        commit: (v) => {
+          obj[p.name] = v;
+          refreshHeader();
+          this.emit(false, {
+            reselect: RESELECT_PARAMS.has(p.name),
+            structural: isSource && SPAN_PARAMS.has(p.name),
+          });
+        },
         accent: dot,
       });
       (p.advanced ? fine : card).append(c);

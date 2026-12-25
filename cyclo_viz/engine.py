@@ -80,6 +80,7 @@ class Session:
 
     # ------------------------------------------------------------------ configuration
     def configure(self, spec=None, analysis=None, keep_selection=True):
+        prev_scene = self._scene() if self.spec is not None else None
         if spec is not None:
             proc = STORE.get(spec["recording"]) if isinstance(spec, dict) and "recording" in spec else build(spec)
             self.spec, self.proc = spec, proc
@@ -91,7 +92,8 @@ class Session:
                 if k in known:
                     self.analysis[k] = known[k].coerce(v)
         self.version += 1
-        self._reset_live(keep_stream=True)
+        same_scene = (spec is None) or (prev_scene == self._scene())
+        self._reset_live(keep_stream=same_scene)
 
     def _reset_live(self, keep_stream=False):
         self.live = dict(buf=None if not keep_stream else (self.live or {}).get("buf"),
@@ -248,8 +250,11 @@ class Session:
         return self.theory_cache[key]
 
     def _default_selection(self, meta):
+        amax = self.analysis["alpha_max"]
         if self.sel is not None:
-            return self.sel
+            lo = -amax if self.sel["conj"] else 0.0
+            if lo <= self.sel["alpha"] < amax:
+                return self.sel
         for non_zero_only in (True, False):
             for key, conj in (("nc", False), ("c", True)):
                 d = meta.get(f"{key}_detections") or []

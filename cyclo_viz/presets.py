@@ -71,7 +71,7 @@ PRESETS = [
                "fades (its lines decay as e^{−2π²σ²f²}, to about a fifth in the resonance band here), but "
                "the *energy* stays periodic: features at the fault rate and its harmonics, in the resonance "
                "band.",
-         spec={"seed": 9, "noise_db": -6, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]},
+         spec={"seed": 9, "noise_db": -10, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]},
          view={"alpha_max": 0.05, "n": 131072}),
     dict(id="vibration", title="Vibrating platform", category="Channels", tagline="Cycle frequencies grow FM sidebands",
          story="The receiver shakes, so time itself is warped: t + ε·sin(2πt/P). That is a linear periodically "

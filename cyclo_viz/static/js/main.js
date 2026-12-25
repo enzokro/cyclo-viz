@@ -3,7 +3,7 @@
 import { AgentBrief, toPythonSnippet } from "./agent.js";
 import { Channelizer } from "./channelizer.js";
 import { CommandPalette } from "./command.js";
-import { Composer } from "./composer.js";
+import { Composer, sourceTitle } from "./composer.js";
 import { DataPage } from "./data.js";
 import { initErrataPage } from "./errata.js";
 import { closePopover, initPopovers, initPrimerPage, showTelemetryPopover } from "./explain.js";
@@ -19,8 +19,10 @@ const S = {
   view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "obsidian", cmap: "obsidian" },
   snap: null, live: null, sel: null, blind: null, fs: null,
   playing: false, busy: false, ws: null, gain: null, floor: null,
-  preset: null, custom: false, expanded: null, sidebarOpen: true,
+  preset: null, originPreset: null, custom: false, expanded: null, sidebarOpen: true,
   docSection: null,
+  lockedAnalysis: new Set(),
+  autoSwitchKind: false,
   history: [], future: [],
 };
 
@@ -72,6 +74,104 @@ function captureBrowserState(scrollOverride = null) {
   };
 }
 
+function niceAlphaMax(raw) {
+  const steps = [0.02, 0.05, 0.08, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 1.0];
+  for (const s of steps) if (raw <= s + 1e-9) return s;
+  return 0.5;
+}
+
+function recommendedAnalysis(spec) {
+  const active = (spec?.sources || []).filter((s) => s && s.enabled !== false);
+  if (!active.length) return { alpha_max: 0.5, n: 65536 };
+  let amax = 0.02;
+  let n = 65536;
+  for (const s of active) {
+    if (s.type === "impacts") {
+      const r = +(s.rate ?? 0.008);
+      amax = Math.max(amax, niceAlphaMax(6.25 * r));
+      if (r <= 0.015) n = Math.max(n, 131072);
+    } else if (s.type === "ofdm") {
+      const sp = +(s.spacing ?? (1 / 64));
+      const cp = +(s.cp ?? 0.25);
+      const rsym = sp / (1 + Math.max(0, cp));
+      amax = Math.max(amax, niceAlphaMax(6.4 * rsym));
+      if (rsym <= 0.006) n = Math.max(n, 131072);
+    } else if (s.type === "dsss") {
+      const fc = Math.abs(+(s.carrier ?? 0));
+      amax = Math.max(amax, fc > 0.01 ? 0.5 : 0.3);
+      if (+(s.power_db ?? 0) <= -8) n = Math.max(n, 131072);
+    } else {
+      amax = Math.max(amax, 0.5);
+    }
+  }
+  return { alpha_max: amax, n };
+}
+
+function presetStillMatches(preset, spec) {
+  if (!preset || !spec || !Array.isArray(spec.sources)) return false;
+  const active = spec.sources.filter((s) => s && s.enabled !== false);
+  const pSrcs = (preset.spec?.sources || []).filter((s) => s && s.enabled !== false);
+  if (!active.length || active.length !== pSrcs.length) return false;
+  return active.every((s, i) => {
+    const ps = pSrcs[i];
+    if (s.type !== ps.type) return false;
+    if (s.type === "linear" && (s.constellation || "bpsk") !== (ps.constellation || "bpsk")) return false;
+    if (s.type === "am" && Boolean(s.suppressed) !== Boolean(ps.suppressed)) return false;
+    return true;
+  });
+}
+
+function describeCustomScene(spec) {
+  const active = (spec?.sources || []).filter((s) => s && s.enabled !== false);
+  if (!active.length) {
+    return { title: spec?.noise === false ? "Silence" : "White noise", cat: "Null" };
+  }
+  if (active.length === 1) {
+    return { title: sourceTitle(active[0]).title, cat: "Custom" };
+  }
+  if (active.length === 2) {
+    return { title: `${sourceTitle(active[0]).short} + ${sourceTitle(active[1]).short}`, cat: "2 sources" };
+  }
+  return { title: `${active.length} sources`, cat: "Mixture" };
+}
+
+function applySpecMutation(nextSpec, { draft = false, reselect = false, structural = false } = {}) {
+  S.spec = nextSpec;
+  S.custom = true;
+  if (!draft && S.preset && !presetStillMatches(S.preset, nextSpec)) {
+    S.preset = null;
+  }
+  let nextAnalysis = null;
+  if (!draft && (structural || !S.preset)) {
+    const rec = recommendedAnalysis(nextSpec);
+    const upd = {};
+    if (!S.lockedAnalysis.has("alpha_max") && S.analysis.alpha_max !== rec.alpha_max) upd.alpha_max = rec.alpha_max;
+    if (!S.lockedAnalysis.has("n") && S.analysis.n !== rec.n) upd.n = rec.n;
+    if (Object.keys(upd).length) {
+      nextAnalysis = { ...S.analysis, ...upd };
+      S.analysis = nextAnalysis;
+      composer?.setAnalysisValues(S.analysis);
+    }
+  }
+  const activeCount = (nextSpec?.sources || []).filter((s) => s && s.enabled !== false).length;
+  if (!draft && (reselect || structural || activeCount === 0)) {
+    S.sel = null;
+    S.pendingView = null;
+    S.autoSwitchKind = true;
+    if (activeCount === 0 && S.view.conj) {
+      S.view.conj = false;
+      syncSeg('#hero .seg[data-key="conj"]', "0");
+      cdp.conj = false;
+    }
+  }
+  updateSceneTrigger();
+  configure({
+    spec: nextSpec,
+    analysis: nextAnalysis,
+    draft,
+    keep_selection: draft ? true : !(reselect || structural || activeCount === 0),
+  });
+}
 // Snapshot the outgoing page's scrollTop into the current history entry BEFORE hiding it
 function saveOutgoingScroll() {
   if (_restoringNav) return;
@@ -153,17 +253,21 @@ async function boot() {
     setColormap,
     setTheme,
     toggleSidebar,
-    setAnalysis: (a) => { setPage("instrument"); pushHistory(); configure({ analysis: a }); composer.load(S.spec, S.analysis, S.preset); },
+    setAnalysis: (a) => {
+      setPage("instrument");
+      pushHistory();
+      for (const k of Object.keys(a)) S.lockedAnalysis.add(k);
+      configure({ analysis: a });
+      composer.load(S.spec, S.analysis, S.preset);
+    },
     mutateSpec: (fn) => {
       setPage("instrument");
       if (S.spec?.recording) { toast("Cannot mutate a recorded capture — load a synthetic scene first.", true); return; }
       pushHistory();
       const next = structuredClone(S.spec);
       fn(next);
-      S.custom = true;
       composer.load(next, S.analysis, S.preset);
-      updateSceneTrigger();
-      configure({ spec: next, keep_selection: false });
+      applySpecMutation(next, { draft: false, reselect: true, structural: true });
     },
     addChannel: (type, overrides = {}) => {
       const entry = schema.signals.channel.find((c) => c.name === type);
@@ -218,8 +322,18 @@ async function boot() {
   });
 
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
-    onSpec: (spec, draft) => { if (!draft) pushHistory(); S.custom = true; updateSceneTrigger(); configure({ spec, draft }); },
-    onAnalysis: (a) => { pushHistory(); configure({ analysis: a }); },
+    onSpec: (spec, opts = {}) => {
+      const draft = typeof opts === "boolean" ? opts : Boolean(opts.draft);
+      const reselect = typeof opts === "object" && Boolean(opts.reselect);
+      const structural = typeof opts === "object" && Boolean(opts.structural);
+      if (!draft) pushHistory();
+      applySpecMutation(spec, { draft, reselect, structural });
+    },
+    onAnalysis: (a) => {
+      pushHistory();
+      for (const k of Object.keys(a)) S.lockedAnalysis.add(k);
+      configure({ analysis: a });
+    },
     onOpenData: () => setPage("data"),
     onColormap: setColormap,
     onTheme: setTheme,
@@ -398,7 +512,14 @@ function peakF(alpha, conj) {
 
 // ------------------------------------------------------------------------------ history (Undo/Redo)
 function snapshotState() {
-  return { spec: structuredClone(S.spec), analysis: { ...S.analysis }, presetId: S.preset?.id || null, custom: S.custom };
+  return {
+    spec: structuredClone(S.spec),
+    analysis: { ...S.analysis },
+    presetId: S.preset?.id || null,
+    originPresetId: S.originPreset?.id || null,
+    lockedAnalysis: [...S.lockedAnalysis],
+    custom: S.custom,
+  };
 }
 
 function pushHistory() {
@@ -411,10 +532,13 @@ function pushHistory() {
 
 function restoreState(st) {
   S.preset = st.presetId ? schema.presets.find((p) => p.id === st.presetId) || null : null;
+  S.originPreset = st.originPresetId ? schema.presets.find((p) => p.id === st.originPresetId) || null : S.preset;
+  S.lockedAnalysis = new Set(st.lockedAnalysis || []);
   S.custom = st.custom;
   S.spec = structuredClone(st.spec);
   S.analysis = { ...st.analysis };
   S.sel = null;
+  S.autoSwitchKind = true;
   composer.load(S.spec, S.analysis, S.preset);
   updateSceneTrigger();
   configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
@@ -498,6 +622,10 @@ function onSnapshot(meta, A) {
 
 function onSelection(meta, A) {
   S.sel = { f: meta.f, alpha: meta.alpha, conj: meta.conj };
+  if (S.autoSwitchKind) {
+    S.autoSwitchKind = false;
+    if (meta.conj !== S.view.conj) setKind(meta.conj);
+  }
   hero.setSelection(S.sel); cdp.sel = S.sel; chan.sel = S.sel;
   side.slice = {
     f: A.slice_f.data, C: A.slice_C.data, S: A.slice_S.data, E: A.slice_E?.data,
@@ -846,8 +974,20 @@ function copyPython() { copyText(toPythonSnippet(S.spec, S.analysis), "Python sn
 function copyJson() { copyText(JSON.stringify({ spec: S.spec, analysis: S.analysis }, null, 2), "scene JSON"); }
 
 function updateSceneTrigger(titleOverride = null, catOverride = null, dotColor = null) {
-  const name = titleOverride || (S.preset ? S.preset.title : "Custom scene");
-  const cat = catOverride || (S.custom ? "Modified" : (S.preset?.category || "Custom"));
+  let name = titleOverride;
+  let cat = catOverride;
+  if (!name) {
+    if (S.preset) {
+      name = S.preset.title;
+      cat = cat || (S.custom ? "Modified" : (S.preset.category || "Scene"));
+    } else {
+      const desc = describeCustomScene(S.spec);
+      name = desc.title;
+      cat = cat || desc.cat;
+    }
+  } else if (!cat) {
+    cat = S.custom ? "Modified" : (S.preset?.category || "Custom");
+  }
   $("#scene-name").textContent = name;
   $("#scene-cat").textContent = cat;
   const dot = $("#scene-dot");
@@ -855,7 +995,11 @@ function updateSceneTrigger(titleOverride = null, catOverride = null, dotColor =
   dot.style.background = c;
   dot.style.boxShadow = `0 0 8px ${c}`;
   const resetBtn = $("#reset-scene");
-  if (resetBtn) resetBtn.hidden = !(S.custom && S.preset && !S.spec?.recording);
+  const resetTarget = S.preset || S.originPreset;
+  if (resetBtn) {
+    resetBtn.hidden = !(S.custom && resetTarget && !S.spec?.recording);
+    if (resetTarget) resetBtn.title = `Reset to ${resetTarget.title} preset`;
+  }
 }
 
 function wireTools(api) {
@@ -896,7 +1040,10 @@ function wireTools(api) {
     b.onclick = () => setPage(b.dataset.page);
   }
   $("#cmd-trigger").onclick = () => cmd.show();
-  $("#reset-scene").onclick = () => S.preset && api.loadPreset(S.preset, true);
+  $("#reset-scene").onclick = () => {
+    const target = S.preset || S.originPreset;
+    if (target) api.loadPreset(target, true);
+  };
   $("#play").onclick = togglePlay;
   $("#stats").onclick = () => showTelemetryPopover($("#stats"), S.snap?.meta, S.liveMeta);
 
@@ -949,6 +1096,9 @@ function togglePlay() {
 function loadPreset(p, send_ = false, conjOverride = undefined) {
   if (send_ && S.spec) pushHistory();
   S.preset = p;
+  S.originPreset = p;
+  S.lockedAnalysis.clear();
+  S.autoSwitchKind = false;
   S.custom = false;
   S.fs = null;
   side.fs = null;

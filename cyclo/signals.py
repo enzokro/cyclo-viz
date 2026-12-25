@@ -85,7 +85,7 @@ def linear(constellation, rate, carrier, power_db, pulse, rolloff, phase_deg, ti
             "is exactly MSK (constant envelope). The offset cancels the odd non-conjugate harmonics "
             "and moves the conjugate features to 2f₀ ± R_b/2.",
         params=[P("rate", 0.1, "Bit rate R_b", **RATE),
-                P("carrier", 0.0, "Carrier f₀", **FREQ),
+                P("carrier", 0.05, "Carrier f₀", **FREQ),
                 POWER,
                 P("pulse", "half-sine", "Pulse", choices=_PULSE),
                 P("rolloff", 0.35, "Roll-off β", lo=0.0, hi=1.0, step=0.01, advanced=True),
@@ -200,7 +200,7 @@ def dsss(chip_rate, code_length, carrier, power_db, constellation, pulse, rollof
             "The real message gives conjugate features at α = 2f₀. Suppressed carrier = DSB-SC.",
         params=[P("bandwidth", 0.03, "Message bandwidth B", lo=0.002, hi=0.2, log=True, unit="cyc/sample"),
                 P("carrier", 0.1, "Carrier f₀", **FREQ),
-                P("index", 0.6, "Modulation index μ", lo=0.0, hi=2.0, step=0.01),
+                P("index", 0.7, "Modulation index μ", lo=0.0, hi=2.0, step=0.01),
                 POWER,
                 P("suppressed", False, "Suppress carrier (DSB-SC)"),
                 PHASE,
