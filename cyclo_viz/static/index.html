@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CycloViz · cyclostationary instrument</title>
+  <title>CycloViz · Cyclostationary Signal Visualizer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -13,10 +13,10 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23ffb35c' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2359d0ff'/%3E%3C/svg%3E">
 </head>
 <body>
-<div class="app" id="app" data-layout="overview" data-page="instrument">
+<div class="app" id="app" data-layout="overview" data-page="visualizer">
   <header class="topbar">
     <div class="top-left">
-      <button type="button" class="brand" id="brand-home" title="Return to Instrument">
+      <button type="button" class="brand" id="brand-home" title="CycloViz · Return to Visualizer">
         <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
           <defs><linearGradient id="lg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="var(--nc)"/><stop offset="1" stop-color="var(--conj)"/></linearGradient></defs>
           <path d="M4 20 C 9 6, 14 6, 20 20 S 31 34, 36 20" fill="none" stroke="url(#lg)" stroke-width="2.6" stroke-linecap="round"/>
@@ -25,49 +25,50 @@
         <span class="wordmark">Cyclo<b>Viz</b></span>
       </button>
 
+      <span class="top-sep" aria-hidden="true"></span>
+
       <nav class="page-nav" id="page-nav" role="tablist" aria-label="Primary sections">
-        <button type="button" role="tab" data-page="instrument" class="on" aria-selected="true">Instrument</button>
-        <button type="button" role="tab" data-page="primer" aria-selected="false" title="Cyclostationarity primer (?)">Primer</button>
+        <button type="button" role="tab" data-page="visualizer" class="on" aria-selected="true">Visualizer</button>
+        <button type="button" role="tab" data-page="overview" aria-selected="false" title="Cyclostationary theory and interactive examples (?)">Cyclo Overview</button>
         <button type="button" role="tab" data-page="errata" aria-selected="false" title="Estimator errata and discrete-time calibration">Errata <span class="nav-count" id="errata-count"></span></button>
         <button type="button" role="tab" data-page="data" aria-selected="false" title="Signal model and SigMF / binary export">Data</button>
       </nav>
     </div>
 
-    <div class="top-center">
-      <div class="scene-wrap inst-only">
-        <button type="button" class="cmd-trigger" id="cmd-trigger" title="Browse 16 scenes, jump to features, or run commands (⌘K)">
+    <div class="top-right">
+      <div class="scene-wrap">
+        <button type="button" class="cmd-trigger" id="cmd-trigger" title="Switch signal scene, jump to features, or run commands (⌘K)">
           <span class="cmd-dot" id="scene-dot"></span>
           <span class="cmd-scene-name" id="scene-name">BPSK</span>
           <span class="cmd-scene-cat" id="scene-cat">Linear</span>
+          <svg class="cmd-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.75 6 7.75l3-3"/></svg>
           <kbd>⌘K</kbd>
         </button>
-        <button type="button" class="icon-btn reset-scene" id="reset-scene" title="Reset scene to preset defaults" aria-label="Reset scene" hidden>
+        <button type="button" class="icon-btn reset-scene viz-only" id="reset-scene" title="Reset scene to preset defaults" aria-label="Reset scene" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11.4M3.2 4v3.5h3.5"/></svg>
         </button>
       </div>
 
-      <div class="errata-search-wrap errata-only">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-        <input type="search" id="errata-search" class="errata-search" placeholder="Filter by ID, resource, or test…" aria-label="Filter errata">
-        <kbd>/</kbd>
-      </div>
-    </div>
+      <span class="top-sep viz-only" aria-hidden="true"></span>
 
-    <div class="top-right">
-      <div class="seg workspace-seg inst-only" data-key="layout" role="tablist" aria-label="Workspace view">
-        <button type="button" data-v="overview" class="on" title="Balanced 6-panel workbench (1)">Overview</button>
-        <button type="button" data-v="bifreq" title="Focus on bifrequency plane, profile &amp; slice (2)">Bifreq</button>
-        <button type="button" data-v="time" title="Focus on channelizer, probe &amp; cyclic moments (3)">Time</button>
+      <div class="seg workspace-seg viz-only" data-key="layout" role="tablist" aria-label="Visualizer panel layout">
+        <button type="button" data-v="overview" class="on" title="All six analyzer panels (1)">All</button>
+        <button type="button" data-v="bifreq" title="Bifrequency plane, profile &amp; slice (2)">Bifreq</button>
+        <button type="button" data-v="time" title="Channelizer, probe &amp; cyclic moments (3)">Time</button>
       </div>
-      <button type="button" class="play inst-only" id="play" title="Play/pause infinite time series (Space)" aria-label="Play">
+      <button type="button" class="play viz-only" id="play" title="Play/pause infinite time series (Space)" aria-label="Play">
         <svg viewBox="0 0 24 24" class="i-play" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
         <svg viewBox="0 0 24 24" class="i-pause" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
         <span class="play-lbl">Live</span>
       </button>
-      <button type="button" class="telemetry inst-only" id="stats" title="Click for compute timing breakdown"></button>
-      <button type="button" class="cta-inst doc-only" id="back-to-inst" title="Return to Instrument (Esc)">Instrument →</button>
-      <button type="button" class="icon-btn theme-btn" id="theme-cycle" title="Cycle theme (Obsidian / Phosphor / Paper)" aria-label="Cycle theme">
+      <button type="button" class="telemetry viz-only" id="stats" title="Click for compute timing breakdown"></button>
+      <button type="button" class="cta-inst doc-only" id="back-to-inst" title="Open active scene in Visualizer (Esc)">Open Visualizer →</button>
+
+      <span class="top-sep" aria-hidden="true"></span>
+
+      <button type="button" class="theme-pill" id="theme-cycle" title="Switch theme (Obsidian / Phosphor / Paper)" aria-label="Switch theme">
         <span class="theme-swatch" id="theme-swatch"></span>
+        <span class="theme-lbl-pill" id="theme-label">Obsidian</span>
       </button>
     </div>
   </header>
@@ -227,7 +228,7 @@
     </div>
   </div>
 
-  <section class="doc-page page-primer" id="page-primer" aria-label="Cyclostationarity primer" hidden></section>
+  <section class="doc-page page-overview" id="page-overview" aria-label="Cyclo Overview" hidden></section>
   <section class="doc-page page-errata" id="page-errata" aria-label="Estimator errata and discrete-time calibration" hidden></section>
   <section class="doc-page page-data" id="page-data" aria-label="Signals and export" hidden></section>
 </div>

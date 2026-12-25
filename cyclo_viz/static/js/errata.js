@@ -64,7 +64,15 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
   if (countEl) countEl.textContent = `${sum.total_entries}`;
 
   const state = { filter: "all", query: "" };
-  const searchInput = $("#errata-search");
+  const searchInput = el("input", {
+    type: "search", id: "errata-search", class: "errata-search",
+    placeholder: "Filter by ID, source, or test…", "aria-label": "Filter errata",
+  });
+  const searchWrap = el("div", { class: "errata-search-wrap" },
+    el("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", html: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>' }),
+    searchInput,
+    el("kbd", {}, "/"),
+  );
 
   const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "References" });
   const tocMap = new Map();
@@ -281,7 +289,10 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
       el("h1", {}, data.title),
       ...data.intro.map((p) => el("p", { class: "doc-lead", html: mdInline(p) })),
     ),
-    el("div", { class: "errata-toolbar" }, filterBar, matchCount),
+    el("div", { class: "errata-toolbar" },
+      filterBar,
+      el("div", { class: "errata-toolbar-right" }, searchWrap, matchCount),
+    ),
     listWrap,
   );
 

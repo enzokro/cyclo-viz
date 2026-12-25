@@ -179,7 +179,7 @@ export class DataPage {
 
     const secSpec = el("article", { class: "errata-sec", id: "d-spec" },
       el("div", { class: "errata-sec-head" }, el("h2", {}, "03 · Scene JSON and Python")),
-      el("p", { class: "errata-lead" }, "Edit the active specification directly and apply it to the instrument, or copy the equivalent Python script."),
+      el("p", { class: "errata-lead" }, "Edit the active specification directly and apply it to the visualizer, or copy the equivalent Python script."),
       this._specArea,
     );
 

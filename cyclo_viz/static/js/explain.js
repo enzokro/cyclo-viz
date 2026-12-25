@@ -202,7 +202,7 @@ const PRIMER = [
   {
     n: "07", id: "p-resolution", short: "Resolution & Δt·Δf",
     title: "Resolution and reliability",
-    body: "Spectral resolution Δf trades against integration time Δt. Reliable estimation requires Δt·Δf ≫ 1, with cycle-frequency resolution Δα ≈ 1/Δt. Press Space in the instrument to watch features emerge from noise as Δt grows.",
+    body: "Spectral resolution Δf trades against integration time Δt. Reliable estimation requires Δt·Δf ≫ 1, with cycle-frequency resolution Δα ≈ 1/Δt. Press Space in the visualizer to watch features emerge from noise as Δt grows.",
     eq: String.raw`\Delta t\,\Delta f\gg1,\qquad \Delta\alpha\approx 1/\Delta t`,
     try: { preset: "bpsk", play: true, label: "Stream live" },
   },
@@ -250,7 +250,7 @@ const REFS = [
 
 export function initPrimerPage(root, { onLaunch, onJumpSection }) {
   const tocLinks = [];
-  const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Primer chapters" });
+  const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Cyclo Overview chapters" });
   const sections = [];
 
   for (const ch of PRIMER) {
@@ -311,8 +311,8 @@ export function initPrimerPage(root, { onLaunch, onJumpSection }) {
 
   const mainCol = el("div", { class: "doc-main" },
     el("header", { class: "doc-hero" },
-      el("h1", {}, "Cyclostationary signal analysis"),
-      el("p", { class: "doc-lead" }, "Spectral correlation, time-varying moments, higher-order cumulants, and channel effects. Each section opens its corresponding signal directly in the instrument."),
+      el("h1", {}, "Cyclostationary signal overview"),
+      el("p", { class: "doc-lead" }, "Spectral correlation, time-varying moments, higher-order cumulants, and channel effects. Each section opens its corresponding signal directly in the visualizer."),
       keyGrid,
     ),
     ...sections,

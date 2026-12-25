@@ -26,10 +26,10 @@ A stationary signal's spectral components at different frequencies are uncorrela
 components at `f + α/2` and `f − α/2` that **are** correlated, for a discrete set of *cycle
 frequencies* α. The spectral correlation function `S^α(f)` measures it; the coherence `C^α(f)` is
 that correlation as a complex coefficient, `|C| ≤ 1`. Seen in time, the moments themselves oscillate:
-`R_x(t, τ) = Σ_α R^α(τ) e^{i2παt}`, and `R^α(τ) ⟷ S^α(f)` are a Fourier pair. The **Primer** in
+`R_x(t, τ) = Σ_α R^α(τ) e^{i2παt}`, and `R^α(τ) ⟷ S^α(f)` are a Fourier pair. **Cyclo Overview** in
 the app walks through it with equations.
 
-## The instrument
+## The visualizer
 
 | view | what it shows | computed with |
 |---|---|---|
@@ -147,8 +147,8 @@ y = cyclo.build({"seed": 1, "noise_db": -10,
   domain, including the discrete-time aliases of its tails. A pair whose exponents don't cancel
   vanishes: conjugate features and spectral lines go, and lines become Lorentzian lumps. Atoms keep
   their spectrum from before the noise and the filters after it, so an echo after a noisy
-  transmitter keeps its sharp notches. That vanishing is a statement about infinite time, and the
-  Primer says so.
+  transmitter keeps its sharp notches. That vanishing is a statement about infinite time, as
+  Cyclo Overview notes.
 - **Theory of what is generated.** Truncated pulses (RRC, RC, Gaussian, Laurent's) take their
   spectra from the waveform itself, not an ideal formula, so theory and signal never disagree.
   The numeric transform uses Hermite interpolation with exact derivatives, and Richardson-

@@ -239,7 +239,7 @@ export class Composer {
     anCard.append(fine);
     an.append(anCard);
 
-    const thSec = el("div", { class: "sec" }, el("h3", {}, "Instrument theme"));
+    const thSec = el("div", { class: "sec" }, el("h3", {}, "Appearance"));
     const thGrid = el("div", { class: "theme-grid" });
     for (const th of THEME_LIST) {
       thGrid.append(el("button", {

@@ -15,7 +15,7 @@ import { $, $$, cmags, debounce } from "./util.js";
 import { decode } from "./wire.js";
 
 const S = {
-  page: "instrument",
+  page: "visualizer",
   view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "obsidian", cmap: "obsidian" },
   snap: null, live: null, sel: null, blind: null, fs: null,
   playing: false, busy: false, ws: null, gain: null, floor: null,
@@ -29,15 +29,23 @@ const S = {
 let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema, errataApi, dataPage;
 let _restoringNav = false;
 
+function normalizePage(raw) {
+  const s = String(raw || "visualizer").toLowerCase();
+  if (s === "instrument") return "visualizer";
+  if (s === "primer") return "overview";
+  return ["visualizer", "overview", "errata", "data"].includes(s) ? s : null;
+}
+
 function activeScrollEl(page = S.page) {
-  if (page === "primer") return $("#page-primer");
-  if (page === "errata") return $("#page-errata");
-  if (page === "data") return $("#page-data");
+  const p = normalizePage(page);
+  if (p === "overview") return $("#page-overview");
+  if (p === "errata") return $("#page-errata");
+  if (p === "data") return $("#page-data");
   return null;
 }
 
 function buildRouteHash() {
-  if (S.page !== "instrument") {
+  if (S.page !== "visualizer") {
     return S.docSection ? `#${S.page}/${S.docSection}` : `#${S.page}`;
   }
   const slug = S.custom || !S.preset ? "custom" : S.preset.id;
@@ -50,7 +58,7 @@ function buildRouteHash() {
   const defQ = S.preset?.view?.quantity || "C";
   if (S.view.quantity !== defQ) params.set("q", S.view.quantity);
   const qs = params.toString();
-  return `#instrument/${slug}${qs ? `?${qs}` : ""}`;
+  return `#visualizer/${slug}${qs ? `?${qs}` : ""}`;
 }
 
 function captureBrowserState(scrollOverride = null) {
@@ -230,7 +238,7 @@ async function boot() {
     loadPreset: (p, send_) => {
       if (send_) saveOutgoingScroll();
       _restoringNav = true;
-      applyPageDom("instrument");
+      applyPageDom("visualizer");
       S.docSection = null;
       loadPreset(p, send_);
       _restoringNav = false;
@@ -241,27 +249,27 @@ async function boot() {
       const p = schema.presets.find((x) => x.id === id);
       if (p) api.loadPreset(p, true);
     },
-    select: (s) => { setPage("instrument"); select(s); },
+    select: (s) => { setPage("visualizer"); select(s); },
     peakF,
     togglePlay,
-    setMode: (m) => { setPage("instrument"); S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; syncNavState(); },
-    setKind: (c) => { setPage("instrument"); setKind(c); },
+    setMode: (m) => { setPage("visualizer"); S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; syncNavState(); },
+    setKind: (c) => { setPage("visualizer"); setKind(c); },
     setTab: (t) => { side.tab = t; S.view.tab = t; syncSeg('#side2 .seg[data-key="tab"]', t); $('#side2 .seg[data-key="sliceq"]').style.visibility = t === "slice" ? "visible" : "hidden"; syncNavState(); },
     setSplit,
     showSplit: (v) => { api.setMode("map"); setSplit(v); },
-    setLayout: (l) => { setPage("instrument"); setLayout(l); },
+    setLayout: (l) => { setPage("visualizer"); setLayout(l); },
     setColormap,
     setTheme,
     toggleSidebar,
     setAnalysis: (a) => {
-      setPage("instrument");
+      setPage("visualizer");
       pushHistory();
       for (const k of Object.keys(a)) S.lockedAnalysis.add(k);
       configure({ analysis: a });
       composer.load(S.spec, S.analysis, S.preset);
     },
     mutateSpec: (fn) => {
-      setPage("instrument");
+      setPage("visualizer");
       if (S.spec?.recording) { toast("Cannot mutate a recorded capture — load a synthetic scene first.", true); return; }
       pushHistory();
       const next = structuredClone(S.spec);
@@ -277,12 +285,13 @@ async function boot() {
       Object.assign(op, overrides);
       api.mutateSpec((sp) => { (sp.channel = sp.channel || []).push(op); });
     },
-    synthesizeMoments: () => { setPage("instrument"); if (S.view.layout === "bifreq") setLayout("overview"); moments.synthesize(); },
+    synthesizeMoments: () => { setPage("visualizer"); if (S.view.layout === "bifreq") setLayout("overview"); moments.synthesize(); },
     copyPython,
     copyJson,
     toast,
     importSceneJson,
-    openPrimer: () => setPage("primer"),
+    openOverview: () => setPage("overview"),
+    openPrimer: () => setPage("overview"),
     openErrata: () => setPage("errata"),
     openData: () => setPage("data"),
   };
@@ -290,10 +299,10 @@ async function boot() {
   brief = new AgentBrief($("#brief"), api);
   cmd = new CommandPalette($("#cmd-modal"), api);
 
-  const launchFromPrimer = ({ preset, conj, tab, layout, play }) => {
+  const launchFromOverview = ({ preset, conj, tab, layout, play }) => {
     saveOutgoingScroll();
     _restoringNav = true;
-    applyPageDom("instrument");
+    applyPageDom("visualizer");
     S.docSection = null;
     setLayout(layout || "overview");
     api.setTab(tab || "slice");
@@ -305,9 +314,9 @@ async function boot() {
     if (play && !S.playing) togglePlay();
   };
 
-  initPrimerPage($("#page-primer"), {
-    onLaunch: launchFromPrimer,
-    onJumpSection: (id) => jumpDocSection("primer", id),
+  initPrimerPage($("#page-overview"), {
+    onLaunch: launchFromOverview,
+    onJumpSection: (id) => jumpDocSection("overview", id),
   });
   initErrataPage($("#page-errata"), {
     onJumpSection: (id) => jumpDocSection("errata", id),
@@ -372,7 +381,7 @@ async function boot() {
   const loop = (now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (S.page === "instrument") {
+    if (S.page === "visualizer") {
       for (const p of [hero, chan, cdp, side, probe, moments]) {
         try { p.frame(now, dt); } catch (e) { console.error(e); }
       }
@@ -687,7 +696,7 @@ function explainBlind(m) {
 function importSceneJson(spec, analysis) {
   saveOutgoingScroll();
   _restoringNav = true;
-  applyPageDom("instrument");
+  applyPageDom("visualizer");
   S.docSection = null;
   pushHistory();
   S.preset = null;
@@ -784,13 +793,14 @@ function setExpanded(panelId) {
   $$(".panel").forEach((p) => p.classList.toggle("expanded", p.id === S.expanded));
 }
 
-function applyPageDom(page) {
+function applyPageDom(rawPage) {
+  const page = normalizePage(rawPage) || "visualizer";
   closePopover();
-  if (page !== "instrument" && S.playing) togglePlay();
+  if (page !== "visualizer" && S.playing) togglePlay();
   S.page = page;
   $("#app").dataset.page = page;
-  $("#body").hidden = page !== "instrument";
-  $("#page-primer").hidden = page !== "primer";
+  $("#body").hidden = page !== "visualizer";
+  $("#page-overview").hidden = page !== "overview";
   $("#page-errata").hidden = page !== "errata";
   $("#page-data").hidden = page !== "data";
   for (const b of $$("#page-nav button")) {
@@ -801,9 +811,9 @@ function applyPageDom(page) {
   if (page === "data") dataPage?.refresh();
 }
 
-function setPage(page, push = true) {
-  if (!["instrument", "primer", "errata", "data"].includes(page)) return;
-  if (page === S.page) return;
+function setPage(rawPage, push = true) {
+  const page = normalizePage(rawPage);
+  if (!page || page === S.page) return;
   if (push && !_restoringNav) saveOutgoingScroll();
   S.docSection = null;
   applyPageDom(page);
@@ -867,9 +877,10 @@ function restoreBrowserState(st) {
         }
       }
     }
-    applyPageDom(st.page || "instrument");
-    if (st.page && st.page !== "instrument") {
-      const sc = activeScrollEl(st.page);
+    const targetPage = normalizePage(st.page) || "visualizer";
+    applyPageDom(targetPage);
+    if (targetPage !== "visualizer") {
+      const sc = activeScrollEl(targetPage);
       if (sc) {
         requestAnimationFrame(() => { sc.scrollTop = st.scrollTop ?? 0; });
       }
@@ -884,12 +895,12 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
   if (!clean) return;
   const [pathPart, queryPart = ""] = clean.split("?");
   const segs = pathPart.split("/").filter(Boolean);
-  const page = (segs[0] || "instrument").toLowerCase();
-  if (!["instrument", "primer", "errata", "data"].includes(page)) return;
+  const page = normalizePage(segs[0] || "visualizer");
+  if (!page) return;
 
   _restoringNav = true;
   try {
-    if (page === "instrument") {
+    if (page === "visualizer") {
       const presetId = segs[1]?.toLowerCase();
       const params = new URLSearchParams(queryPart);
       const conjParam = params.has("conj") ? params.get("conj") === "1" : undefined;
@@ -907,7 +918,7 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
         conj: conjParam,
       });
       S.docSection = null;
-      applyPageDom("instrument");
+      applyPageDom("visualizer");
     } else {
       S.docSection = segs[1] || null;
       applyPageDom(page);
@@ -936,8 +947,10 @@ function setColormap(cm, silent = false) {
 function updateThemeSwatch(th) {
   const sw = $("#theme-swatch");
   if (sw) sw.style.background = `linear-gradient(135deg, ${th.nc} 0%, ${th.conj} 100%)`;
+  const lbl = $("#theme-label");
+  if (lbl) lbl.textContent = th.label;
   const btn = $("#theme-cycle");
-  if (btn) btn.title = `Theme: ${th.label} (click to cycle)`;
+  if (btn) btn.title = `Theme: ${th.label} · ${th.tagline} (click to switch)`;
 }
 
 function setTheme(id) {
@@ -1032,8 +1045,8 @@ function wireTools(api) {
     b.onclick = () => setExpanded(b.dataset.expand);
   }
 
-  $("#brand-home").onclick = () => setPage("instrument");
-  $("#back-to-inst").onclick = () => setPage("instrument");
+  $("#brand-home").onclick = () => setPage("visualizer");
+  $("#back-to-inst").onclick = () => setPage("visualizer");
   $("#theme-cycle").onclick = cycleTheme;
   $("#sidebar-expand").onclick = toggleSidebar;
   for (const b of $$("#page-nav button")) {
@@ -1058,7 +1071,7 @@ function wireTools(api) {
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !cmd.open) {
-      if (S.page !== "instrument") { setPage("instrument"); return; }
+      if (S.page !== "visualizer") { setPage("visualizer"); return; }
       if (S.expanded) { setExpanded(null); return; }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -1068,9 +1081,9 @@ function wireTools(api) {
       return;
     }
     if (e.target.closest("input, select, textarea") || cmd.open) return;
-    if (e.key === "?") { setPage(S.page === "primer" ? "instrument" : "primer"); return; }
+    if (e.key === "?") { setPage(S.page === "overview" ? "visualizer" : "overview"); return; }
     if (e.key === "/" && S.page === "errata") { e.preventDefault(); errataApi?.focusSearch(); return; }
-    if (S.page !== "instrument") return;
+    if (S.page !== "visualizer") return;
     if (e.code === "Space") { e.preventDefault(); togglePlay(); }
     else if (e.key === "m" || e.key === "M") api.setMode(S.view.mode === "3d" ? "map" : "3d");
     else if (e.key === "c" || e.key === "C") setKind(!S.view.conj);

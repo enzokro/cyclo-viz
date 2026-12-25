@@ -6,7 +6,7 @@ CycloViz ships ready for **Railway Pro** via the root [railway.json](../railway.
 
 ## 1. Deploy on Railway Pro (~2 minutes)
 
-1. Push this repository to GitHub.
+1. Push this repository (`https://github.com/enzokro/cyclo-viz`) to GitHub.
 2. In your **Railway Pro** workspace, click **New Project** (or **+ Create** inside an existing project) → **Deploy from GitHub repo** → select `cyclo-viz`.
 3. Railway automatically reads [railway.json](../railway.json):
    - Builds [Dockerfile](../Dockerfile) (compact CPU PyTorch wheel, ~600 MB).
@@ -49,7 +49,7 @@ curl -sS https://cycloviz.com/healthz
 curl -sS https://cycloviz.com/api/errata | head -c 120
 ```
 
-Open `https://cycloviz.com/` (along with `/#primer`, `/#errata`, and `/#data`), confirm `Live` streaming connects cleanly over `wss://cycloviz.com/ws`, and test downloading a SigMF v1.2 bundle on `/#data`.
+Open `https://cycloviz.com/` (along with `/#overview`, `/#errata`, and `/#data`), confirm `Live` streaming connects cleanly over `wss://cycloviz.com/ws`, and test downloading a SigMF v1.2 bundle on `/#data`.
 
 ---
 

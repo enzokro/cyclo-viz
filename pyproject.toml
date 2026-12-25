@@ -11,6 +11,10 @@ dependencies = [
     "numpy>=1.26",
 ]
 
+[project.urls]
+Homepage = "https://cycloviz.com"
+Repository = "https://github.com/enzokro/cyclo-viz"
+
 [project.optional-dependencies]
 viz = ["fastapi>=0.110", "uvicorn[standard]>=0.27"]          # the visualizer's web server
 dev = ["pytest>=8", "matplotlib>=3.8", "ruff>=0.6", "mypy>=1.11", "fastapi>=0.110", "uvicorn[standard]>=0.27"]
