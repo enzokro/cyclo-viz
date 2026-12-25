@@ -156,79 +156,186 @@ export function initPopovers() {
 }
 
 const PRIMER = [
-  ["01", "Stationary: frequencies that ignore each other",
-    "A wide-sense stationary signal has statistics that do not change in time. In the frequency domain this means something striking: its spectral components at different frequencies are <em>uncorrelated</em>. All there is to know at second order is the power at each frequency — the PSD.",
-    String.raw`\mathbb{E}\{X(f_1)X^{*}(f_2)\}=S_x(f_1)\,\delta(f_1-f_2)`],
-  ["02", "Cyclostationary: frequencies that move together",
-    "Man-made and rotating things have clocks: symbol rates, carriers, chip rates, shaft speeds. Their statistics repeat, and the repetition shows up as correlation between spectral components separated by special frequencies α — the <em>cycle frequencies</em>. The spectral correlation function measures it; α = 0 gives back the PSD.",
-    String.raw`S_x^{\alpha}(f)=\lim_{\Delta f\to0}\lim_{\Delta t\to\infty}\Delta f\,\big\langle X_{\Delta f}(t,f+\tfrac{\alpha}{2})\,X^{*}_{\Delta f}(t,f-\tfrac{\alpha}{2})\big\rangle_{\Delta t}`],
-  ["03", "Gardner's frequency-shift picture",
-    "Shift a copy of the signal down by α/2 and another up by α/2. The components that sat at f + α/2 and f − α/2 now both sit at f, and the ordinary cross-spectrum of the two copies is the spectral correlation. Normalise it and you get the spectral coherence: a complex correlation coefficient, its magnitude between 0 and 1.",
-    String.raw`u=x\,e^{-i\pi\alpha t},\;v=x\,e^{+i\pi\alpha t}:\quad S_x^{\alpha}(f)=S_{uv}(f),\quad C_x^{\alpha}(f)=\frac{S_x^{\alpha}(f)}{\sqrt{S_x^{0}(f+\frac{\alpha}{2})S_x^{0}(f-\frac{\alpha}{2})}}`],
-  ["04", "The same thing in time: moments that oscillate",
-    "Order one is the mean, order two the autocorrelation. For a cyclostationary signal they become periodic functions of time, and their Fourier coefficients are the cyclic moments. The cyclic autocorrelation and the spectral correlation are a Fourier pair — the cyclic Wiener relation.",
-    String.raw`m_x(t)=\sum_{\beta}M_x^{\beta}e^{i2\pi\beta t},\qquad R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)e^{i2\pi\alpha t},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)e^{-i2\pi f\tau}d\tau`],
-  ["05", "Conjugate features",
-    "Pair a component with the mirror image of another — X(f + α/2) with X(α/2 − f), no conjugation — and you get the conjugate spectral correlation. It is non-zero only when the symbols are not circular (E{a²} ≠ 0): BPSK, ASK, AM's real message. QPSK and QAM have none — until a receiver's I/Q imbalance creates them.",
-    String.raw`S_{x^{*}}^{\alpha}(f)=\lim\,\Delta f\,\big\langle X(t,f+\tfrac{\alpha}{2})\,X(t,\tfrac{\alpha}{2}-f)\big\rangle,\qquad \alpha\approx 2f_0+k/T_0`],
-  ["06", "Two languages for expectation",
-    "The stochastic view averages over an ensemble of possible signals; Gardner's <em>fraction-of-time</em> view uses one infinite time series and defines expectation as extracting its additive sine waves. In this instrument every signal literally is a single infinite time series — a deterministic function of absolute time — and the estimators average along it.",
-    String.raw`\hat{\mathbb{E}}^{\{\alpha\}}\{z(t)\}=\sum_{\alpha}\big\langle z(u)\,e^{-i2\pi\alpha u}\big\rangle_u\,e^{i2\pi\alpha t}`],
-  ["07", "Resolution and reliability",
-    "Spectral resolution Δf and integration time Δt trade against each other. A reliable estimate needs Δt·Δf ≫ 1; cycle-frequency resolution is about 1/Δt. Press Space to stream live and watch features condense out of the noise as integration time grows.",
-    String.raw`\Delta t\,\Delta f\gg1,\qquad \Delta\alpha\approx 1/\Delta t`],
-  ["08", "Higher order",
-    "Cyclic cumulants generalise all of this to orders three and up. Gaussian noise has no cumulants beyond order two, so these features are blind to it, and their pattern over (n, m) is a fingerprint of the modulation.",
-    String.raw`C_x^{\alpha}(n,m)=\Big\langle \sum_{P}(-1)^{p-1}(p-1)!\prod_{\nu\in P}R_x(t;\nu)\;e^{-i2\pi\alpha t}\Big\rangle`],
-  ["09", "Beyond independent symbols",
-    "GMSK and every continuous-phase modulation are nonlinear: the phase remembers each symbol ever sent. Laurent showed they are nonetheless <em>exactly</em> sums of pulse trains, whose pseudo-symbols are correlated. For h = ½ the pseudo-symbols alternate between real and imaginary, creating conjugate features at 2f₀ ± 1/(2T).",
-    String.raw`S_x^{\alpha}(f)=\frac{1}{T}\sum_{K,K'}C_K\big(f+\tfrac{\alpha}{2}\big)C^{*}_{K'}\big(f-\tfrac{\alpha}{2}\big)\sum_{l}c^{KK'}_{m}(l)\,e^{-i2\pi(f-\frac{\alpha}{2})lT}`],
-  ["10", "A shaking clock",
-    "A vibrating receiver warps time periodically. That is a linear, periodically time-varying system, so the signal stays cyclostationary: by Jacobi–Anger each cycle frequency grows Bessel sidebands, exactly like FM.",
-    String.raw`x\big(t+\varepsilon\sin\tfrac{2\pi t}{P}\big):\quad \alpha\;\to\;\alpha+\tfrac{n}{P},\qquad\text{weight}\;\approx J_n(2\pi\alpha\varepsilon)`],
-  ["11", "A wandering clock",
-    "Oscillator phase noise is a random walk φ(t). A non-conjugate lag product keeps only the phase <em>difference</em> over τ, so those features survive, smoothed by a Lorentzian. A conjugate one keeps the phase itself, which wanders without bound and averages away in infinite time.",
-    String.raw`\mathbb{E}\{e^{i[\varphi(t+\tau/2)-\varphi(t-\tau/2)]}\}=e^{-\pi\beta|\tau|}\;\Rightarrow\;S_y^{\alpha}=L_\beta\otimes S_x^{\alpha},\qquad S_{y^{*}}^{\alpha}=0`],
+  {
+    n: "01", id: "p-stationary", short: "Stationary",
+    title: "Stationary: frequencies that ignore each other",
+    body: "A wide-sense stationary signal has statistics that do not change in time. In the frequency domain this means something striking: its spectral components at different frequencies are <em>uncorrelated</em>. All there is to know at second order is the power at each frequency — the PSD.",
+    eq: String.raw`\mathbb{E}\{X(f_1)X^{*}(f_2)\}=S_x(f_1)\,\delta(f_1-f_2)`,
+    try: { preset: "noise", label: "Inspect stationary noise" },
+  },
+  {
+    n: "02", id: "p-cyclostationary", short: "Cyclostationary",
+    title: "Cyclostationary: frequencies that move together",
+    body: "Man-made and rotating things have clocks: symbol rates, carriers, chip rates, shaft speeds. Their statistics repeat, and the repetition shows up as correlation between spectral components separated by special frequencies α — the <em>cycle frequencies</em>. The spectral correlation function measures it; α = 0 gives back the PSD.",
+    eq: String.raw`S_x^{\alpha}(f)=\lim_{\Delta f\to0}\lim_{\Delta t\to\infty}\Delta f\,\big\langle X_{\Delta f}(t,f+\tfrac{\alpha}{2})\,X^{*}_{\Delta f}(t,f-\tfrac{\alpha}{2})\big\rangle_{\Delta t}`,
+    try: { preset: "bpsk", label: "Explore BPSK (1/T = 0.1)" },
+  },
+  {
+    n: "03", id: "p-gardner", short: "Frequency-shift view",
+    title: "Gardner's frequency-shift picture",
+    body: "Shift a copy of the signal down by α/2 and another up by α/2. The components that sat at f + α/2 and f − α/2 now both sit at f, and the ordinary cross-spectrum of the two copies is the spectral correlation. Normalise it and you get the spectral coherence: a complex correlation coefficient, its magnitude between 0 and 1.",
+    eq: String.raw`u=x\,e^{-i\pi\alpha t},\;v=x\,e^{+i\pi\alpha t}:\quad S_x^{\alpha}(f)=S_{uv}(f),\quad C_x^{\alpha}(f)=\frac{S_x^{\alpha}(f)}{\sqrt{S_x^{0}(f+\frac{\alpha}{2})S_x^{0}(f-\frac{\alpha}{2})}}`,
+    try: { preset: "rolloff", label: "Inspect roll-off overlap" },
+  },
+  {
+    n: "04", id: "p-moments", short: "Time-varying moments",
+    title: "The same thing in time: moments that oscillate",
+    body: "Order one is the mean, order two the autocorrelation. For a cyclostationary signal they become periodic functions of time, and their Fourier coefficients are the cyclic moments. The cyclic autocorrelation and the spectral correlation are a Fourier pair — the cyclic Wiener relation.",
+    eq: String.raw`m_x(t)=\sum_{\beta}M_x^{\beta}e^{i2\pi\beta t},\qquad R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)e^{i2\pi\alpha t},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)e^{-i2\pi f\tau}d\tau`,
+    try: { preset: "rect", layout: "time", label: "Open Time & Probe view" },
+  },
+  {
+    n: "05", id: "p-conjugate", short: "Conjugate features",
+    title: "Conjugate features",
+    body: "Pair a component with the mirror image of another — X(f + α/2) with X(α/2 − f), no conjugation — and you get the conjugate spectral correlation. It is non-zero only when the symbols are not circular (E{a²} ≠ 0): BPSK, ASK, AM's real message. QPSK and QAM have none — until a receiver's I/Q imbalance creates them.",
+    eq: String.raw`S_{x^{*}}^{\alpha}(f)=\lim\,\Delta f\,\big\langle X(t,f+\tfrac{\alpha}{2})\,X(t,\tfrac{\alpha}{2}-f)\big\rangle,\qquad \alpha\approx 2f_0+k/T_0`,
+    try: { preset: "bpsk", conj: true, label: "Inspect conjugate BPSK (2f₀)" },
+    try2: { preset: "iq", conj: true, label: "I/Q imbalance on QPSK" },
+  },
+  {
+    n: "06", id: "p-fot", short: "Fraction of time",
+    title: "Two languages for expectation",
+    body: "The stochastic view averages over an ensemble of possible signals; Gardner's <em>fraction-of-time</em> view uses one infinite time series and defines expectation as extracting its additive sine waves. In this instrument every signal literally is a single infinite time series — a deterministic function of absolute time — and the estimators average along it.",
+    eq: String.raw`\hat{\mathbb{E}}^{\{\alpha\}}\{z(t)\}=\sum_{\alpha}\big\langle z(u)\,e^{-i2\pi\alpha u}\big\rangle_u\,e^{i2\pi\alpha t}`,
+    try: { preset: "cochannel", label: "Separate two co-channel signals" },
+  },
+  {
+    n: "07", id: "p-resolution", short: "Resolution & Δt·Δf",
+    title: "Resolution and reliability",
+    body: "Spectral resolution Δf and integration time Δt trade against each other. A reliable estimate needs Δt·Δf ≫ 1; cycle-frequency resolution is about 1/Δt. Press Space in the Instrument to stream live and watch features condense out of the noise as integration time grows.",
+    eq: String.raw`\Delta t\,\Delta f\gg1,\qquad \Delta\alpha\approx 1/\Delta t`,
+    try: { preset: "bpsk", play: true, label: "Watch live integration" },
+  },
+  {
+    n: "08", id: "p-hos", short: "Higher order",
+    title: "Higher order cyclic cumulants",
+    body: "Cyclic cumulants generalise all of this to orders three and up. Gaussian noise has no cumulants beyond order two, so these features are blind to it, and their pattern over (n, m) is a fingerprint of the modulation.",
+    eq: String.raw`C_x^{\alpha}(n,m)=\Big\langle \sum_{P}(-1)^{p-1}(p-1)!\prod_{\nu\in P}R_x(t;\nu)\;e^{-i2\pi\alpha t}\Big\rangle`,
+    try: { preset: "qpsk", tab: "hos", label: "Inspect QPSK cumulant fingerprint" },
+  },
+  {
+    n: "09", id: "p-cpm", short: "CPM & Laurent",
+    title: "Beyond independent symbols",
+    body: "GMSK and every continuous-phase modulation are nonlinear: the phase remembers each symbol ever sent. Laurent showed they are nonetheless <em>exactly</em> sums of pulse trains, whose pseudo-symbols are correlated. For h = ½ the pseudo-symbols alternate between real and imaginary, creating conjugate features at 2f₀ ± 1/(2T).",
+    eq: String.raw`S_x^{\alpha}(f)=\frac{1}{T}\sum_{K,K'}C_K\big(f+\tfrac{\alpha}{2}\big)C^{*}_{K'}\big(f-\tfrac{\alpha}{2}\big)\sum_{l}c^{KK'}_{m}(l)\,e^{-i2\pi(f-\frac{\alpha}{2})lT}`,
+    try: { preset: "gmsk", conj: true, label: "Explore GMSK Laurent decomposition" },
+  },
+  {
+    n: "10", id: "p-warp", short: "Shaking clock",
+    title: "A shaking clock",
+    body: "A vibrating receiver warps time periodically. That is a linear, periodically time-varying system, so the signal stays cyclostationary: by Jacobi–Anger each cycle frequency grows Bessel sidebands, exactly like FM.",
+    eq: String.raw`x\big(t+\varepsilon\sin\tfrac{2\pi t}{P}\big):\quad \alpha\;\to\;\alpha+\tfrac{n}{P},\qquad\text{weight}\;\approx J_n(2\pi\alpha\varepsilon)`,
+    try: { preset: "vibration", label: "Explore vibrating platform" },
+  },
+  {
+    n: "11", id: "p-phasenoise", short: "Wandering clock",
+    title: "A wandering clock",
+    body: "Oscillator phase noise is a random walk φ(t). A non-conjugate lag product keeps only the phase <em>difference</em> over τ, so those features survive, smoothed by a Lorentzian. A conjugate one keeps the phase itself, which wanders without bound and averages away in infinite time.",
+    eq: String.raw`\mathbb{E}\{e^{i[\varphi(t+\tau/2)-\varphi(t-\tau/2)]}\}=e^{-\pi\beta|\tau|}\;\Rightarrow\;S_y^{\alpha}=L_\beta\otimes S_x^{\alpha},\qquad S_{y^{*}}^{\alpha}=0`,
+    try: { preset: "phasenoise", label: "Explore oscillator phase noise" },
+  },
 ];
 
-export function openPrimer() {
-  const modal = $("#primer");
-  modal.classList.add("on");
-  modal.setAttribute("aria-hidden", "false");
-  modal.querySelector(".close")?.focus();
-}
+const REFS = [
+  ["W. A. Gardner", "Statistical Spectral Analysis: A Nonprobabilistic Theory", "Prentice-Hall, 1988"],
+  ["W. A. Gardner", "“Exploitation of spectral redundancy in cyclostationary signals”", "IEEE Signal Processing Magazine, 1991"],
+  ["R. S. Roberts, W. A. Brown, H. H. Loomis", "“Computationally efficient algorithms for cyclic spectral analysis”", "IEEE Signal Processing Magazine, 1991"],
+  ["W. A. Gardner & C. M. Spooner", "“The cumulant theory of cyclostationary time-series”", "IEEE Trans. Signal Processing, 1994"],
+  ["W. A. Gardner, A. Napolitano, L. Paura", "“Cyclostationarity: half a century of research”", "Signal Processing, 2006"],
+  ["J. Antoni", "“Cyclic spectral analysis in practice” (2007), “Cyclostationarity by examples” (2009), & with Xin and Hamzaoui, “Fast computation of the spectral correlation” (2017)", "Mechanical Systems and Signal Processing"],
+  ["P. A. Laurent", "“Exact and approximate construction of digital phase modulations by superposition of amplitude modulated pulses”", "IEEE Trans. Communications, 1986"],
+  ["A. Napolitano", "Cyclostationary Processes and Time Series", "Academic Press, 2019"],
+  ["C. M. Spooner", "The Cyclostationary Signal Processing Blog", "cyclostationary.blog"],
+];
 
-export function closePrimer() {
-  const modal = $("#primer");
-  modal.classList.remove("on");
-  modal.setAttribute("aria-hidden", "true");
-}
+export function initPrimerPage(root, { onLaunch, onOpenErrata }) {
+  const tocLinks = [];
+  const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "Primer chapters" });
+  const sections = [];
 
-export function initPrimer() {
-  const modal = $("#primer"), sheet = modal.querySelector(".sheet");
-  const head = el("div", { class: "sheet-head" },
-    el("div", {},
-      el("h1", {}, "Cyclostationarity, briefly"),
-      el("div", { class: "sub" }, "Correlation between frequencies — and everything that follows from it."),
-    ),
-    el("button", { type: "button", class: "ghost close", "aria-label": "Close primer", onclick: closePrimer }, "Close"),
-  );
-  const blocks = [head];
-  for (const [n, h, p, eq] of PRIMER) {
-    const d = el("div", { class: "disp" });
-    tex(eq, d, true);
-    blocks.push(el("h2", {}, el("span", {}, n), h), el("p", { html: p }), d);
+  for (const ch of PRIMER) {
+    const link = el("button", {
+      type: "button", class: "toc-link", "data-target": ch.id,
+      onclick: () => document.getElementById(ch.id)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    }, el("span", { class: "toc-num" }, ch.n), el("span", {}, ch.short));
+    tocLinks.push(link);
+    tocNav.append(link);
+
+    const eqBox = el("div", { class: "primer-eq" });
+    tex(ch.eq, eqBox, true);
+
+    const acts = el("div", { class: "primer-acts" });
+    if (ch.try) {
+      acts.append(el("button", { type: "button", class: "primer-try", onclick: () => onLaunch(ch.try) },
+        ch.try.label, el("span", { "aria-hidden": "true" }, "→")));
+    }
+    if (ch.try2) {
+      acts.append(el("button", { type: "button", class: "primer-try subtle", onclick: () => onLaunch(ch.try2) },
+        ch.try2.label, el("span", { "aria-hidden": "true" }, "→")));
+    }
+
+    sections.push(el("article", { class: "primer-sec", id: ch.id },
+      el("div", { class: "primer-sec-head" },
+        el("span", { class: "primer-num" }, ch.n),
+        el("h2", {}, ch.title),
+      ),
+      el("p", { class: "primer-p", html: ch.body }),
+      eqBox,
+      acts.children.length ? acts : null,
+    ));
   }
-  blocks.push(el("h2", {}, el("span", {}, "→"), "Further reading"), el("p", { html:
-    "W. A. Gardner, <em>Statistical Spectral Analysis: A Nonprobabilistic Theory</em> (1988) · Gardner, “Exploitation of spectral redundancy in cyclostationary signals”, IEEE SP Magazine (1991) · " +
-    "R. S. Roberts, W. A. Brown, H. H. Loomis, “Computationally efficient algorithms for cyclic spectral analysis”, IEEE SP Magazine (1991) · " +
-    "W. A. Gardner &amp; C. M. Spooner, “The cumulant theory of cyclostationary time-series”, IEEE Trans. SP (1994) · " +
-    "W. A. Gardner, A. Napolitano, L. Paura, “Cyclostationarity: half a century of research”, Signal Processing (2006) · " +
-    "J. Antoni, “Cyclic spectral analysis in practice”, MSSP (2007), “Cyclostationarity by examples”, MSSP (2009), and with Xin and Hamzaoui “Fast computation of the spectral correlation”, MSSP (2017) · " +
-    "P. A. Laurent, “Exact and approximate construction of digital phase modulations by superposition of amplitude modulated pulses”, IEEE Trans. Comm. (1986) · " +
-    "A. Napolitano, <em>Cyclostationary Processes and Time Series</em> (2019) · C. M. Spooner, <em>The Cyclostationary Signal Processing</em> blog." }));
-  sheet.replaceChildren(...blocks);
-  $("#primer-btn").onclick = openPrimer;
-  modal.addEventListener("click", (e) => { if (e.target === modal) closePrimer(); });
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") closePrimer(); });
+
+  const refLink = el("button", {
+    type: "button", class: "toc-link", "data-target": "p-refs",
+    onclick: () => document.getElementById("p-refs")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+  }, el("span", { class: "toc-num" }, "→"), el("span", {}, "Further reading"));
+  tocLinks.push(refLink);
+  tocNav.append(refLink);
+
+  const keyGrid = el("div", { class: "primer-key" },
+    el("div", { class: "key-item" }, el("i", { class: "swatch nc" }), el("div", {}, el("b", {}, "Non-conjugate (X·X*)"), el("span", {}, "Symbol clocks, chip rates, bearing impacts (α ≥ 0)"))),
+    el("div", { class: "key-item" }, el("i", { class: "swatch cj" }), el("div", {}, el("b", {}, "Conjugate (X·X)"), el("span", {}, "Twice carrier 2f₀ ± k/T; improper signals & I/Q imbalance"))),
+    el("div", { class: "key-item" }, el("i", { class: "swatch th" }), el("div", {}, el("b", {}, "Exact theory"), el("span", {}, "Closed-form sampled-signal truth from the recipe"))),
+    el("div", { class: "key-item" }, el("i", { class: "swatch dt" }), el("div", {}, el("b", {}, "Blind detections"), el("span", {}, "SSCA + F-test peaks with calibrated H₀ null"))),
+  );
+
+  const refList = el("ul", { class: "ref-list" }, ...REFS.map(([author, work, venue]) =>
+    el("li", {}, el("strong", {}, author), " — ", el("em", {}, work), el("span", { class: "ref-venue" }, ` · ${venue}`)),
+  ));
+
+  const mainCol = el("div", { class: "doc-main" },
+    el("header", { class: "doc-hero" },
+      el("div", { class: "doc-kicker" }, "FIELD GUIDE · THEORY & INTUITION"),
+      el("h1", {}, "Cyclostationarity, briefly"),
+      el("p", { class: "doc-lead" }, "Correlation between frequencies — and everything that follows from it. Every concept below links directly to a live preset in the Instrument where you can compare estimators against exact sampled-signal theory."),
+      el("div", { class: "doc-hero-acts" },
+        el("button", { type: "button", class: "primer-try primary", onclick: () => onLaunch({ preset: "bpsk" }) }, "Launch interactive BPSK", el("span", {}, "→")),
+        el("button", { type: "button", class: "primer-try subtle", onclick: () => onOpenErrata?.() }, "Read adversarial Errata ledger", el("span", {}, "→")),
+      ),
+      keyGrid,
+    ),
+    ...sections,
+    el("article", { class: "primer-sec refs-sec", id: "p-refs" },
+      el("div", { class: "primer-sec-head" }, el("span", { class: "primer-num" }, "→"), el("h2", {}, "Further reading")),
+      refList,
+    ),
+  );
+
+  const rail = el("aside", { class: "doc-toc" },
+    el("div", { class: "doc-toc-title" }, "Contents"),
+    tocNav,
+  );
+
+  root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
+
+  // Scroll-spy active chapter highlight
+  const setActive = (id) => {
+    for (const l of tocLinks) l.classList.toggle("on", l.dataset.target === id);
+  };
+  setActive(PRIMER[0].id);
+  const io = new IntersectionObserver((entries) => {
+    const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+    if (vis[0]) setActive(vis[0].target.id);
+  }, { root, rootMargin: "-12% 0px -70% 0px", threshold: 0 });
+  for (const s of [...sections, root.querySelector("#p-refs")]) if (s) io.observe(s);
 }

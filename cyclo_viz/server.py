@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 import cyclo
 
 from .engine import ANALYSIS, Session
+from .errata import load_errata
 from .presets import PRESETS
 from .recording import MAX_BYTES, STORE
 from .wire import pack
@@ -102,6 +103,11 @@ def _clamp_analysis(analysis: dict | None) -> dict | None:
 async def api_schema():
     return JSONResponse({"signals": cyclo.schema(), "analysis": _analysis_schema(),
                          "presets": PRESETS, "device": str(cyclo.get_device(DEVICE))})
+
+
+@app.get("/api/errata")
+async def api_errata():
+    return JSONResponse(load_errata())
 
 
 @app.post("/api/recording")

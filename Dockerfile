@@ -23,6 +23,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir --index-url "${TORCH_INDEX}" "torch>=2.10"
 
 COPY pyproject.toml README.md LICENSE ./
+COPY docs/errata.md ./docs/errata.md
 COPY cyclo ./cyclo
 COPY cyclo_viz ./cyclo_viz
 

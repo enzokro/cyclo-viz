@@ -194,3 +194,18 @@ def test_ws_capacity_cap_and_idle_timeout(url):
         assert imsg["type"] == "idle" and icode == 4000
     finally:
         server.MAX_WS, server.IDLE_TIMEOUT = prev_max, prev_idle
+
+
+def test_errata_api_serves_audited_ledger(url):
+    "GET /api/errata parses docs/errata.md cleanly with summary counts and all resource sections."
+    import urllib.request
+
+    base = url.replace("ws://", "http://").removesuffix("/ws")
+    with urllib.request.urlopen(f"{base}/api/errata", timeout=10) as r:
+        data = json.loads(r.read())
+        assert r.status == 200
+    s = data["summary"]
+    assert s["external_resources"] == 10 and s["no_errata_resources"] == 1
+    assert s["external_errata"] >= 30 and s["ours_fixed"] >= 20 and s["open_items"] >= 1
+    assert any(sec["kind"] == "ours" for sec in data["sections"])
+    assert any(sec["no_errata"] for sec in data["sections"])

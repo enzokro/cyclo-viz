@@ -9,6 +9,9 @@ export const FORMATS = ".tim,.npy,.cf32,.cfile,.fc32";
 
 const SVG_SHUFFLE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h2.4l5.2 6H14M11.8 8.8 14 11l-2.2 2.2M2 11h2.4l1.4-1.6M9.6 5H14M11.8 2.8 14 5l-2.2 2.2"/></svg>`;
 const SVG_CLOSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`;
+const SVG_UNDO = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.5 2.8 7.5 6 10.5M3.2 7.5H10a3.2 3.2 0 1 1 0 6.4H8"/></svg>`;
+const SVG_REDO = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4.5 13.2 7.5 10 10.5M12.8 7.5H6a3.2 3.2 0 1 0 0 6.4h2"/></svg>`;
+const SVG_COLLAPSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6.2 2.5v11"/></svg>`;
 
 function shortUnit(u) {
   if (!u) return "";
@@ -144,13 +147,16 @@ function closeFloatMenus() {
 }
 
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen, onColormap, onTheme, onCopyPython, onCopyJson }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpen, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse }) {
     this.root = root;
     this.onOpen = onOpen;
     this.onColormap = onColormap;
     this.onTheme = onTheme;
     this.onCopyPython = onCopyPython;
     this.onCopyJson = onCopyJson;
+    this.onUndo = onUndo;
+    this.onRedo = onRedo;
+    this.onCollapse = onCollapse;
     this.recipes = Object.fromEntries(schema.sources.map((r) => [r.name, r]));
     this.ops = Object.fromEntries(schema.channel.map((r) => [r.name, r]));
     this.analysisParams = analysis;
@@ -159,9 +165,20 @@ export class Composer {
     this.tab = "signal";
     this.cmap = T.heroCmap;
     this.themeId = T.id;
+    this._canUndo = false;
+    this._canRedo = false;
     onThemeChange((th) => { this.themeId = th.id; this.render(); });
     document.addEventListener("click", (e) => { if (!e.target.closest(".float-menu, .add")) closeFloatMenus(); });
     window.addEventListener("resize", closeFloatMenus);
+  }
+
+  setHistoryState(canUndo, canRedo) {
+    this._canUndo = canUndo;
+    this._canRedo = canRedo;
+    const u = this.root.querySelector("#undo-btn");
+    const r = this.root.querySelector("#redo-btn");
+    if (u) u.disabled = !canUndo;
+    if (r) r.disabled = !canRedo;
   }
 
   load(spec, analysis, preset) {
@@ -199,10 +216,19 @@ export class Composer {
 
   _tabs() {
     const bSig = el("button", { type: "button", class: this.tab === "signal" ? "on" : "", onclick: () => { this.tab = "signal"; this.render(); } },
-      this.recording ? "Capture" : `Signal (${this.spec?.sources?.length ?? 0})`);
+      this.recording ? "Capture" : "Signal",
+      !this.recording ? el("span", { class: "tab-cnt" }, `${this.spec?.sources?.length ?? 0}`) : null);
     const bEng = el("button", { type: "button", class: this.tab === "engine" ? "on" : "", onclick: () => { this.tab = "engine"; this.render(); } },
-      "Engine & Export");
-    return el("div", { class: "comp-tabs" }, bSig, bEng);
+      "Engine");
+    const uBtn = el("button", { type: "button", id: "undo-btn", class: "rail-btn", title: "Undo scene change (⌘Z)", "aria-label": "Undo", html: SVG_UNDO, onclick: () => this.onUndo?.() });
+    uBtn.disabled = !this._canUndo;
+    const rBtn = el("button", { type: "button", id: "redo-btn", class: "rail-btn", title: "Redo scene change (⇧⌘Z)", "aria-label": "Redo", html: SVG_REDO, onclick: () => this.onRedo?.() });
+    rBtn.disabled = !this._canRedo;
+    const cBtn = el("button", { type: "button", id: "sidebar-toggle", class: "rail-btn", title: "Collapse controls rail ([)", "aria-label": "Collapse controls", html: SVG_COLLAPSE, onclick: () => this.onCollapse?.() });
+    return el("div", { class: "comp-head" },
+      el("div", { class: "comp-tabs" }, bSig, bEng),
+      el("div", { class: "comp-acts" }, uBtn, rBtn, cBtn),
+    );
   }
 
   _engineTab() {
@@ -309,12 +335,15 @@ export class Composer {
 
   render() {
     closeFloatMenus();
+    const prevScroll = this.root.querySelector(".comp-scroll")?.scrollTop || 0;
     const scroll = el("div", { class: "comp-scroll" }, ...(this.tab === "engine" ? this._engineTab() : this._signalTab()));
     this.root.replaceChildren(this._tabs(), scroll);
+    scroll.scrollTop = prevScroll;
   }
 
   _card(obj, entry, dot, remove, isSource) {
-    const card = el("div", { class: `card${obj.enabled === false ? " off" : ""}` });
+    const card = el("div", { class: `card${isSource ? " src-card" : ""}${obj.enabled === false ? " off" : ""}` });
+    if (isSource) card.style.setProperty("--card-accent", dot);
     const en = el("input", { type: "checkbox" }); en.checked = obj.enabled !== false;
     en.onchange = () => { obj.enabled = en.checked; card.classList.toggle("off", !en.checked); this.emit(false); };
     const info = isSource ? sourceTitle(obj, entry) : { title: entry.label, sub: "" };

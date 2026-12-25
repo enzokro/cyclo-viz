@@ -4,15 +4,17 @@ import { AgentBrief, toPythonSnippet } from "./agent.js";
 import { Channelizer } from "./channelizer.js";
 import { CommandPalette } from "./command.js";
 import { Composer } from "./composer.js";
-import { initPopovers, initPrimer, openPrimer, showTelemetryPopover } from "./explain.js";
+import { initErrataPage } from "./errata.js";
+import { closePopover, initPopovers, initPrimerPage, showTelemetryPopover } from "./explain.js";
 import { Hero } from "./hero.js";
 import { Moments } from "./moments.js";
 import { CycleProfile, Probe, SidePanel, hz } from "./panels.js";
-import { applyTheme, loadSavedTheme, T } from "./theme.js";
+import { applyTheme, loadSavedTheme, T, THEME_LIST } from "./theme.js";
 import { $, $$, cmags, debounce } from "./util.js";
 import { decode } from "./wire.js";
 
 const S = {
+  page: "instrument",
   view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "obsidian", cmap: "obsidian" },
   snap: null, live: null, sel: null, blind: null, fs: null,
   playing: false, busy: false, ws: null, gain: null, floor: null,
@@ -20,15 +22,15 @@ const S = {
   history: [], future: [],
 };
 
-let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema;
+let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema, errataApi;
 
 async function boot() {
   const initTheme = applyTheme(loadSavedTheme());
   S.view.theme = initTheme.id;
   S.view.cmap = initTheme.heroCmap;
+  updateThemeSwatch(initTheme);
   schema = await (await fetch("/api/schema")).json();
   initPopovers();
-  initPrimer();
   hero = new Hero($("#hero"), { onSelect: (s) => select(snapSel(s)) });
   chan = new Channelizer($("#wf"), { onPair: (s) => select(snapSel(s, true)), hint: $("#wf-hint") });
   cdp = new CycleProfile($("#cdp"), { onPick: ({ alpha, conj, f }) => select({ alpha, conj, f: f != null ? f : peakF(alpha, conj) }) });
@@ -39,22 +41,24 @@ async function boot() {
   const api = {
     state: () => S,
     presets: () => schema.presets,
-    loadPreset,
-    loadPresetById: (id) => { const p = schema.presets.find((x) => x.id === id); if (p) loadPreset(p, true); },
-    select,
+    setPage,
+    loadPreset: (p, send_) => { setPage("instrument"); loadPreset(p, send_); },
+    loadPresetById: (id) => { const p = schema.presets.find((x) => x.id === id); if (p) { setPage("instrument"); loadPreset(p, true); } },
+    select: (s) => { setPage("instrument"); select(s); },
     peakF,
     togglePlay,
-    setMode: (m) => { S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; },
-    setKind,
+    setMode: (m) => { setPage("instrument"); S.view.mode = m; hero.setMode(m); syncSeg('#hero .seg[data-key="mode"]', m); $("#hero-hud").style.display = m === "3d" ? "" : "none"; },
+    setKind: (c) => { setPage("instrument"); setKind(c); },
     setTab: (t) => { side.tab = t; S.view.tab = t; syncSeg('#side2 .seg[data-key="tab"]', t); $('#side2 .seg[data-key="sliceq"]').style.visibility = t === "slice" ? "visible" : "hidden"; },
     setSplit,
     showSplit: (v) => { api.setMode("map"); setSplit(v); },
-    setLayout,
+    setLayout: (l) => { setPage("instrument"); setLayout(l); },
     setColormap,
     setTheme,
     toggleSidebar,
-    setAnalysis: (a) => { pushHistory(); configure({ analysis: a }); composer.load(S.spec, S.analysis, S.preset); },
+    setAnalysis: (a) => { setPage("instrument"); pushHistory(); configure({ analysis: a }); composer.load(S.spec, S.analysis, S.preset); },
     mutateSpec: (fn) => {
+      setPage("instrument");
       if (S.spec?.recording) { toast("Cannot mutate a recorded capture — load a synthetic scene first.", true); return; }
       pushHistory();
       const next = structuredClone(S.spec);
@@ -72,15 +76,29 @@ async function boot() {
       Object.assign(op, overrides);
       api.mutateSpec((sp) => { (sp.channel = sp.channel || []).push(op); });
     },
-    synthesizeMoments: () => { if (S.view.layout === "bifreq") setLayout("overview"); moments.synthesize(); },
-    promptRecording: () => composer.promptOpen(),
+    synthesizeMoments: () => { setPage("instrument"); if (S.view.layout === "bifreq") setLayout("overview"); moments.synthesize(); },
+    promptRecording: () => { setPage("instrument"); composer.promptOpen(); },
     copyPython,
     copyJson,
-    openPrimer,
+    openPrimer: () => setPage("primer"),
+    openErrata: () => setPage("errata"),
   };
 
   brief = new AgentBrief($("#brief"), api);
   cmd = new CommandPalette($("#cmd-modal"), api);
+
+  const launchFromPrimer = ({ preset, conj, tab, layout, play }) => {
+    setPage("instrument");
+    if (layout) setLayout(layout);
+    const p = schema.presets.find((x) => x.id === preset);
+    if (p) loadPreset(p, true);
+    if (conj != null) setKind(!!conj);
+    if (tab) api.setTab(tab);
+    if (play && !S.playing) togglePlay();
+  };
+
+  initPrimerPage($("#page-primer"), { onLaunch: launchFromPrimer, onOpenErrata: () => setPage("errata") });
+  initErrataPage($("#page-errata"), { onOpenInstrument: () => setPage("instrument"), onOpenPrimer: () => setPage("primer") }).then((r) => { errataApi = r; });
 
   composer = new Composer($("#composer"), schema.signals, schema.analysis, {
     onSpec: (spec, draft) => { if (!draft) pushHistory(); S.custom = true; updateSceneTrigger(); configure({ spec, draft }); },
@@ -90,22 +108,33 @@ async function boot() {
     onTheme: setTheme,
     onCopyPython: copyPython,
     onCopyJson: copyJson,
+    onUndo: undo,
+    onRedo: redo,
+    onCollapse: toggleSidebar,
   });
 
   for (const ev of ["dragenter", "dragover"]) document.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add("dropping"); });
   for (const ev of ["dragleave", "drop"]) document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) document.body.classList.remove("dropping"); });
-  document.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) openRecording(f); });
+  document.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) { setPage("instrument"); openRecording(f); } });
 
   wireTools(api);
   loadPreset(schema.presets[0], false);
+  const initialHash = location.hash.replace(/^#/, "").toLowerCase();
+  if (initialHash === "primer" || initialHash === "errata") setPage(initialHash, false);
+  window.addEventListener("hashchange", () => {
+    const h = location.hash.replace(/^#/, "").toLowerCase();
+    if (h === "primer" || h === "errata" || h === "instrument") setPage(h, false);
+  });
   connect();
 
   let last = performance.now();
   const loop = (now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    for (const p of [hero, chan, cdp, side, probe, moments]) {
-      try { p.frame(now, dt); } catch (e) { console.error(e); }
+    if (S.page === "instrument") {
+      for (const p of [hero, chan, cdp, side, probe, moments]) {
+        try { p.frame(now, dt); } catch (e) { console.error(e); }
+      }
     }
     requestAnimationFrame(loop);
   };
@@ -276,8 +305,7 @@ function redo() {
 }
 
 function syncHistoryButtons() {
-  $("#undo-btn").disabled = S.history.length === 0;
-  $("#redo-btn").disabled = S.future.length === 0;
+  composer?.setHistoryState(S.history.length > 0, S.future.length > 0);
 }
 
 // ------------------------------------------------------------------------------ messages
@@ -477,10 +505,29 @@ function setExpanded(panelId) {
   $$(".panel").forEach((p) => p.classList.toggle("expanded", p.id === S.expanded));
 }
 
+function setPage(page, updateHash = true) {
+  if (!["instrument", "primer", "errata"].includes(page)) return;
+  closePopover();
+  S.page = page;
+  $("#app").dataset.page = page;
+  $("#body").hidden = page !== "instrument";
+  $("#page-primer").hidden = page !== "primer";
+  $("#page-errata").hidden = page !== "errata";
+  for (const b of $$("#page-nav button")) {
+    const on = b.dataset.page === page;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  if (updateHash) {
+    const next = page === "instrument" ? "#instrument" : `#${page}`;
+    if (location.hash !== next) history.replaceState(null, "", next);
+  }
+}
+
 function toggleSidebar() {
   S.sidebarOpen = !S.sidebarOpen;
   $("#body").classList.toggle("collapsed", !S.sidebarOpen);
-  $("#sidebar-toggle").classList.toggle("on", !S.sidebarOpen);
+  $("#sidebar-toggle")?.classList.toggle("on", !S.sidebarOpen);
 }
 
 function setColormap(cm, silent = false) {
@@ -490,12 +537,25 @@ function setColormap(cm, silent = false) {
   if (!silent) toast(`Colormap: ${cm}`);
 }
 
+function updateThemeSwatch(th) {
+  const sw = $("#theme-swatch");
+  if (sw) sw.style.background = `linear-gradient(135deg, ${th.nc} 0%, ${th.conj} 100%)`;
+  const btn = $("#theme-cycle");
+  if (btn) btn.title = `Theme: ${th.label} (click to cycle)`;
+}
+
 function setTheme(id) {
   const th = applyTheme(id);
   S.view.theme = th.id;
+  updateThemeSwatch(th);
   setColormap(th.heroCmap, true);
   updateSceneTrigger();
   toast(`Theme: ${th.label}`);
+}
+
+function cycleTheme() {
+  const idx = THEME_LIST.findIndex((t) => t.id === S.view.theme);
+  setTheme(THEME_LIST[(idx + 1) % THEME_LIST.length].id);
 }
 
 function stepDetection(dir) {
@@ -560,12 +620,16 @@ function wireTools(api) {
     b.onclick = () => setExpanded(b.dataset.expand);
   }
 
+  $("#brand-home").onclick = () => setPage("instrument");
+  $("#back-to-inst").onclick = () => setPage("instrument");
+  $("#theme-cycle").onclick = cycleTheme;
+  $("#sidebar-expand").onclick = toggleSidebar;
+  for (const b of $$("#page-nav button")) {
+    b.onclick = () => setPage(b.dataset.page);
+  }
   $("#cmd-trigger").onclick = () => cmd.show();
   $("#reset-scene").onclick = () => S.preset && loadPreset(S.preset, true);
   $("#play").onclick = togglePlay;
-  $("#undo-btn").onclick = undo;
-  $("#redo-btn").onclick = redo;
-  $("#sidebar-toggle").onclick = toggleSidebar;
   $("#stats").onclick = () => showTelemetryPopover($("#stats"), S.snap?.meta, S.liveMeta);
 
   $("#cam-orbit").onclick = () => {
@@ -578,9 +642,9 @@ function wireTools(api) {
   };
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && S.expanded && !cmd.open && !$("#primer").classList.contains("on")) {
-      setExpanded(null);
-      return;
+    if (e.key === "Escape" && !cmd.open) {
+      if (S.page !== "instrument") { setPage("instrument"); return; }
+      if (S.expanded) { setExpanded(null); return; }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       if (e.target.closest("input, textarea")) return;
@@ -589,6 +653,9 @@ function wireTools(api) {
       return;
     }
     if (e.target.closest("input, select, textarea") || cmd.open) return;
+    if (e.key === "?") { setPage(S.page === "primer" ? "instrument" : "primer"); return; }
+    if (e.key === "/" && S.page === "errata") { e.preventDefault(); errataApi?.focusSearch(); return; }
+    if (S.page !== "instrument") return;
     if (e.code === "Space") { e.preventDefault(); togglePlay(); }
     else if (e.key === "m" || e.key === "M") api.setMode(S.view.mode === "3d" ? "map" : "3d");
     else if (e.key === "c" || e.key === "C") setKind(!S.view.conj);
@@ -599,7 +666,6 @@ function wireTools(api) {
     else if (e.key === "j" || e.key === "J") stepDetection(1);
     else if (e.key === "k" || e.key === "K") stepDetection(-1);
     else if (e.key === "n" || e.key === "N") brief.toggleNote(S);
-    else if (e.key === "?") openPrimer();
   });
 }
 
