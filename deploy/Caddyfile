@@ -1,4 +1,4 @@
-{$DOMAIN:cycloviz.app} {
+{$DOMAIN:cycloviz.com} {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"

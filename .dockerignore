@@ -11,6 +11,7 @@ dist
 tests
 validation
 deploy
+railway.json
 *.tim
 *.cf32
 *.png

@@ -134,7 +134,7 @@ def encode_sigmf_bundle(x, stem: str = "signal", *, spec: dict | None = None,
         f"  shasum -a 512 {safe}.sigmf-data\n\n"
         "Notes:\n"
         "  Rendered from sample index n0 = 0 with cyclo (MIT License).\n"
-        "  See https://cycloviz.app/#data and https://cycloviz.app/#errata for signal conventions.\n"
+        "  See https://cycloviz.com/#data and https://cycloviz.com/#errata for signal conventions.\n"
     )
     buf = _io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:

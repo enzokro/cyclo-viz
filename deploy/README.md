@@ -1,61 +1,59 @@
-# Deploying CycloViz to https://cycloviz.app (Hetzner CAX21 + Cloudflare DNS + Caddy)
+# Deploying CycloViz to https://cycloviz.com (Railway Pro + Cloudflare)
 
-This directory contains the complete, always-warm production stack for **CycloViz** (~$7.50/mo VPS + ~$14/yr domain, zero cold starts, automatic HTTPS, multi-worker WebSockets, zero server-side file uploads, and deterministic SigMF v1.2 export).
+CycloViz ships ready for **Railway Pro** via the root [railway.json](../railway.json) and [Dockerfile](../Dockerfile): always-warm process (no cold starts), `/healthz`-gated zero-downtime deploys, RFC 6455 20-second WebSocket keepalive pings across Cloudflare, 2 Uvicorn workers (`OMP_NUM_THREADS=4` per worker to prevent OpenMP thread contention on multi-socket hosts), disabled file uploads (`CYCLO_ALLOW_UPLOADS=0`), and SigMF v1.2 archive export.
 
-## 1. Accounts & Services Needed
+---
 
-1. **Domain Registrar & DNS:** [Cloudflare Registrar](https://dash.cloudflare.com/) — register `cycloviz.app` at wholesale cost (~$14/yr; `.app` enforces HTTPS via HSTS preload).
-2. **Always-Warm Server:** [Hetzner Cloud](https://console.hetzner.cloud/) — create a **CAX21** instance (4 ARM64 vCPU, 8 GB RAM, 80 GB NVMe, 20 TB egress, ~$7.50/mo) in **Ashburn (`ash`)** or **Hillsboro (`hil`)** (US) or **Falkenstein (`fsn1`)** (EU), running **Ubuntu 24.04 LTS**, with your SSH key attached.
-3. **Firewall (Hetzner Cloud Firewall):** Allow inbound TCP `22` (SSH), `80` (ACME HTTP-01), `443` (HTTPS/WSS), and UDP `443` (HTTP/3); block all other inbound ports.
+## 1. Deploy on Railway Pro (~2 minutes)
 
-## 2. DNS Configuration (Cloudflare)
+1. Push this repository to GitHub.
+2. In your **Railway Pro** workspace, click **New Project** (or **+ Create** inside an existing project) → **Deploy from GitHub repo** → select `cyclo-viz`.
+3. Railway automatically reads [railway.json](../railway.json):
+   - Builds [Dockerfile](../Dockerfile) (compact CPU PyTorch wheel, ~600 MB).
+   - Injects `PORT` automatically and waits for `GET /healthz` (`200 OK`) before cutting traffic over.
+   - Keeps **App Sleeping = Off** (default on always-on services; verify under **Settings → Deploy → Serverless / App Sleeping** that sleeping is **disabled** so WebSockets and initial loads are always warm).
 
-In Cloudflare DNS for `cycloviz.app`, create:
-- `A` record: `@` → `<your-hetzner-ipv4>` (start with **DNS only / grey cloud** while Caddy obtains its initial Let's Encrypt cert; you can leave it grey-clouded for direct low-latency WebSockets or enable proxy with SSL mode **Full (strict)**).
-- `AAAA` record: `@` → `<your-hetzner-ipv6>` (same proxy setting).
-- Optional `CNAME`: `www` → `cycloviz.app`.
+### Optional Environment Overrides (Railway → Service → Variables)
 
-## 3. Server Bootstrap (One-Time, ~2 min)
+All production defaults are already baked into [Dockerfile](../Dockerfile); override only if desired:
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `CYCLO_WORKERS` | `2` | Uvicorn worker processes (`1`–`4`) |
+| `OMP_NUM_THREADS` | `4` | PyTorch CPU threads per worker (4 avoids OpenMP barrier contention on 64-core nodes) |
+| `CYCLO_MAX_WS` | `24` | Concurrent WebSocket cap per worker |
+| `CYCLO_IDLE_TIMEOUT` | `900` | Seconds of user inactivity before pausing an idle WebSocket tab |
+| `CYCLO_STATIC_MAX_AGE` | `3600` | `Cache-Control` max-age (seconds) for `/static/*` |
+| `CYCLO_ALLOW_UPLOADS` | `0` | Disables `/api/recording` uploads in production |
+
+---
+
+## 2. Connect `cycloviz.com` on Cloudflare
+
+1. In Railway, open the service → **Settings → Networking → Public Networking → + Custom Domain** and enter **`cycloviz.com`**.
+   - If Railway offers **1-click Cloudflare Domain Connect**, authorize it to insert the `CNAME` and ownership `TXT` records automatically.
+   - Otherwise, copy the `CNAME` target (`*.up.railway.app`) and verification `TXT` record into **Cloudflare → `cycloviz.com` → DNS → Records** (Cloudflare automatically flattens apex `@` `CNAME` records).
+2. Check three Cloudflare settings for **`cycloviz.com`** to ensure clean TLS and long-lived WebSockets (`wss://cycloviz.com/ws`):
+   - **SSL/TLS → Overview:** Set encryption mode to **Full** *(not `Flexible`; if `Full (strict)` triggers a `525` handshake error against Railway's edge certificate during custom-domain provisioning, keep **Full** until Railway's cert status shows green/active)*.
+   - **Network → WebSockets:** Confirm **WebSockets** is toggled **On** (enabled by default).
+   - **Optional `www` redirect:** Add `www.cycloviz.com` in Cloudflare DNS (`CNAME` `www` → `cycloviz.com`, Proxied) and a Cloudflare **Redirect Rule** forwarding `https://www.cycloviz.com/*` → `https://cycloviz.com/$1` (`301`).
+
+---
+
+## 3. Verify Production Deployment
 
 ```bash
-ssh root@<your-hetzner-ip>
-
-# Install Docker Engine + Compose plugin
-curl -fsSL https://get.docker.com | sh
-
-# Clone CycloViz and configure domain
-git clone https://github.com/<your-org>/cyclo-viz.git /opt/cycloviz
-cd /opt/cycloviz
-cp deploy/.env.example deploy/.env
-# Verify DOMAIN=cycloviz.app in deploy/.env
-
-# Build and start always-warm stack (auto-restarts on reboot)
-docker compose -f deploy/docker-compose.yml up -d --build
-```
-
-## 4. Verify Production Deployment
-
-```bash
-curl -sS https://cycloviz.app/healthz
+curl -sS https://cycloviz.com/healthz
 # Expected: {"status":"ok","device":"cpu","active_ws":0,"max_ws":24}
 
-curl -sS https://cycloviz.app/api/errata | head -c 120
+curl -sS https://cycloviz.com/api/errata | head -c 120
 ```
 
-Open `https://cycloviz.app/` (and `/#primer`, `/#errata`, `/#data`), confirm WebSocket connects cleanly, test Live play, and test downloading a deterministic SigMF v1.2 bundle on `/#data`.
+Open `https://cycloviz.com/` (along with `/#primer`, `/#errata`, and `/#data`), confirm `Live` streaming connects cleanly over `wss://cycloviz.com/ws`, and test downloading a SigMF v1.2 bundle on `/#data`.
 
-## 5. Updating Later (~20 seconds)
+---
 
-```bash
-cd /opt/cycloviz
-git pull --ff-only
-docker compose -f deploy/docker-compose.yml up -d --build
-```
+## Alternative: Self-Hosted Docker Compose / CUDA GPU Host
 
-## Optional: CUDA GPU Build
-
-The same [Dockerfile](../Dockerfile) supports NVIDIA CUDA GPUs with one build arg:
-
-```bash
-docker build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu126 -t cycloviz:cuda .
-```
+- **CPU Linux VM:** Run `cp deploy/.env.example deploy/.env && docker compose -f deploy/docker-compose.yml up -d --build` (includes Caddy automatic HTTPS).
+- **NVIDIA CUDA GPU host:** Build with `docker build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu126 -t cycloviz:cuda .` (`CYCLO_DEVICE=auto` selects CUDA automatically).

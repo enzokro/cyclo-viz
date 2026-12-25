@@ -1,10 +1,10 @@
-# Always-warm CycloViz deployment (cycloviz.app) on Hetzner Cloud CAX21
-# (4 ARM64 vCPU, 8 GB RAM, 80 GB NVMe, 20 TB traffic, ~$7.50/mo)
+# Always-warm self-hosted Docker Compose fallback for CycloViz (cycloviz.com)
+# (Primary managed deployment uses Railway Pro via root railway.json + Dockerfile.)
 #
-# Quick start on the server:
-#   1. cp deploy/.env.example deploy/.env   # set DOMAIN=cycloviz.app
+# Quick start on any Linux VM:
+#   1. cp deploy/.env.example deploy/.env   # set DOMAIN=cycloviz.com
 #   2. docker compose -f deploy/docker-compose.yml up -d --build
-#   3. curl https://cycloviz.app/healthz
+#   3. curl https://cycloviz.com/healthz
 services:
   app:
     build:
@@ -33,7 +33,7 @@ services:
       - path: .env
         required: false
     environment:
-      DOMAIN: ${DOMAIN:-cycloviz.app}
+      DOMAIN: ${DOMAIN:-cycloviz.com}
     ports:
       - "80:80"
       - "443:443"
