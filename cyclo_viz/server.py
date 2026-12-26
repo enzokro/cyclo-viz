@@ -237,8 +237,13 @@ async def ws(sock: WebSocket):
         return await run(job)
 
     async def fail(e):
+        if isinstance(e, WebSocketDisconnect) or not state["alive"]:
+            return
         traceback.print_exc()
-        await send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}))
+        try:
+            await send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}))
+        except Exception:  # noqa: BLE001
+            pass
 
     async def select(sel):
         _, frame = await compute("selection", sess.select, sel["f"], sel["alpha"], sel["conj"])
@@ -283,7 +288,7 @@ async def ws(sock: WebSocket):
                         if op == "configure":
                             hos_ctx["ctx"] = None
                             await run(sess.configure, msg.get("spec"), _clamp_analysis(msg.get("analysis")),
-                                      msg.get("keep_selection", True))
+                                      msg.get("keep_selection", True), msg.get("prefer_conj"))
                         draft = bool(msg.get("draft"))
                         meta, frame = await compute("snapshot", sess.snapshot, state["playing"] or msg.get("from_stream", False), draft)
                         await send_bytes(frame)
@@ -342,8 +347,21 @@ async def ws(sock: WebSocket):
                 pending["snapshot"] = {"from_stream": True}
                 wake.set()
             elif op in ("configure", "snapshot", "select"):
-                # latest wins, key by key: a later message without a spec must not drop an earlier one's
-                pending[op] = {**pending.get(op, {}), **msg} if op == "configure" else msg
+                # latest wins, key by key: a later message without a spec must not drop an earlier one's,
+                # and a subsequent draft must never downgrade a queued full snapshot or re-selection.
+                if op == "configure":
+                    prev = pending.get("configure", {})
+                    merged = {**prev, **msg}
+                    if prev.get("draft") is False and msg.get("draft"):
+                        merged["draft"] = False
+                    if prev.get("keep_selection") is False:
+                        merged["keep_selection"] = False
+                    pending["configure"] = merged
+                    pending.pop("snapshot", None)
+                    if merged.get("keep_selection") is False or "spec" in msg:
+                        pending.pop("select", None)
+                else:
+                    pending[op] = msg
                 wake.set()
     except WebSocketDisconnect:
         pass

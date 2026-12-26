@@ -1,5 +1,5 @@
 // Equations, accessible "i" popovers for every panel, timing telemetry inspector, and the Primer.
-import { $, el } from "./util.js";
+import { $, el, scrollContainerTo } from "./util.js";
 
 export function tex(src, node, display = false) {
   if (window.katex) {
@@ -152,7 +152,7 @@ export function initPopovers() {
     tex(info.eq, eq, true);
     positionPopover(pop, b);
   });
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopover(); });
+  window.addEventListener("resize", closePopover);
 }
 
 const PRIMER = [
@@ -258,7 +258,7 @@ export function initPrimerPage(root, { onLaunch, onJumpSection }) {
       type: "button", class: "toc-link", "data-target": ch.id,
       onclick: () => {
         if (onJumpSection) onJumpSection(ch.id);
-        else document.getElementById(ch.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        else scrollContainerTo(root, document.getElementById(ch.id));
       },
     }, el("span", { class: "toc-num" }, ch.n), el("span", {}, ch.short));
     tocLinks.push(link);
@@ -292,7 +292,7 @@ export function initPrimerPage(root, { onLaunch, onJumpSection }) {
     type: "button", class: "toc-link", "data-target": "p-refs",
     onclick: () => {
       if (onJumpSection) onJumpSection("p-refs");
-      else document.getElementById("p-refs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      else scrollContainerTo(root, document.getElementById("p-refs"));
     },
   }, el("span", { class: "toc-num" }, "→"), el("span", {}, "References"));
   tocLinks.push(refLink);
@@ -334,9 +334,17 @@ export function initPrimerPage(root, { onLaunch, onJumpSection }) {
     for (const l of tocLinks) l.classList.toggle("on", l.dataset.target === id);
   };
   setActive(PRIMER[0].id);
+  const allSections = [...sections, root.querySelector("#p-refs")].filter(Boolean);
   const io = new IntersectionObserver((entries) => {
     const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
     if (vis[0]) setActive(vis[0].target.id);
   }, { root, rootMargin: "-12% 0px -70% 0px", threshold: 0 });
-  for (const s of [...sections, root.querySelector("#p-refs")]) if (s) io.observe(s);
+  for (const s of allSections) io.observe(s);
+  const onBottomCheck = () => {
+    if (root.hidden || !allSections.length) return;
+    if (root.scrollHeight > root.clientHeight + 2 && root.scrollTop + root.clientHeight >= root.scrollHeight - 24) {
+      setActive(allSections[allSections.length - 1].id);
+    }
+  };
+  root.addEventListener("scroll", onBottomCheck, { passive: true });
 }

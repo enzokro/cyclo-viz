@@ -73,26 +73,35 @@ class Session:
         self.cycles = {False: [0.0], True: []}
         self.taus = torch.arange(-16, 17)
         self.sel = None
+        self.prefer_conj: bool | None = None
         self.theory_cache = OrderedDict()   # theory depends on the scene, not its realisation
         self.theory_off = {}                 # scenes whose exact theory exceeds the budget: why
         self._deadline = None
         self._reset_live()
 
     # ------------------------------------------------------------------ configuration
-    def configure(self, spec=None, analysis=None, keep_selection=True):
+    def configure(self, spec=None, analysis=None, keep_selection=True, prefer_conj=None):
         prev_scene = self._scene() if self.spec is not None else None
         if spec is not None:
             proc = STORE.get(spec["recording"]) if isinstance(spec, dict) and "recording" in spec else build(spec)
             self.spec, self.proc = spec, proc
         if not keep_selection:
             self.sel = None
+            self.prefer_conj = None if prefer_conj is None else bool(prefer_conj)
+        elif prefer_conj is not None:
+            self.prefer_conj = bool(prefer_conj)
         if analysis:
             known = {p.name: p for p in ANALYSIS}
             for k, v in analysis.items():
                 if k in known:
-                    self.analysis[k] = known[k].coerce(v)
+                    val = known[k].coerce(v)
+                    if k == "alpha_max":
+                        val = max(0.01, min(1.0, float(val)))
+                    self.analysis[k] = val
         self.version += 1
         same_scene = (spec is None) or (prev_scene == self._scene())
+        if not same_scene:
+            self.cursor = 0
         self._reset_live(keep_stream=same_scene)
 
     def _reset_live(self, keep_stream=False):
@@ -276,15 +285,16 @@ class Session:
             lo = -amax if self.sel["conj"] else 0.0
             if lo <= self.sel["alpha"] < amax:
                 return self.sel
+        order = (("c", True), ("nc", False)) if self.prefer_conj else (("nc", False), ("c", True))
         for non_zero_only in (True, False):
-            for key, conj in (("nc", False), ("c", True)):
+            for key, conj in order:
                 d = meta.get(f"{key}_detections") or []
                 cand = [v for v in d if abs(v["alpha"]) > 1e-6] if non_zero_only else d
                 if cand:
                     best = max(cand, key=lambda v: v["strength"])
                     f_sel = best["f"] if (not conj or abs(best.get("f", 0.0)) >= 4 / 256) and "f" in best else self._peak_f(best["alpha"], conj)
                     return dict(alpha=best["alpha"], f=f_sel, conj=conj)
-        return dict(alpha=0.1, f=0.0, conj=False)
+        return dict(alpha=min(0.1, 0.5 * amax), f=0.0, conj=bool(self.prefer_conj))
 
     def _peak_f(self, alpha, conj):
         "Where along f the correlation at α is strongest (|S|: coherence alone favours band edges)."
@@ -472,7 +482,7 @@ class Session:
         self.cursor += chunk
         Lh = LIVE_NCHAN // 4
         W = (A["live_frames"] - 1) * Lh + LIVE_NCHAN
-        buf = x_new if L["buf"] is None else torch.cat([L["buf"].to(x_new.device), x_new])[-W:]
+        buf = x_new[-W:] if L["buf"] is None else torch.cat([L["buf"].to(x_new.device), x_new])[-W:]
         L["buf"] = buf
         arrays, meta = {}, {}
 
@@ -494,14 +504,20 @@ class Session:
         if Pf >= 16:
             seg = buf[-((Pf - 1) * Lh + LIVE_NCHAN):]
             seg_n0 = self.cursor - len(seg)
-            X_lv, _, _ = stft(seg, LIVE_NCHAN, Lh, "hann", n0=seg_n0, absolute=True)
-            X_lv = X_lv / torch.sqrt((make_window("hann", LIVE_NCHAN, seg.device) ** 2).sum())
+            use_fsc = A["estimator"] == "fast-sc"
+            X_lv = None
+            if not use_fsc:
+                X_lv, _, _ = stft(seg, LIVE_NCHAN, Lh, "hann", n0=seg_n0, absolute=True)
+                X_lv = X_lv / torch.sqrt((make_window("hann", LIVE_NCHAN, seg.device) ** 2).sum())
+            E = ESTIMATORS["fast-sc" if use_fsc else "fam"]
             for conj in (False, True):
                 key = "c" if conj else "nc"
-                E = ESTIMATORS["fam"]
-                img = E.image(seg, LIVE_NCHAN, conj=conj, rows=ROWS, cols=LIVE_NCHAN,
-                              alpha_range=(-amax, amax) if conj else (0.0, amax), profile_bins=1024,
-                              n0=seg_n0, pad=1, _stft=X_lv)
+                img_kw = dict(conj=conj, rows=ROWS, cols=LIVE_NCHAN,
+                              alpha_range=(-amax, amax) if conj else (0.0, amax),
+                              profile_bins=1024, n0=seg_n0, pad=1)
+                if X_lv is not None:
+                    img_kw["_stft"] = X_lv
+                img = E.image(seg, LIVE_NCHAN, **img_kw)
                 arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
                 arrays[f"{key}_cdp"] = img["profile"]
                 meta[f"{key}_threshold"] = E.guide(img, A["pfa"])      # this frame's own H₀ level

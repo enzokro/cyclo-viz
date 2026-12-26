@@ -144,6 +144,7 @@ export class Hero {
 
   setColormap(name) {
     this.cmap = name;
+    if (this.lut) this.gl.deleteTexture(this.lut);
     this.lut = lutTexture(this.gl, name);
     this._ver = (this._ver || 0) + 1;
   }
@@ -189,7 +190,8 @@ export class Hero {
 
   setFeatures(theoryFeats, detections) { this.feats = theoryFeats || []; this.dets = detections || []; this._ver = (this._ver || 0) + 1; }
   setSelection(sel) { this.sel = sel; }
-  setMode(m) { this.mode = m; this.lastTouch = performance.now(); }
+  setMode(m) { this.mode = m; this.hover = null; this.tip.style.opacity = 0; this.lastTouch = performance.now(); }
+  clearHover() { this.hover = null; this.tip.style.opacity = 0; }
 
   // ---------------------------------------------------------------- geometry helpers
   _alphaOf(uvy) { const v = this.view; return v.lo + uvy * (v.hi - v.lo); }
@@ -319,6 +321,7 @@ export class Hero {
     const v = this.view;
     if (!v) return;
     const r = this.ovl.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return;
     // ease the displayed surface toward the latest data
     const k = 1 - Math.exp(-dt * 9);
     let moved = 0;
@@ -335,7 +338,8 @@ export class Hero {
       if (this.swayBase == null) { this.swayBase = this.cam.yaw; this.swayT = 0; }
       this.cam.yaw = this.swayBase + 0.38 * Math.sin(this.swayT * 0.16);
     } else this.swayBase = null;
-    const drawKey = `${T.id}:${this._ver}:${this.mode}:${this.split.toFixed(4)}:${this.showTheory}:${Math.round(r.width)}x${Math.round(r.height)}:${this.cam.yaw.toFixed(4)}:${this.cam.pitch.toFixed(4)}:${this.cam.dist.toFixed(3)}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.dets.length}:${this.feats.length}:${this.hoverPx ? this.hoverPx[0].toFixed(0) + "," + this.hoverPx[1].toFixed(0) : ""}:${!!this.hover}`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const drawKey = `${T.id}:${dpr}:${this._ver}:${this.mode}:${this.split.toFixed(4)}:${this.showTheory}:${Math.round(r.width)}x${Math.round(r.height)}:${this.cam.yaw.toFixed(4)}:${this.cam.pitch.toFixed(4)}:${this.cam.dist.toFixed(3)}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.dets.length}:${this.feats.length}:${this.hoverPx ? this.hoverPx[0].toFixed(0) + "," + this.hoverPx[1].toFixed(0) : ""}:${!!this.hover}`;
     if (moved <= 1e-4 && !swaying && drawKey === this._lastDraw) return;
     this._lastDraw = drawKey;
     fitCanvas(this.glc, "gl");

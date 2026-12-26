@@ -47,11 +47,13 @@ export class CycleProfile {
 
   frame(_now, dt) {
     const d = this.data, ax = this.ax;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
     if (!d) { ax.begin(); return; }
     const k = 1 - Math.exp(-dt * 12);
     const moved = ease(this.dispN, d.nc, k) | ease(this.dispC, d.c, k);
-    const rect = this.canvas.getBoundingClientRect();
-    const drawKey = `${T.id}:${this._ver}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.conj}:${this.sel?.alpha}:${this.sel?.conj}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const drawKey = `${T.id}:${dpr}:${this._ver}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.conj}:${this.sel?.alpha}:${this.sel?.conj}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
     if (!moved && drawKey === this._lastDraw) return;
     this._lastDraw = drawKey;
     const ctx = ax.begin();
@@ -219,8 +221,10 @@ export class SidePanel {
   frame() {
     this._renderMeta();
     const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
     const ref = this.tab === "slice" ? this.slice : this.hos;
-    const key = `${T.id}:${this.tab}:${this.q}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.hosLoading}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const key = `${T.id}:${dpr}:${this.tab}:${this.q}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.hosLoading}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
     if (key === this._lastKey && ref === this._lastRef) return;
     this._lastKey = key;
     this._lastRef = ref;
@@ -230,7 +234,7 @@ export class SidePanel {
 
   _slice() {
     const ax = this.ax, ctx = ax.begin(), s = this.slice;
-    if (!s) return;
+    if (!s) { this.tip.style.opacity = 0; return; }
     const conj = s.conj, col = kindColor(conj);
     ax.x = [-0.5, 0.5];
     const n = s.f.length;
@@ -290,7 +294,7 @@ export class SidePanel {
       const idx = clamp(Math.round(((f - s.f[0]) / (s.f[n - 1] - s.f[0])) * (n - 1)), 0, n - 1);
       ax.vline(s.f[idx], T.cursor, [1, 3]);
       const valStr = this.q === "C" ? `|C| ${est[idx].toFixed(3)}` : `|S| ${est[idx].toFixed(1)} dB`;
-      const coh2s = smag[idx] > 1e-12 ? (cmag[idx] / smag[idx]) * s.E[idx] * Math.SQRT2 * Math.max(0, 1 - cmag[idx] * cmag[idx]) : 0;
+      const coh2s = s.E && smag[idx] > 1e-12 ? (cmag[idx] / smag[idx]) * s.E[idx] * Math.SQRT2 * Math.max(0, 1 - cmag[idx] * cmag[idx]) : 0;
       const errStr = s.E ? (this.q === "C" ? ` ± ${coh2s.toFixed(3)}` : ` (±2σ)`) : "";
       const thStr = th ? `<div class="th">theory ${this.q === "C" ? th[idx].toFixed(3) : `${th[idx].toFixed(1)} dB`}</div>` : "";
       this.tip.innerHTML = `<div><b>f</b> ${fmtF(s.f[idx])}</div><div class="dim">${valStr}${errStr}</div>${thStr}`;
@@ -407,11 +411,13 @@ export class Probe {
 
   frame(_now, dt) {
     const m = this.meta;
-    if (!m) { fitCanvas(this.canvas); return; }
     const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
+    if (!m) { fitCanvas(this.canvas); return; }
     const revDone = this.reveal >= this.n;
     const dispDone = revDone && Math.hypot(this.mean[0] - this.disp[0], this.mean[1] - this.disp[1]) < 1e-4;
-    const drawKey = `${T.id}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.count}:${m.f1}:${m.f2}:${m.conj}:${m.coherence}`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const drawKey = `${T.id}:${dpr}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.count}:${m.f1}:${m.f2}:${m.conj}:${m.coherence}`;
     if (dispDone && drawKey === this._lastDraw) return;
     this._lastDraw = drawKey;
     const ctx = fitCanvas(this.canvas), r = rect;

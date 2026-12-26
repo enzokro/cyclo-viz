@@ -302,3 +302,28 @@ def test_data_export_sigmf_provenance_and_reproducibility(url):
         )
         raw = urllib.request.urlopen(req_f, timeout=30).read()
         assert len(cyclo.io.parse_signal(raw, f"bpsk_ref{ext}")) == 16384
+
+
+def test_session_engine_estimator_cursor_and_bounds():
+    "Engine clamps alpha_max, honors prefer_conj and fast-sc in live_tick, caps tick-1 buf, and resets cursor on scene switch."
+    from cyclo_viz.engine import Session
+
+    sess = Session("cpu")
+    sess.configure(spec=BPSK, analysis={**SMALL, "alpha_max": -1.0, "estimator": "fast-sc",
+                                        "live_frames": 128, "live_chunk": 8192},
+                   keep_selection=False, prefer_conj=True)
+    assert sess.analysis["alpha_max"] == pytest.approx(0.01)
+
+    sess.configure(spec=BPSK, analysis={**SMALL, "alpha_max": 0.5, "estimator": "fast-sc",
+                                        "live_frames": 128, "live_chunk": 8192},
+                   keep_selection=False, prefer_conj=True)
+    meta, _ = sess.snapshot()
+    assert meta["selection"]["conj"] is True
+
+    lmeta, larr = sess.live_tick()
+    assert "nc_C" in larr and "c_C" in larr and sess.cursor == 8192
+    assert len(sess.live["buf"]) <= (128 - 1) * 16 + 64
+
+    QPSK = {**BPSK, "sources": [{"type": "linear", "constellation": "qpsk", "rate": 0.1}]}
+    sess.configure(spec=QPSK, analysis=SMALL, keep_selection=False)
+    assert sess.cursor == 0

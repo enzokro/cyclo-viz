@@ -32,7 +32,7 @@ export class Channelizer {
     this.lut = lutTexture(gl, T.wfCmap);
     this._wfVer = 0;
     this._psdVer = 0;
-    onThemeChange((th) => { this.lut = lutTexture(gl, th.wfCmap); this._wfVer++; this._psdVer++; });
+    onThemeChange((th) => { if (this.lut) gl.deleteTexture(this.lut); this.lut = lutTexture(gl, th.wfCmap); this._wfVer++; this._psdVer++; });
     this.rows = 256; this.nfft = 256;
     this.tex = floatTexture(gl, this.nfft, this.rows, null, { wrapT: "repeat" });
     this.head = 0;
@@ -105,7 +105,9 @@ export class Channelizer {
   frame() {
     this._drawPSD();
     const r = this.ovl.getBoundingClientRect();
-    const wfKey = `${T.id}:${this._wfVer}:${Math.round(r.width)}x${Math.round(r.height)}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.pending}:${this.hoverF != null ? this.hoverF.toFixed(3) : ""}`;
+    if (r.width < 2 || r.height < 2) return;
+    const dprKey = Math.min(window.devicePixelRatio || 1, 3);
+    const wfKey = `${T.id}:${dprKey}:${this._wfVer}:${Math.round(r.width)}x${Math.round(r.height)}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.pending}:${this.hoverF != null ? this.hoverF.toFixed(3) : ""}`;
     if (wfKey === this._lastWf) return;
     this._lastWf = wfKey;
     const gl = this.gl;
@@ -152,7 +154,9 @@ export class Channelizer {
     const d = this.psd;
     if (!d) return;
     const pr = this.psdCanvas.getBoundingClientRect();
-    const key = `${T.id}:${this._psdVer}:${Math.round(pr.width)}x${Math.round(pr.height)}:${this.lines.length}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.pending}:${this.hoverF != null ? this.hoverF.toFixed(3) : ""}`;
+    if (pr.width < 2 || pr.height < 2) return;
+    const dprKey = Math.min(window.devicePixelRatio || 1, 3);
+    const key = `${T.id}:${dprKey}:${this._psdVer}:${Math.round(pr.width)}x${Math.round(pr.height)}:${this.lines.length}:${this.sel?.alpha}:${this.sel?.f}:${this.sel?.conj}:${this.pending}:${this.hoverF != null ? this.hoverF.toFixed(3) : ""}`;
     if (key === this._lastPsd) return;
     this._lastPsd = key;
     const ax = this.ax, ctx = ax.begin();

@@ -162,7 +162,7 @@ export const THEMES = {
     label: "Paper",
     tagline: "Archival alabaster · burnt sienna, cobalt & royal iris",
     isLight: true,
-    heroCmap: "ink",
+    heroCmap: "obsidian",
     wfCmap: "ink",
     momCmap: "ink",
     momDiv: "berlin",
@@ -228,11 +228,11 @@ export const THEMES = {
   },
 };
 
-export const THEME_LIST = Object.values(THEMES);
+export const THEME_LIST = [THEMES.paper, THEMES.obsidian, THEMES.phosphor];
 export const COLORMAP_LIST = ["obsidian", "phosphor", "magma", "inferno", "viridis", "cividis", "ink"];
 
 // Live mutable token object imported by every Canvas2D / WebGL2 module.
-export const T = { ...THEMES.obsidian };
+export const T = { ...THEMES.paper };
 const listeners = new Set();
 
 export function onThemeChange(fn) {
@@ -245,7 +245,7 @@ export function loadSavedTheme() {
     const saved = localStorage.getItem("cyclo-theme");
     if (saved && THEMES[saved]) return saved;
   } catch { /* storage blocked */ }
-  return "obsidian";
+  return "paper";
 }
 
 function buildFaviconDataUri(th) {
@@ -262,7 +262,7 @@ function buildFaviconDataUri(th) {
 }
 
 export function applyTheme(id) {
-  const th = THEMES[id] || THEMES.obsidian;
+  const th = THEMES[id] || THEMES.paper;
   Object.assign(T, th);
   const root = document.documentElement;
   root.dataset.theme = th.id;

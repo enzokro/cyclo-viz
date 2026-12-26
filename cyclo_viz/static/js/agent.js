@@ -26,8 +26,8 @@ export function toPythonSnippet(spec, analysis) {
     "",
     `spec = ${pySpec}`,
     "proc = cyclo.build(spec)",
-    `x = proc.render(${analysis?.n || 65536})`,
-    `plane = cyclo.${estName}(x, ${analysis?.nchan || 128})`,
+    `x = proc.render(${analysis?.n || 32768})`,
+    `plane = cyclo.${estName}(x, ${analysis?.nchan || 64})`,
     `dets, *_ = cyclo.search(x, ${Math.min(analysis?.nchan || 64, 64)}, pfa=${analysis?.pfa ?? 1e-3})`,
     "print([(round(d.alpha, 5), round(d.strength, 3)) for d in dets[:6]])",
   ].join("\n");

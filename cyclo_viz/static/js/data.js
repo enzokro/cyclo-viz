@@ -1,7 +1,7 @@
 // Signals and export page: discrete-time signal conventions, SigMF / binary downloads,
 // editable scene JSON & Python, benchmark scenes, and literature references.
 import { toPythonSnippet } from "./agent.js";
-import { el } from "./util.js";
+import { el, scrollContainerTo } from "./util.js";
 
 const EXPORT_NS = [
   [16384, "16k"],
@@ -128,8 +128,9 @@ export class DataPage {
       return;
     }
     const analysis = parsed?.analysis && typeof parsed.analysis === "object" ? parsed.analysis : null;
-    this.api.importSceneJson(spec, analysis);
-    this.api.toast("Applied scene JSON");
+    if (this.api.importSceneJson(spec, analysis)) {
+      this.api.toast("Applied scene JSON");
+    }
   }
 
   _build() {
@@ -147,7 +148,7 @@ export class DataPage {
         type: "button", class: "toc-link", "data-target": id,
         onclick: () => {
           if (this.onJumpSection) this.onJumpSection(id);
-          else document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          else scrollContainerTo(this.root, document.getElementById(id));
         },
       }, el("span", { class: "toc-num" }, num), el("span", {}, label));
       tocNav.append(b);
@@ -257,13 +258,21 @@ export class DataPage {
       if (vis[0]) setActive(vis[0].target.id);
     }, { root: this.root, rootMargin: "-12% 0px -70% 0px", threshold: 0 });
     for (const n of nodes) io.observe(n);
+    this.root.addEventListener("scroll", () => {
+      if (this.root.hidden || !nodes.length) return;
+      if (this.root.scrollHeight > this.root.clientHeight + 2 && this.root.scrollTop + this.root.clientHeight >= this.root.scrollHeight - 24) {
+        setActive(nodes[nodes.length - 1].id);
+      }
+    }, { passive: true });
   }
 
   _renderPresets() {
     const presets = this.api.presets();
+    const baseAn = this.api.defaultAnalysis?.() || {};
     const tbody = el("tbody");
     for (const p of presets) {
-      const nExp = p.view?.n || 65536;
+      const mergedAn = { ...baseAn, ...(p.view || {}) };
+      const nExp = mergedAn.n || 65536;
       const nLbl = fmtSamples(nExp);
       tbody.append(el("tr", {},
         el("td", {}, el("strong", {}, p.title)),
@@ -272,9 +281,9 @@ export class DataPage {
         el("td", { class: "data-row-acts" },
           el("button", { type: "button", class: "mini-pill primary", onclick: () => this.api.loadPreset(p, true) }, "Open →"),
           el("button", { type: "button", class: "mini-pill", title: `Download ${nLbl} SigMF bundle for ${p.title}`,
-            onclick: () => this._exportSignal({ spec: p.spec, analysis: p.view || {}, n: nExp, fmt: "bundle", name: p.id }) }, "SigMF"),
+            onclick: () => this._exportSignal({ spec: p.spec, analysis: mergedAn, n: nExp, fmt: "bundle", name: p.id }) }, "SigMF"),
           el("button", { type: "button", class: "mini-pill", title: `Download ${nLbl} .tim for ${p.title}`,
-            onclick: () => this._exportSignal({ spec: p.spec, analysis: p.view || {}, n: nExp, fmt: "tim", name: p.id }) }, ".tim"),
+            onclick: () => this._exportSignal({ spec: p.spec, analysis: mergedAn, n: nExp, fmt: "tim", name: p.id }) }, ".tim"),
         ),
       ));
     }
@@ -286,19 +295,25 @@ export class DataPage {
   }
 
   renderDynamic() {
+    this._renderExportCard();
+    this._renderCodeArea();
+  }
+
+  _renderExportCard() {
     const S = this.api.state();
-    const sceneName = S.preset ? (S.custom ? `${S.preset.title} (modified)` : S.preset.title) : "Custom scene";
+    const isRec = Boolean(S.spec?.recording);
+    const sceneName = this.api.sceneTitle ? this.api.sceneTitle() : (S.preset ? (S.custom ? `${S.preset.title} (modified)` : S.preset.title) : "Custom scene");
     const stem = (S.preset?.id || "custom_scene").replace(/[^a-z0-9_-]+/gi, "_");
     const seed = S.spec?.seed ?? 0;
 
     const nSeg = el("div", { class: "seg" }, ...EXPORT_NS.map(([val, lbl]) =>
-      el("button", { type: "button", class: this.exportN === val ? "on" : "", onclick: () => { this.exportN = val; this.renderDynamic(); } }, lbl),
+      el("button", { type: "button", class: this.exportN === val ? "on" : "", onclick: () => { this.exportN = val; this._renderExportCard(); } }, lbl),
     ));
     const estSize = fmtBytes(this.exportN * 8);
     const exportRow = el("div", { class: "data-export-bar" },
       el("div", { class: "data-scene-line" },
         el("strong", {}, sceneName),
-        el("span", { class: "data-size-hint" }, `seed ${seed} · fs = 1`),
+        el("span", { class: "data-size-hint" }, isRec ? "recorded capture (synthetic export unavailable)" : `seed ${seed} · fs = 1`),
       ),
       el("div", { class: "data-n-pick" },
         el("span", { class: "data-lbl" }, "Samples"),
@@ -306,13 +321,13 @@ export class DataPage {
         el("span", { class: "data-size-hint" }, `${this.exportN.toLocaleString()} complex64 (${estSize})`),
       ),
       el("div", { class: "data-fmt-btns" },
-        el("button", { type: "button", class: "primer-try primary",
+        el("button", { type: "button", class: "primer-try primary", disabled: isRec,
           onclick: () => this._exportSignal({ spec: S.spec, analysis: S.analysis, n: this.exportN, fmt: "bundle", name: stem }) }, "↓ SigMF (.zip)"),
-        el("button", { type: "button", class: "primer-try",
+        el("button", { type: "button", class: "primer-try", disabled: isRec,
           onclick: () => this._exportSignal({ spec: S.spec, analysis: S.analysis, n: this.exportN, fmt: "tim", name: stem }) }, "↓ .tim"),
-        el("button", { type: "button", class: "primer-try subtle",
+        el("button", { type: "button", class: "primer-try subtle", disabled: isRec,
           onclick: () => this._exportSignal({ spec: S.spec, analysis: S.analysis, n: this.exportN, fmt: "npy", name: stem }) }, "↓ .npy"),
-        el("button", { type: "button", class: "primer-try subtle",
+        el("button", { type: "button", class: "primer-try subtle", disabled: isRec,
           onclick: () => this._exportSignal({ spec: S.spec, analysis: S.analysis, n: this.exportN, fmt: "cf32", name: stem }) }, "↓ .cf32"),
       ),
       el("div", { class: "bundle-manifest" },
@@ -325,10 +340,18 @@ export class DataPage {
       ),
     );
     this._activeCard.replaceChildren(exportRow);
+  }
+
+  _renderCodeArea() {
+    const S = this.api.state();
+    const stem = (S.preset?.id || "custom_scene").replace(/[^a-z0-9_-]+/gi, "_");
+    if (this.codeTab === "json" && document.activeElement?.classList?.contains("data-editor") && this._specArea.contains(document.activeElement)) {
+      return;
+    }
 
     const codeTabs = el("div", { class: "seg" },
-      el("button", { type: "button", class: this.codeTab === "json" ? "on" : "", onclick: () => { this.codeTab = "json"; this.renderDynamic(); } }, "JSON"),
-      el("button", { type: "button", class: this.codeTab === "python" ? "on" : "", onclick: () => { this.codeTab = "python"; this.renderDynamic(); } }, "Python"),
+      el("button", { type: "button", class: this.codeTab === "json" ? "on" : "", onclick: () => { this.codeTab = "json"; this._renderCodeArea(); } }, "JSON"),
+      el("button", { type: "button", class: this.codeTab === "python" ? "on" : "", onclick: () => { this.codeTab = "python"; this._renderCodeArea(); } }, "Python"),
     );
 
     if (this.codeTab === "json") {
@@ -340,7 +363,7 @@ export class DataPage {
           codeTabs,
           el("div", { class: "data-code-acts" },
             el("button", { type: "button", class: "primer-try", onclick: () => this._applyJsonText(ta.value) }, "Apply →"),
-            el("button", { type: "button", class: "primer-try subtle", onclick: () => this.api.copyJson() }, "Copy"),
+            el("button", { type: "button", class: "primer-try subtle", onclick: () => this.api.copyText ? this.api.copyText(ta.value, "scene JSON") : this.api.copyJson() }, "Copy"),
             el("button", { type: "button", class: "primer-try subtle", onclick: () => triggerDownload(new Blob([ta.value + "\n"], { type: "application/json" }), `${stem}_scene.json`) }, "↓ .json"),
           ),
         ),

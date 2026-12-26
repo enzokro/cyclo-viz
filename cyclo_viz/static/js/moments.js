@@ -69,10 +69,11 @@ export class Moments {
     const seen = new Set();
     const groups = [];
     for (const a of d.alphas) {
-      const g = keyOf(Math.abs(a));
+      const rep = this.conj ? a : Math.abs(a);
+      const g = keyOf(rep);
       if (seen.has(g)) continue;
       seen.add(g);
-      groups.push(Math.abs(a));
+      groups.push(rep);
     }
     const syn = el("button", {
       type: "button",
@@ -95,10 +96,11 @@ export class Moments {
       }, allOn ? "only α=0" : "all"));
     }
 
-    for (const a of groups.sort((x, y) => x - y)) {
-      const keys = d.alphas.filter((b) => Math.abs(Math.abs(b) - a) < 1e-9).map(keyOf);
+    const sortedGroups = groups.sort((x, y) => Math.abs(x) - Math.abs(y) || x - y);
+    for (const a of sortedGroups) {
+      const keys = d.alphas.filter((b) => Math.abs((this.conj ? b : Math.abs(b)) - a) < 1e-9).map(keyOf);
       const lab = this.labels[k][keyOf(a)] || "";
-      const label = a < 1e-12 ? "α=0" : (lab ? `${lab} · ${fmtA(a)}` : `${this.conj ? "" : "±"}${fmtA(a)}`);
+      const label = Math.abs(a) < 1e-12 ? "α=0" : (lab ? `${lab} · ${fmtA(a)}` : `${this.conj ? "" : "±"}${fmtA(a)}`);
       const b = el("button", { type: "button", class: keys.every((q) => this.on[k].has(q)) ? "on" : "" }, label);
       b.onclick = () => {
         this._cancelSynthesize();
@@ -121,13 +123,14 @@ export class Moments {
     }
     const k = this.conj ? 1 : 0, d = this.data[k];
     if (!d) return;
-    const order = [...new Set(d.alphas.map((a) => Math.abs(a)))].sort((x, y) => x - y);
+    const order = [...new Set(d.alphas.map((a) => (this.conj ? a : Math.abs(a))))]
+      .sort((x, y) => Math.abs(x) - Math.abs(y) || x - y);
     this._synthesizing = true;
     this.on[k] = new Set();
     this._chips(); this.dirty = true;
     order.forEach((a, i) => {
       const id = setTimeout(() => {
-        for (const b of d.alphas) if (Math.abs(Math.abs(b) - a) < 1e-9) this.on[k].add(keyOf(b));
+        for (const b of d.alphas) if (Math.abs((this.conj ? b : Math.abs(b)) - a) < 1e-9) this.on[k].add(keyOf(b));
         if (i === order.length - 1) this._synthesizing = false;
         this._chips(); this.dirty = true;
       }, 420 * (i + 1));
@@ -187,8 +190,10 @@ export class Moments {
   }
 
   frame(_now, dt) {
+    const r = this.canvas.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return;
     if (this.dirty) { this._synth(); this.dirty = false; }
-    const ctx = fitCanvas(this.canvas), r = this.canvas.getBoundingClientRect();
+    const ctx = fitCanvas(this.canvas);
     ctx.clearRect(0, 0, r.width, r.height);
     const k = this.conj ? 1 : 0, d = this.data[k];
     if (!d || !this.img) {

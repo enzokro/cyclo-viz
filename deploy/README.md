@@ -1,6 +1,6 @@
 # Deploying CycloViz to https://cycloviz.com (Railway Pro + Cloudflare)
 
-CycloViz ships ready for **Railway Pro** via the root [railway.json](../railway.json) and [Dockerfile](../Dockerfile): always-warm process (no cold starts), `/healthz`-gated zero-downtime deploys, RFC 6455 20-second WebSocket keepalive pings across Cloudflare, 2 Uvicorn workers (`OMP_NUM_THREADS=4` per worker to prevent OpenMP thread contention on multi-socket hosts), disabled file uploads (`CYCLO_ALLOW_UPLOADS=0`), and SigMF v1.2 archive export.
+CycloViz ships ready for **Railway Pro** via the root [railway.json](../railway.json) and [Dockerfile](../Dockerfile): always-warm process (no cold starts), `/healthz`-gated zero-downtime deploys, RFC 6455 20-second WebSocket keepalive pings across Cloudflare, pinned PyTorch/OpenMP threading (`CYCLO_THREADS=4`, `OMP_NUM_THREADS=4` to prevent barrier contention on multi-socket hosts), disabled file uploads (`CYCLO_ALLOW_UPLOADS=0`), and SigMF v1.2 archive export.
 
 ---
 

@@ -84,3 +84,29 @@ export function cmags(a) {
   for (let i = 0; i < n; i++) out[i] = Math.hypot(a[2 * i], a[2 * i + 1]);
   return out;
 }
+
+// Scroll a doc container (or window on narrow screens) to a target element without ever
+// scrolling the outer desktop document/topbar via Element.scrollIntoView().
+export function scrollContainerTo(sc, target, { smooth = true, offset = 18 } = {}) {
+  if (!target) return 0;
+  const scCanScroll = sc && sc.scrollHeight > sc.clientHeight + 1 && getComputedStyle(sc).overflowY !== "visible";
+  const behavior = smooth ? "smooth" : "auto";
+  if (scCanScroll) {
+    const top = Math.max(0, sc.scrollTop + target.getBoundingClientRect().top - sc.getBoundingClientRect().top - offset);
+    sc.scrollTo({ top, behavior });
+    if (window.scrollY !== 0) window.scrollTo(0, 0);
+    return top;
+  }
+  const barH = document.querySelector(".topbar")?.getBoundingClientRect().height || 52;
+  const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - barH - 14);
+  window.scrollTo({ top, behavior });
+  return top;
+}
+
+export function scrollIntoList(list, item, pad = 6) {
+  if (!list || !item) return;
+  const lr = list.getBoundingClientRect();
+  const ir = item.getBoundingClientRect();
+  if (ir.top < lr.top + pad) list.scrollTop -= (lr.top + pad) - ir.top;
+  else if (ir.bottom > lr.bottom - pad) list.scrollTop += ir.bottom - (lr.bottom - pad);
+}

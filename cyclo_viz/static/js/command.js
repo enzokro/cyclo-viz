@@ -2,7 +2,7 @@
 // live detected cycle frequencies, instrument controls, colormaps, layout presets, and
 // deterministic shorthand signal commands ("bpsk snr -5", "add multipath", "qpsk rolloff 0").
 import { COLORMAP_LIST, THEME_LIST } from "./theme.js";
-import { $, el, fmtA } from "./util.js";
+import { $, el, fmtA, scrollIntoList } from "./util.js";
 
 const CONSTELLATIONS = ["bpsk", "qpsk", "8psk", "16qam", "64qam", "4ask", "ook"];
 const PULSES = ["rect", "rrc", "rc", "half-sine", "gaussian", "sinc"];
@@ -51,11 +51,11 @@ function parseCommand(raw, api) {
   // "noise off" / "noise on" / "noise -15" / "snr 5"
   if (tokens[0] === "noise" && tokens[1] === "off") {
     return { group: "Instant command", title: "Turn receiver white noise OFF", meta: "noiseless", badge: "Run",
-      run: () => api.mutateSpec((sp) => { sp.noise = false; }) };
+      run: () => api.mutateSpec((sp) => { sp.noise = false; }, { reselect: false, structural: false }) };
   }
   if (tokens[0] === "noise" && tokens[1] === "on") {
     return { group: "Instant command", title: "Turn receiver white noise ON", meta: "AWGN enabled", badge: "Run",
-      run: () => api.mutateSpec((sp) => { sp.noise = true; }) };
+      run: () => api.mutateSpec((sp) => { sp.noise = true; }, { reselect: false, structural: false }) };
   }
   const numM = /^(?:noise|snr)\s+(-?\d+(?:\.\d+)?)$/.exec(q);
   if (numM) {
@@ -66,7 +66,7 @@ function parseCommand(raw, api) {
       title: `Set noise power to ${db.toFixed(1)} dB${isSnr ? ` (SNR ${parseFloat(numM[1]).toFixed(1)} dB)` : ""}`,
       meta: "mutates current scene",
       badge: "Run",
-      run: () => api.mutateSpec((sp) => { sp.noise = true; sp.noise_db = db; }),
+      run: () => api.mutateSpec((sp) => { sp.noise = true; sp.noise_db = db; }, { reselect: false, structural: false }),
     };
   }
 
@@ -74,7 +74,7 @@ function parseCommand(raw, api) {
   const nM = /^n\s+(\d+)(k?)$/.exec(q);
   if (nM) {
     const rawN = parseInt(nM[1], 10) * (nM[2] ? 1024 : 1);
-    const valid = [16384, 32768, 65536, 131072, 262144];
+    const valid = api.analysisChoices?.("n") || [16384, 32768, 65536, 131072, 262144];
     const nearest = valid.reduce((a, b) => (Math.abs(b - rawN) < Math.abs(a - rawN) ? b : a));
     return {
       group: "Instant command",
@@ -89,13 +89,16 @@ function parseCommand(raw, api) {
   const roM = /^(?:rolloff|beta|β)\s+(\d+(?:\.\d+)?)$/.exec(q);
   if (roM) {
     const b = Math.max(0, Math.min(1, parseFloat(roM[1])));
-    return {
-      group: "Instant command",
-      title: `Set roll-off β = ${b.toFixed(2)}`,
-      meta: "source #1",
-      badge: "Run",
-      run: () => api.mutateSpec((sp) => { if (sp.sources[0]) sp.sources[0].rolloff = b; }),
-    };
+    const src0 = api.state()?.spec?.sources?.[0];
+    if (src0?.type === "linear") {
+      return {
+        group: "Instant command",
+        title: `Set roll-off β = ${b.toFixed(2)}`,
+        meta: "source #1",
+        badge: "Run",
+        run: () => api.mutateSpec((sp) => { if (sp.sources[0]?.type === "linear") sp.sources[0].rolloff = b; }, { reselect: false, structural: false }),
+      };
+    }
   }
 
   // "bpsk snr -5" / "qpsk rect" / "16qam rolloff 0.2"
@@ -177,27 +180,29 @@ export class CommandPalette {
     this.modal.replaceChildren(box);
     this.modal.addEventListener("click", (e) => { if (e.target === this.modal) this.hide(); });
     this.input.addEventListener("input", () => { this.idx = 0; this._refresh(); });
-    this.input.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") { e.preventDefault(); this.idx = Math.min(this.items.length - 1, this.idx + 1); this._paintSelection(); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); this.idx = Math.max(0, this.idx - 1); this._paintSelection(); }
-      else if (e.key === "Enter" && this.items[this.idx]) { e.preventDefault(); const it = this.items[this.idx]; this.hide(); it.run(); }
-      else if (e.key === "Escape") { e.preventDefault(); this.hide(); }
-    });
   }
 
   _bindKeys() {
     window.addEventListener("keydown", (e) => {
+      if (this.open) {
+        if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); this.idx = Math.min(this.items.length - 1, this.idx + 1); this._paintSelection(); return; }
+        if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); this.idx = Math.max(0, this.idx - 1); this._paintSelection(); return; }
+        if (e.key === "Enter" && this.items[this.idx]) { e.preventDefault(); e.stopPropagation(); const it = this.items[this.idx]; this.hide(); it.run(); return; }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.hide(); return; }
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         this.open ? this.hide() : this.show();
-      } else if (!e.target.closest("input, select, textarea") && e.key === "/" && this.api.state().page !== "errata") {
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest("input, select, textarea") && e.key === "/" && this.api.state().page !== "errata") {
         e.preventDefault();
         this.show();
       }
-    });
+    }, true);
   }
 
   show(initial = "") {
+    document.querySelectorAll(".float-menu").forEach((m) => m.remove());
+    this.api.closePopover?.();
     this.open = true;
     this.idx = 0;
     this.input.value = initial;
@@ -266,6 +271,7 @@ export class CommandPalette {
       { title: "Layout: Time & Probe Focus", meta: "Expanded Channelizer + Probe + Moments", badge: "3", keywords: "layout workspace time probe moments", run: () => api.setLayout("time") },
       { title: "Plane Estimator: FAM", meta: "FFT Accumulation Method", badge: "FAM", keywords: "estimator fam", run: () => api.setAnalysis({ estimator: "fam" }) },
       { title: "Plane Estimator: Fast-SC", meta: "Antoni's Fast Spectral Correlation", badge: "Fast-SC", keywords: "estimator fast-sc antoni", run: () => api.setAnalysis({ estimator: "fast-sc" }) },
+      ...(api.hasCustomEngine?.() ? [{ title: "Reset Engine settings to defaults", meta: "Clear sticky estimator, N, channels & live preferences", badge: "Reset", keywords: "reset engine defaults analysis clear", run: () => api.resetAnalysisDefaults() }] : []),
       { title: "Toggle Composer Sidebar", meta: "Expand stage width", badge: "[", keywords: "sidebar composer hide collapse", run: () => api.toggleSidebar() },
       { title: "Copy Python snippet", meta: "cyclo.build(...) script", badge: "Python", keywords: "export copy python code snippet", run: () => api.copyPython() },
       { title: "Copy scene JSON", meta: "Scene parameters", badge: "JSON", keywords: "export copy json spec", run: () => api.copyJson() },
@@ -359,7 +365,7 @@ export class CommandPalette {
       const on = Number(n.dataset.idx) === this.idx;
       n.classList.toggle("on", on);
       n.setAttribute("aria-selected", on ? "true" : "false");
-      if (on && scroll) n.scrollIntoView({ block: "nearest" });
+      if (on && scroll) scrollIntoList(this.list, n);
     });
   }
 }

@@ -1,5 +1,5 @@
 // Errata appendix — rendered from /api/errata (docs/errata.md) in a 3-column publication layout.
-import { $, el } from "./util.js";
+import { $, el, scrollContainerTo } from "./util.js";
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -84,8 +84,15 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     const btn = el("button", {
       type: "button", class: "toc-link errata-toc-link", "data-target": targetId,
       onclick: () => {
+        if (!document.getElementById(targetId) && (state.filter !== "all" || state.query)) {
+          state.filter = "all";
+          state.query = "";
+          if (searchInput) searchInput.value = "";
+          syncFilters();
+          renderSections();
+        }
         if (onJumpSection) onJumpSection(targetId);
-        else document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        else scrollContainerTo(root, document.getElementById(targetId));
       },
     }, el("span", { class: "toc-lbl" }, sec.short), badge);
     tocMap.set(sec.id, btn);
@@ -130,6 +137,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
   }
 
   let io = null;
+  let currentNodes = [];
 
   function renderRow(sec, row) {
     const isOurs = sec.kind === "ours";
@@ -265,6 +273,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
       : `${shownRows} of ${sum.total_entries} entries`;
 
     io?.disconnect();
+    currentNodes = activeNodes;
     io = new IntersectionObserver((entries) => {
       const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
       if (!vis[0]) return;
@@ -275,7 +284,18 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     if (activeNodes[0]) {
       for (const b of tocMap.values()) b.classList.toggle("on", b.dataset.target === activeNodes[0].id);
     }
+    if (root.scrollTop > 0 && root.scrollTop + root.clientHeight > root.scrollHeight + 4) {
+      root.scrollTop = 0;
+    }
   }
+
+  root.addEventListener("scroll", () => {
+    if (root.hidden || !currentNodes.length) return;
+    if (root.scrollHeight > root.clientHeight + 2 && root.scrollTop + root.clientHeight >= root.scrollHeight - 24) {
+      const lastId = currentNodes[currentNodes.length - 1].id;
+      for (const b of tocMap.values()) b.classList.toggle("on", b.dataset.target === lastId);
+    }
+  }, { passive: true });
 
   if (searchInput) {
     searchInput.addEventListener("input", () => {
@@ -303,5 +323,11 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
 
   root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
   renderSections();
-  return { focusSearch: () => searchInput?.focus() };
+  return {
+    focusSearch: () => {
+      if (!searchInput) return;
+      scrollContainerTo(root, searchInput, { smooth: true, offset: 24 });
+      requestAnimationFrame(() => searchInput.focus({ preventScroll: true }));
+    },
+  };
 }

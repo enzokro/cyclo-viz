@@ -116,10 +116,22 @@ function control(p, value, { input, commit, accent = null }) {
   r.value = Math.max(0, Math.min(1000, toPos(value)));
   const paint = () => r.style.setProperty("--p", `${r.value / 10}%`);
   paint();
-  r.oninput = () => { const v = fromPos(+r.value); paint(); show(v); input(v); };
-  r.onchange = () => commit(fromPos(+r.value));
+  let dragged = false;
+  const finishIfDragged = () => {
+    setTimeout(() => {
+      if (!dragged) return;
+      dragged = false;
+      commit(fromPos(+r.value));
+    }, 0);
+  };
+  r.oninput = () => { dragged = true; const v = fromPos(+r.value); paint(); show(v); input(v); };
+  r.onchange = () => { dragged = false; commit(fromPos(+r.value)); };
+  r.addEventListener("pointerup", finishIfDragged);
+  r.addEventListener("blur", finishIfDragged);
+  r.addEventListener("keyup", (e) => { if (dragged && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End" || e.key === "PageUp" || e.key === "PageDown")) finishIfDragged(); });
   r.ondblclick = () => {
     if (p.default == null) return;
+    dragged = false;
     r.value = Math.max(0, Math.min(1000, toPos(p.default)));
     paint(); show(p.default); commit(p.default);
   };
@@ -134,12 +146,16 @@ function control(p, value, { input, commit, accent = null }) {
       settled = true;
       const v = cancel ? NaN : parseFloat(box.value);
       if (isFinite(v)) {
-        const clamped = Math.min(hi, Math.max(lo, v));
+        let clamped = Math.min(hi, Math.max(lo, v));
+        if (p.kind === "int") clamped = Math.round(clamped);
         r.value = Math.max(0, Math.min(1000, toPos(clamped)));
-        paint(); show(v); commit(v);
+        paint(); show(clamped); commit(clamped);
       } else show(cur);
     };
-    box.onkeydown = (e) => { if (e.key === "Enter") done(false); if (e.key === "Escape") done(true); };
+    box.onkeydown = (e) => {
+      if (e.key === "Enter") { e.stopPropagation(); done(false); }
+      if (e.key === "Escape") { e.stopPropagation(); done(true); }
+    };
     box.onblur = () => done(false);
   };
   return el("div", { class: "row", title: p.doc || "" }, el("label", {}, p.label), val, r);
@@ -150,8 +166,9 @@ function closeFloatMenus() {
 }
 
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis, onOpenData, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onResetAnalysis, onOpenData, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse }) {
     this.root = root;
+    this.onResetAnalysis = onResetAnalysis;
     this.onOpenData = onOpenData;
     this.onColormap = onColormap;
     this.onTheme = onTheme;
@@ -170,9 +187,17 @@ export class Composer {
     this.themeId = T.id;
     this._canUndo = false;
     this._canRedo = false;
+    this.customEngineCount = 0;
     onThemeChange((th) => { this.themeId = th.id; this.render(); });
     document.addEventListener("click", (e) => { if (!e.target.closest(".float-menu, .add")) closeFloatMenus(); });
     window.addEventListener("resize", closeFloatMenus);
+  }
+
+  setEngineOverrideCount(n) {
+    const next = Math.max(0, Number(n) || 0);
+    if (next === this.customEngineCount) return;
+    this.customEngineCount = next;
+    this.render();
   }
 
   setHistoryState(canUndo, canRedo) {
@@ -211,8 +236,12 @@ export class Composer {
     const bSig = el("button", { type: "button", class: this.tab === "signal" ? "on" : "", onclick: () => { this.tab = "signal"; this.render(); } },
       this.recording ? "Capture" : "Signal",
       !this.recording ? el("span", { class: "tab-cnt" }, `${this.spec?.sources?.length ?? 0}`) : null);
-    const bEng = el("button", { type: "button", class: this.tab === "engine" ? "on" : "", onclick: () => { this.tab = "engine"; this.render(); } },
-      "Engine");
+    const bEng = el("button", {
+      type: "button",
+      class: this.tab === "engine" ? "on" : "",
+      title: this.customEngineCount ? "Engine settings customized (persist across scenes)" : "Analysis engine, theme & colormap",
+      onclick: () => { this.tab = "engine"; this.render(); },
+    }, "Engine", this.customEngineCount ? el("span", { class: "eng-dot", "aria-hidden": "true" }) : null);
     const uBtn = el("button", { type: "button", id: "undo-btn", class: "rail-btn", title: "Undo scene change (⌘Z)", "aria-label": "Undo", html: SVG_UNDO, onclick: () => this.onUndo?.() });
     uBtn.disabled = !this._canUndo;
     const rBtn = el("button", { type: "button", id: "redo-btn", class: "rail-btn", title: "Redo scene change (⇧⌘Z)", "aria-label": "Redo", html: SVG_REDO, onclick: () => this.onRedo?.() });
@@ -225,7 +254,14 @@ export class Composer {
   }
 
   _engineTab() {
-    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis engine"));
+    const resetBtn = this.customEngineCount
+      ? el("button", {
+        type: "button", class: "eng-reset",
+        title: "Reset persistent Engine settings to defaults",
+        onclick: () => this.onResetAnalysis?.(),
+      }, "Reset defaults")
+      : null;
+    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis engine", resetBtn));
     const anCard = el("div", { class: "card" });
     const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
     for (const p of this.analysisParams) {
@@ -258,7 +294,7 @@ export class Composer {
     thSec.append(el("div", { class: "card" }, thGrid));
 
     const vis = el("div", { class: "sec" }, el("h3", {}, "Colormap"));
-    const cmaps = T.isLight ? ["ink", "obsidian", "phosphor", "magma", "viridis", "cividis"] : COLORMAPS;
+    const cmaps = T.isLight ? ["obsidian", "ink", "phosphor", "magma", "viridis", "cividis"] : COLORMAPS;
     const swatches = el("div", { class: "cmap-grid" });
     for (const cm of cmaps) {
       swatches.append(el("button", {
@@ -315,7 +351,12 @@ export class Composer {
     const rx = el("div", { class: "sec" }, el("h3", {}, "Receiver"));
     const noiseCard = el("div", { class: `card${s.noise ? "" : " off"}` });
     const ncb = el("input", { type: "checkbox" }); ncb.checked = !!s.noise;
-    ncb.onchange = () => { s.noise = ncb.checked; noiseCard.classList.toggle("off", !s.noise); this.emit(false); };
+    ncb.onchange = () => {
+      s.noise = ncb.checked;
+      noiseCard.classList.toggle("off", !s.noise);
+      if (!s.sources.length) this.render();
+      this.emit(false);
+    };
     noiseCard.append(el("div", { class: "head" },
       el("span", { class: "dot", style: { color: T.ink3, background: T.ink3 } }),
       el("span", { class: "name" }, "White noise"),
@@ -342,6 +383,12 @@ export class Composer {
   }
 
   _card(obj, entry, dot, remove, isSource) {
+    if (!entry) {
+      const rmBtn = el("button", { type: "button", class: "x", title: "Remove", "aria-label": "Remove unknown item", html: SVG_CLOSE });
+      rmBtn.onclick = remove;
+      return el("div", { class: "card off" }, el("div", { class: "head" },
+        el("span", { class: "name" }, `Unknown ${isSource ? "source" : "channel"}: ${obj?.type ?? "?"}`), rmBtn));
+    }
     const card = el("div", { class: `card${isSource ? " src-card" : ""}${obj.enabled === false ? " off" : ""}` });
     if (isSource) card.style.setProperty("--card-accent", dot);
     const en = el("input", { type: "checkbox" }); en.checked = obj.enabled !== false;
