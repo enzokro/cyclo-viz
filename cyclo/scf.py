@@ -283,7 +283,7 @@ def _fam_index(Np, M, conj, k, l):
     return rows, cols, (rows >= 0) & (rows < n_rows), n_rows
 
 
-def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_range=None):
+def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_range=None, _stft=None):
     """The FAM pipeline, one block of channel pairs at a time: yields (Z, C, rows, cols, ok, own).
     Every frame of the record is used (P a multiple of 4, its other factors 2, 3, 5); the frame
     FFT is padded to M = pad·P, sampling α every 1/(pad·P·L) at the resolution 1/(P·L): Hamming
@@ -297,10 +297,13 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_r
     x = as_signal(x)                                        # the plane is accumulated in complex64
     P = frames_ or _smooth_len((len(x) - Np) // L + 1, 4)
     M = pad * P
-    x = x[: (P - 1) * L + Np]
-    X, fk, _ = stft(x, Np, L, window, n0=n0, absolute=True)
-    w2 = (make_window(window, Np, x.device) ** 2).sum()
-    X = X / torch.sqrt(w2)
+    if _stft is not None:
+        X = _stft
+    else:
+        x_seg = x[: (P - 1) * L + Np]
+        X, _, _ = stft(x_seg, Np, L, window, n0=n0, absolute=True)
+        w2 = (make_window(window, Np, x.device) ** 2).sum()
+        X = X / torch.sqrt(w2)
     g = make_window(twin, P, x.device)
     g = g / g.sum()
     S0 = (g[:, None] * X.abs() ** 2).sum(0)
@@ -328,17 +331,21 @@ def _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad=1, alpha_r
     Sc0 = (g[:, None] * X * X[:, neg_idx]).sum(0).abs()
     improper_null = bool(((Sc0 > 0.25 * S0) & (S0 > floor)).any())
     meta = dict(P=P, L=L, M=M, n_rows=n_rows, improper_null=improper_null)
-    # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/M channels off the centres
+    # …and its components are at f_k + δ/2 and f_l ∓ δ/2, i.e. ±2q/M channels off the centres.
+    # Precompute the (M/2, Np) PSD & rsqrt tables once across all Np channels instead of per pair.
     off = (2 * q.double() / M).to(torch.float32).to(x.device)[:, None]
     psd_at = _psd_at(S0, Np)
-    S0_at = lambda ch, d: psd_at((ch[None, :].to(torch.float32) + d) / Np - 0.5)
+    ch_all = torch.arange(Np, device=x.device, dtype=torch.float32)[None, :]
+    d_pos = psd_at((ch_all + off) / Np - 0.5)
+    d_neg = d_pos if conj else psd_at((ch_all - off) / Np - 0.5)
+    keep_rows = (q % M).to(x.device)
 
     def blocks():                    # a generator: only one block of channel pairs is alive at a time
         for b in range(0, len(k), block):
             kb, lb = k[b:b + block], l[b:b + block]
             Y = Xg[:, kb] * (X[:, lb] if conj else X[:, lb].conj())
-            Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0)[M // 4: 3 * M // 4] * ref
-            Cz = _coherence(Z, S0_at(kb, off), S0_at(lb, off if conj else -off), floor)
+            Z = torch.fft.fft(Y, n=M, dim=0)[keep_rows] * ref
+            Cz = _coherence(Z, d_pos[:, kb], d_neg[:, lb], floor)
             rb, cols, okb, _ = _fam_index(Np, M, conj, kb, lb)
             is_self = (kb == lb) if conj else (((kb + lb) % Np == 0) if improper_null else torch.zeros_like(kb, dtype=torch.bool))
             yield Z, Cz, rb, cols, okb, is_self
@@ -378,9 +385,9 @@ def fam(x, nchan=64, *, conj=False, frames_=None, window="hann", twin="hamming",
 
 
 @contract("fam_image", legacy=("conj", "rows", "cols", "alpha_range", "profile_bins", "frames_", "window",
-                               "twin", "n0", "block", "pad"))
+                               "twin", "n0", "block", "pad", "_stft"))
 def fam_image(x, nchan=64, *, conj=False, rows=256, cols=None, alpha_range=(0.0, 1.0), profile_bins=2048,
-              frames_=None, window="hann", twin="hamming", n0=0, block=2048, pad=2):
+              frames_=None, window="hann", twin="hamming", n0=0, block=2048, pad=2, _stft=None):
     """FAM pooled straight onto a display grid (max-pooling keeps peak heights), without ever
     materialising the full-resolution plane; pairs of half-bin columns are pooled together
     (cols = nchan by default). Returns dict(S, C (rows, cols) magnitudes; alpha, f centres;
@@ -388,7 +395,7 @@ def fam_image(x, nchan=64, *, conj=False, rows=256, cols=None, alpha_range=(0.0,
     Np = nchan
     cols = cols or Np
     lo, hi = alpha_range
-    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad, alpha_range=alpha_range)
+    meta, blocks = _fam_blocks(x, nchan, conj, frames_, window, twin, n0, block, pad, alpha_range=alpha_range, _stft=_stft)
     P, L, M, n_rows = meta["P"], meta["L"], meta["M"], meta["n_rows"]
     a_all, f_all = _fam_axes(Np, M, L, n_rows, conj)
     a_all, f_all = a_all.to(torch.float32).to(x.device), f_all.to(torch.float32).to(x.device)
@@ -465,6 +472,49 @@ def fam_guide(img, pfa):
     return math.sqrt(g2)
 
 
+def _ssca_core(x, nchan=64, *, conj=False, window="hann", twin="hamming", n0=0, N=None, pad=2,
+               _stft=None, full_axes=True):
+    Np, c = nchan, nchan // 2
+    if len(x) < 2 * Np:
+        raise ValueError(f"SSCA with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
+    N = N or _smooth_len(len(x) - Np + 1, Np)
+    M = pad * N
+    seg = x[: N + Np - 1]
+    if _stft is not None:
+        X, fk, S0 = _stft
+    else:
+        X, fk, _ = stft(seg, Np, 1, window, n0=n0, absolute=True)
+        S0 = None
+    w = make_window(window, Np, x.device)
+    y = seg[c: c + N]
+    g = make_window(twin, N, x.device)
+    g = g / g.sum()
+    if S0 is None:
+        S0 = (g[:, None] * X[:N].abs() ** 2).sum(0) / (w ** 2).sum()
+    Y = X[:N] * ((y if conj else y.conj()) * g)[:, None]
+    q = torch.arange(M) - M // 2
+    # FFT time index n is absolute time n0 + c + n: reference to absolute zero
+    ph = ((q * (n0 + c)) % M).to(torch.float64) * (-2 * math.pi / M)
+    ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
+    keep_rows = (q % M).to(x.device)
+    # E[strip] = Σ_τ w[τ+c]·e^{−i2πf_kτ}·R^α(τ) = (W ⊛ S)(f_k), and ∫W = w[c]: normalise by w[c]
+    Z = torch.fft.fft(Y, n=M, dim=0)[keep_rows] * (ref / w[c])
+    fk32 = fk.to(torch.float32).to(x.device)
+    q_m = (q.to(torch.float32) / M).to(x.device)
+    f2_1d = q_m if conj else -q_m
+    at = _psd_at(S0, Np)
+    d1, d2 = at(fk32)[None, :], at(f2_1d)[:, None]
+    fl = 1e-4 * S0.max()
+    if not full_axes:
+        den = torch.sqrt(d1 * d2)
+        C_abs = torch.where(den > fl, Z.abs() / den.clamp(min=1e-30), torch.zeros_like(den))
+        return Z, C_abs, fk.double().cpu(), N, M
+    C = _coherence(Z, d1, d2, fl)
+    alpha64 = fk.double().cpu()[None, :] + q.double()[:, None] / M                 # the plane's exact axes
+    f64 = fk.double().cpu()[None, :] - alpha64 / 2
+    return Plane(Z, C, alpha64, f64, conj, "ssca", 1 / Np, 1 / N, N, N / Np)
+
+
 @estimator("ssca", "plane", legacy=("conj", "window", "twin", "n0", "N", "pad"))
 def ssca(x, nchan=64, *, conj=False, window="hann", twin="hamming", n0=0, N=None, pad=2):
     """Strip Spectral Correlation Analyzer: each channel's complex demodulate X_k(n), at full rate,
@@ -480,33 +530,7 @@ def ssca(x, nchan=64, *, conj=False, window="hann", twin="hamming", n0=0, N=None
     pad·N rows. N is all of the record (`_smooth_len`: a multiple of nchan whose other factors are
     2, 3, 5); the coherence divides by the PSD weighted over time as the strip is (g), at the exact
     second component (`_psd_at`)."""
-    Np, c = nchan, nchan // 2
-    if len(x) < 2 * Np:
-        raise ValueError(f"SSCA with {Np} channels needs at least {2 * Np} samples, not {len(x)}")
-    N = N or _smooth_len(len(x) - Np + 1, Np)
-    M = pad * N
-    seg = x[: N + Np - 1]
-    X, fk, _ = stft(seg, Np, 1, window, n0=n0, absolute=True)
-    w = make_window(window, Np, x.device)
-    y = seg[c: c + N]
-    g = make_window(twin, N, x.device)
-    g = g / g.sum()
-    Y = X[:N] * ((y if conj else y.conj()) * g)[:, None]
-    q = torch.arange(M) - M // 2
-    # FFT time index n is absolute time n0 + c + n: reference to absolute zero
-    ph = ((q * (n0 + c)) % M).to(torch.float64) * (-2 * math.pi / M)
-    ref = torch.polar(torch.ones_like(ph), ph).to(torch.complex64).to(x.device)[:, None]
-    # E[strip] = Σ_τ w[τ+c]·e^{−i2πf_kτ}·R^α(τ) = (W ⊛ S)(f_k), and ∫W = w[c]: normalise by w[c]
-    Z = torch.fft.fftshift(torch.fft.fft(Y, n=M, dim=0), dim=0) * ref / w[c]
-    fk32 = fk.to(torch.float32).to(x.device)
-    alpha = fk32[None, :] + (q.to(torch.float32) / M).to(x.device)[:, None]
-    alpha64 = fk.double().cpu()[None, :] + q.double()[:, None] / M                 # the plane's exact axes
-    f64 = fk.double().cpu()[None, :] - alpha64 / 2
-    S0 = (g[:, None] * X[:N].abs() ** 2).sum(0) / (w ** 2).sum()
-    f2 = alpha - fk32[None, :] if conj else fk32[None, :] - alpha
-    at = _psd_at(S0, Np)
-    C = _coherence(Z, at(fk32)[None, :], at(f2), 1e-4 * S0.max())
-    return Plane(Z, C, alpha64, f64, conj, "ssca", 1 / Np, 1 / N, N, N / Np)
+    return _ssca_core(x, nchan, conj=conj, window=window, twin=twin, n0=n0, N=N, pad=pad, full_axes=True)
 
 
 @estimator("cms", "plane", legacy=("hop", "window", "twin", "n0", "equalise"), aliases={"nfft": "nchan"}, conj=False)

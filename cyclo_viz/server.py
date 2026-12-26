@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
+import torch
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -24,6 +25,15 @@ from .errata import load_errata
 from .presets import PRESETS
 from .recording import MAX_BYTES, STORE
 from .wire import pack
+
+# Prevent ATen from spawning dozens of threads on high-core-count bare-metal container hosts
+_THREADS = int(os.environ.get("CYCLO_THREADS", os.environ.get("OMP_NUM_THREADS", "0")))
+if _THREADS > 0:
+    torch.set_num_threads(_THREADS)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:
+        pass
 
 STATIC = Path(__file__).parent / "static"
 DEVICE = os.environ.get("CYCLO_DEVICE") or None          # overridden by __main__ or tests
@@ -238,11 +248,17 @@ async def ws(sock: WebSocket):
     hos_wake = asyncio.Event()
 
     async def hos_worker():
-        "Run CPU-only blind HOS off the TORCH lock so it never stalls snapshots, clicks, or live play."
+        "Run CPU-only blind HOS off the TORCH lock, yielding to live stream & interactive updates."
         while state["alive"]:
             await hos_wake.wait()
             hos_wake.clear()
             while hos_ctx["ctx"] is not None:
+                await asyncio.sleep(0.02)
+                if not state["alive"]:
+                    break
+                if state["playing"] or pending:
+                    await asyncio.sleep(0.08)
+                    continue
                 ctx = hos_ctx["ctx"]
                 hos_ctx["ctx"] = None
                 try:

@@ -10,13 +10,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     OMP_NUM_THREADS=4 \
     MKL_NUM_THREADS=4 \
+    CYCLO_THREADS=4 \
     CYCLO_DEVICE=auto \
     CYCLO_ALLOW_UPLOADS=0 \
     CYCLO_MAX_WS=24 \
     CYCLO_IDLE_TIMEOUT=900 \
     CYCLO_STATIC_MAX_AGE=3600 \
     CYCLO_ERRATA_PATH=/app/docs/errata.md \
-    CYCLO_WORKERS=2
+    CYCLO_WORKERS=1
 
 WORKDIR /app
 
@@ -39,4 +40,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/healthz', timeout=3)"
 
-CMD ["sh", "-c", "exec uvicorn cyclo_viz.server:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${CYCLO_WORKERS:-2} --ws-ping-interval 20 --ws-ping-timeout 20 --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "exec uvicorn cyclo_viz.server:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${CYCLO_WORKERS:-1} --ws-ping-interval 20 --ws-ping-timeout 20 --proxy-headers --forwarded-allow-ips='*'"]

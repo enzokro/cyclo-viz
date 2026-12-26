@@ -25,15 +25,15 @@ from cyclo.detect import match
 from cyclo.registry import ESTIMATORS
 from cyclo.scf import ProbeStream, scf_slice, smooth_len, subband_probe
 from cyclo.spec import Param, build
-from cyclo.spectral import psd, spectrogram
+from cyclo.spectral import make_window, psd, spectrogram, stft
 
 from .presets import DEFAULT
 from .recording import STORE, Recording
 
 ANALYSIS = [
-    Param("n", 65536, "Block length N", choices=[16384, 32768, 65536, 131072, 262144], unit="samples",
+    Param("n", 32768, "Block length N", choices=[16384, 32768, 65536, 131072, 262144], unit="samples",
           doc="Integration time Δt of the snapshot. Reliability needs Δt·Δf ≫ 1."),
-    Param("nchan", 128, "Channels 1/Δf", choices=[32, 64, 128, 256],
+    Param("nchan", 64, "Channels 1/Δf", choices=[32, 64, 128, 256],
           doc="Spectral resolution Δf of the bifrequency plane: the FAM channelizer size."),
     Param("alpha_max", 0.5, "Cycle-frequency span", lo=0.01, hi=1.0, log=True, unit="cyc/sample",
           doc="Show α ∈ [0, α_max] (non-conjugate) and [−α_max, α_max] (conjugate)."),
@@ -43,7 +43,7 @@ ANALYSIS = [
     Param("pfa", 1e-3, "False-alarm probability", choices=[1e-6, 1e-4, 1e-3, 1e-2], advanced=True,
           doc="Overall p_fa of the blind search across every cell of the plane."),
     Param("live_chunk", 4096, "Live speed", choices=[1024, 2048, 4096, 8192, 16384], unit="samples/frame"),
-    Param("live_frames", 1024, "Live integration P", choices=[128, 256, 512, 1024, 2048], advanced=True,
+    Param("live_frames", 512, "Live integration P", choices=[128, 256, 512, 1024, 2048], advanced=True,
           doc="Frames in the live FAM window: Δt = P·Δf⁻¹/4 samples."),
 ]
 ROWS = 256
@@ -132,13 +132,22 @@ class Session:
         # --- planes: FAM estimate and exact theory on the same display grid
         ranges = {False: (0.0, amax), True: (-amax, amax)}
         res = None
+        use_fsc = A["estimator"] == "fast-sc"
+        fam_stft = None
+        if not use_fsc and len(x) >= 2 * nchan:
+            L_fam = nchan // 4
+            P_fam = smooth_len((len(x) - nchan) // L_fam + 1, 4)
+            X_fam, _, _ = stft(x[: (P_fam - 1) * L_fam + nchan], nchan, L_fam, "hann", n0=n0, absolute=True)
+            fam_stft = X_fam / torch.sqrt((make_window("hann", nchan, x.device) ** 2).sum())
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
             # the chosen estimator's plane on the display grid, and its H₀ guide (`cyclo.registry`)
-            E = ESTIMATORS["fast-sc" if A["estimator"] == "fast-sc" else "fam"]
-            img = E.image(x, nchan, conj=conj, rows=ROWS, cols=nchan, alpha_range=ranges[conj],
-                          n0=n0, pad=1 if draft else 2)
+            E = ESTIMATORS["fast-sc" if use_fsc else "fam"]
+            img_kw = dict(conj=conj, rows=ROWS, cols=nchan, alpha_range=ranges[conj], n0=n0, pad=1 if draft else 2)
+            if fam_stft is not None:
+                img_kw["_stft"] = fam_stft
+            img = E.image(x, nchan, **img_kw)
             meta[f"{key}_threshold"] = E.guide(img, A["pfa"])
             arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
             arrays[f"{key}_cdp"] = img["profile"]
@@ -170,6 +179,17 @@ class Session:
         # --- blind search (SSCA, standardised null) and cycle-domain profiles
         # Skip heavy blind SSCA search during interactive slider-drag drafts (full snapshot runs on release)
         dets_all = self.dets = {}
+        nchan_s = min(nchan, 64)
+        ssca_stft = None
+        psd_cache: dict = {}
+        if not draft and len(x_ext) >= 2 * nchan_s:
+            N_s = smooth_len(len(x_ext) - nchan_s + 1, nchan_s)
+            X_s, fk_s, _ = stft(x_ext[: N_s + nchan_s - 1], nchan_s, 1, "hann", n0=0, absolute=True)
+            w_s = make_window("hann", nchan_s, x_ext.device)
+            g_s = make_window("hamming", N_s, x_ext.device)
+            g_s = g_s / g_s.sum()
+            S0_s = (g_s[:, None] * X_s[:N_s].abs() ** 2).sum(0) / (w_s ** 2).sum()
+            ssca_stft = (X_s, fk_s, S0_s)
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
@@ -177,7 +197,8 @@ class Session:
                 meta[f"{key}_detections"] = []
                 dets_all[conj] = []
                 continue
-            dets, cd_alpha, cd, th = cyclo.search(x_ext, min(nchan, 64), conj=conj, pfa=A["pfa"])
+            dets, cd_alpha, cd, th = cyclo.detect.search(x_ext, nchan_s, conj=conj, pfa=A["pfa"],
+                                                         _stft=ssca_stft, _psd_cache=psd_cache)
             lo, hi = ranges[conj]
             prof = arrays[f"{key}_cdp"].float().cpu()             # displayed profile: the plane's own (FAM)
             bins = len(prof)
@@ -320,9 +341,10 @@ class Session:
         xc, n0, ver = ctx["xc"], ctx["n0"], ctx["version"]
         proc, exact, dets = ctx["proc"], ctx["exact"], ctx["dets"]
         t0 = time.perf_counter()
-        est = cyclo.blind.estimates(xc)                  # many small steps: ~7× faster on the CPU than MPS
-        cands = cyclo.blind.candidates(xc, est, conj_dets=dets.get(True)) if est["signals"] else []
-        out = self._hos(xc, n0, est, proc=proc, exact=exact, n_analysis=ctx["analysis"]["n"])
+        x_hos = xc[:min(len(xc), 32768)]
+        est = cyclo.blind.estimates(x_hos)               # many small steps: ~7× faster on the CPU than MPS
+        cands = cyclo.blind.candidates(x_hos, est, conj_dets=dets.get(True)) if est["signals"] else []
+        out = self._hos(x_hos, n0, est, proc=proc, exact=exact, n_analysis=ctx["analysis"]["n"])
         if out is not None and len(est["signals"]) > 1:  # the fingerprint is the first signal's; name the rest
             out["others"] = [dict(f0=s["f0"], rate=s["rate"], order=s["order"]) for s in est["signals"][1:]]
         if out is not None and cands:
@@ -472,11 +494,14 @@ class Session:
         if Pf >= 16:
             seg = buf[-((Pf - 1) * Lh + LIVE_NCHAN):]
             seg_n0 = self.cursor - len(seg)
+            X_lv, _, _ = stft(seg, LIVE_NCHAN, Lh, "hann", n0=seg_n0, absolute=True)
+            X_lv = X_lv / torch.sqrt((make_window("hann", LIVE_NCHAN, seg.device) ** 2).sum())
             for conj in (False, True):
                 key = "c" if conj else "nc"
                 E = ESTIMATORS["fam"]
                 img = E.image(seg, LIVE_NCHAN, conj=conj, rows=ROWS, cols=LIVE_NCHAN,
-                              alpha_range=(-amax, amax) if conj else (0.0, amax), profile_bins=1024, n0=seg_n0, pad=1)
+                              alpha_range=(-amax, amax) if conj else (0.0, amax), profile_bins=1024,
+                              n0=seg_n0, pad=1, _stft=X_lv)
                 arrays[f"{key}_C"], arrays[f"{key}_S"] = img["C"], _db(img["S"])
                 arrays[f"{key}_cdp"] = img["profile"]
                 meta[f"{key}_threshold"] = E.guide(img, A["pfa"])      # this frame's own H₀ level

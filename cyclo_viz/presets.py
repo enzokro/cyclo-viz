@@ -47,13 +47,13 @@ PRESETS = [
                "they leave its interior, where the subcarriers' rectangular symbol windows cancel; only the "
                "band edges keep features, at multiples of 1/T_u.",
          spec={"seed": 5, "noise_db": -10, "sources": [{"type": "ofdm", "subcarriers": 32, "spacing": 1 / 64, "cp": 0.25}]},
-         view={"alpha_max": 0.08}),
+         view={"alpha_max": 0.08, "nchan": 128}),
     dict(id="dsss", title="Spread spectrum", category="Multicarrier & spread", tagline="Hidden under the noise",
          story="A direct-sequence signal 14 dB below the noise: the PSD barely ripples. Its chip rate and "
                "code period still stand out in the cycle domain — Gardner's classic argument for CSP.",
          spec={"seed": 6, "noise_db": 0, "sources": [
              {"type": "dsss", "chip_rate": 0.25, "code_length": 31, "power_db": -14}]},
-         view={"alpha_max": 0.3, "n": 131072}),
+         view={"alpha_max": 0.3, "n": 65536}),
     dict(id="cochannel", title="Two signals, one band", category="Multicarrier & spread", tagline="Separated by cycle frequency",
          story="BPSK and QPSK on top of each other: one lump in the PSD. In the cycle domain each signal "
                "has its own symbol rate — the features separate cleanly.",
@@ -72,7 +72,7 @@ PRESETS = [
                "the *energy* stays periodic: features at the fault rate and its harmonics, in the resonance "
                "band.",
          spec={"seed": 9, "noise_db": -10, "sources": [{"type": "impacts", "rate": 0.008, "resonance": 0.22}]},
-         view={"alpha_max": 0.05, "n": 131072}),
+         view={"alpha_max": 0.05}),
     dict(id="vibration", title="Vibrating platform", category="Channels", tagline="Cycle frequencies grow FM sidebands",
          story="The receiver shakes, so time itself is warped: t + ε·sin(2πt/P). That is a linear periodically "
                "time-varying system, so the signal stays cyclostationary, but every cycle frequency α grows "

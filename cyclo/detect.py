@@ -15,14 +15,15 @@ otherwise inflates the coherence.
 import bisect
 import math
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
+import numpy as np
 import torch
 
 from ._util import as_signal, cis_cycles, window as make_window
 from .registry import estimator
-from .scf import Plane, shifted, ssca
-from .spectral import psd, stft
+from .scf import Plane, _ssca_core
+from .spectral import centered_freqs, frames, psd, stft
 
 
 @dataclass
@@ -77,28 +78,34 @@ def peaks(alpha: torch.Tensor, prof: torch.Tensor, thresh: float, min_sep: float
 
 
 def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann", twin="hamming",
-                  pad: int = 1) -> torch.Tensor:
+                  pad: int = 1, _psd_cache: dict[str, Any] | None = None) -> torch.Tensor:
     """Exact H0 variance of every SSCA cell (shape (pad·N, nchan), same layout as `ssca` with that
     `pad`): a smooth function of α, here sampled every 1/(pad·N).
 
     A strip cell is the time-windowed transform of Y(n) = X_k(n)·x*(n): its variance is Y's
-    spectral density over α, R(α) = ∫ W_k(ν)²·S⁰(ν)·S⁰(ν − α) dν, times Σg²/(Σg)². (Exactly, it is
-    R seen through the window's power response |G|²; but Y's correlation lasts only N′ samples plus
-    the band's correlation time, over which g's lag response is 1, so it is R itself. On a brick-wall
-    band-limited record the cells keep mean |Z|²/V at 0.9 – 1.0 down to 10⁻⁶ of the largest V, near
-    a band edge erring safe through the Welch PSD's own smoothing.)"""
+    spectral density over α, R(α) = ∫ W_k(ν)²·S⁰(ν)·S⁰(ν − α) dν, times Σg²/(Σg)². Because S⁰(ν) is
+    estimated at `n_psd ≤ 1024` channels and w has length `nchan`, R(α) is strictly bandlimited in
+    lag to `n_psd + nchan` samples, so evaluating all `nchan` convolutions in one batched FFT on an
+    oversampled grid `Mc` (multiple of `nchan`, ≥ 4·n_psd) and linearly interpolating onto `pad·N`
+    agrees to < 10⁻³ (~0.004 dB) in O(nchan · Mc log Mc) instead of O(nchan · M log M)."""
     dev, c, M = x.device, nchan // 2, pad * N
     n_psd = min(1024, 1 << (len(x).bit_length() - 1))
     hop_psd = max(1, n_psd // 4)
-    f_w, S_w = psd(x, n_psd, hop=hop_psd)
-    nu = (torch.arange(M, dtype=torch.float64) - M // 2) / M                  # fine grid ν_j
-    np_mod = __import__("numpy")
-    S0 = torch.from_numpy(np_mod.interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
-                                        period=1.0)).to(dev, torch.float32)
+    if _psd_cache is not None and "f_w" in _psd_cache:
+        f_w, S_w, Xw = _psd_cache["f_w"], _psd_cache["S_w"], _psd_cache["Xw"]
+    else:
+        Xw, f_w, _ = stft(x, n_psd, hop_psd, "hann", absolute=False)
+        w2_p0 = (make_window("hann", n_psd, dev) ** 2).sum()
+        S_w = (Xw.abs() ** 2).mean(0) / w2_p0
+        if _psd_cache is not None:
+            _psd_cache["f_w"], _psd_cache["S_w"], _psd_cache["Xw"] = f_w, S_w, Xw
+    step = 1 << int(math.ceil(math.log2(max(64, math.ceil(4 * n_psd / max(nchan, 1))))))
+    Mc = step * nchan if (M > step * nchan and M % nchan == 0) else M
+    nu = (torch.arange(Mc, dtype=torch.float64) - Mc // 2) / Mc                  # fine grid ν_j
+    S0 = torch.from_numpy(np.interp(nu.numpy(), f_w.numpy(), S_w.cpu().double().numpy(),
+                                    period=1.0)).to(dev, torch.float32)
     Sc0: torch.Tensor | None = None
     if not conj:
-        from .spectral import stft
-        Xw, _, _ = stft(x, n_psd, hop_psd, "hann", absolute=False)
         w2_p = float((make_window("hann", n_psd, dev) ** 2).sum())
         neg_p = (-torch.arange(n_psd, device=dev)) % n_psd
         Sc_w = (Xw * Xw[:, neg_p]).mean(0) / w2_p
@@ -106,34 +113,36 @@ def null_variance(x: torch.Tensor, nchan: int, N: int, conj: bool, window="hann"
         sig_mask = Sc_w.abs() ** 2 > (4.0 / K_p) * S_w * S_w[neg_p]
         if bool(sig_mask.any()):
             sc_np = torch.where(sig_mask, Sc_w, torch.zeros_like(Sc_w)).cpu().to(torch.complex128).numpy()
-            re_i = np_mod.interp(nu.numpy(), f_w.numpy(), sc_np.real, period=1.0)
-            im_i = np_mod.interp(nu.numpy(), f_w.numpy(), sc_np.imag, period=1.0)
+            re_i = np.interp(nu.numpy(), f_w.numpy(), sc_np.real, period=1.0)
+            im_i = np.interp(nu.numpy(), f_w.numpy(), sc_np.imag, period=1.0)
             Sc0 = torch.complex(torch.from_numpy(re_i), torch.from_numpy(im_i)).to(dev, torch.complex64)
     w = make_window(window, nchan, dev)
-    wc = torch.zeros(M, device=dev)
+    wc = torch.zeros(Mc, device=dev)
     wc[:nchan] = w
     Wc = torch.fft.fftshift(torch.fft.fft(torch.roll(wc, -c)).real)          # W(ν) on the ν_j grid
     g = make_window(twin, N, dev)
-    scale = float((g ** 2).sum() / g.sum() ** 2) / float(w[c]) ** 2 / M
+    scale = float((g ** 2).sum() / g.sum() ** 2) / float(w[c]) ** 2 / Mc
+    sh = torch.round((torch.arange(nchan, dtype=torch.float64) - c) * (Mc / nchan)).long().to(dev)
+    j_idx = torch.arange(Mc, device=dev)[None, :]
+    Wk = Wc[(j_idx - sh[:, None]) % Mc]
     F = torch.fft.fft
-    fS0 = F(S0)
-    V = torch.empty(M, nchan, device=dev)
-    q = torch.arange(M, device=dev) - M // 2
-    for k in range(nchan):
-        sh = round((k - c) * M / nchan)                                       # f_k on the fine grid
-        Wk = torch.roll(Wc, sh)
-        A = Wk ** 2 * S0
-        if conj:
-            R = torch.fft.ifft(F(A) * fS0).real                                # Σ_j A(j)·S0(a − j)
-            B = Wk * S0
-            R = R + torch.fft.ifft(F(B) ** 2).real                             # X·X self-term
-        else:
-            R = torch.fft.ifft(F(A) * fS0.conj()).real                         # Σ_j A(j)·S0(j − a)
-            if Sc0 is not None:                                                # improper / real pairing
-                R = R + torch.fft.ifft(F(Wk * Sc0) * F(Wk * Sc0.conj())).real
-        a = (sh + q) % M                                                       # α-index of each strip cell
-        V[:, k] = R[a].clamp(min=0)
-    return V * scale
+    fS0 = F(S0)[None, :]
+    A = (Wk * Wk) * S0[None, :]
+    if conj:
+        B = Wk * S0[None, :]
+        R = torch.fft.ifft(F(A, dim=-1) * fS0, dim=-1).real + torch.fft.ifft(F(B, dim=-1) ** 2, dim=-1).real
+    else:
+        R = torch.fft.ifft(F(A, dim=-1) * fS0.conj(), dim=-1).real
+        if Sc0 is not None:
+            R = R + torch.fft.ifft(F(Wk * Sc0[None, :], dim=-1) * F(Wk * Sc0.conj()[None, :], dim=-1), dim=-1).real
+    qc = torch.arange(Mc, device=dev) - Mc // 2
+    Vc = (R.gather(1, (sh[:, None] + qc[None, :]) % Mc).clamp(min=0) * scale).T.contiguous()
+    if Mc == M:
+        return Vc
+    pos = torch.arange(M, device=dev, dtype=torch.float32) * (Mc / M)
+    i0 = pos.long()
+    frac = (pos - i0.float())[:, None]
+    return Vc[i0] + frac * (Vc[(i0 + 1) % Mc] - Vc[i0])
 
 
 def excess(T: torch.Tensor, gamma: float, block: int = 256, z: float = 3.0, guard: int = 3) -> torch.Tensor:
@@ -152,16 +161,68 @@ def excess(T: torch.Tensor, gamma: float, block: int = 256, z: float = 3.0, guar
     train puts one every 1/PRI, every 8 cells for 8 pulses of Spooner's radar — and then no cell
     is null and nothing is measured. Only an excess is applied, never a lower level."""
     N, K = T.shape
-    hot = torch.nn.functional.max_pool1d((T > gamma).T.float()[None], 2 * guard + 1, 1, guard)[0].T > 0
+    if not bool((T > gamma).any()):
+        hot = None
+    else:
+        hot = torch.nn.functional.max_pool1d((T > gamma).T.float()[None], 2 * guard + 1, 1, guard)[0].T > 0
     nb = max(N // block, 1)
     n = N // nb
-    cells = torch.where(hot, torch.full_like(T, float("nan")), T)[: nb * n].reshape(nb, n, K)
-    m = cells.nanmedian(dim=1).values / math.log(2)
-    valid = (~cells.isnan()).sum(1)
+    if hot is None:
+        cells = T[: nb * n].reshape(nb, n, K)
+        s = torch.sort(cells, dim=1).values
+        m = s[:, (n - 1) // 2, :] / math.log(2)
+        valid = torch.full((nb, K), n, device=T.device, dtype=torch.long)
+    else:
+        cells = torch.where(hot, torch.full_like(T, float("inf")), T)[: nb * n].reshape(nb, n, K)
+        s = torch.sort(cells, dim=1).values
+        valid = (~hot[: nb * n].reshape(nb, n, K)).sum(1)
+        mid = ((valid - 1).clamp(min=0) // 2)[:, None, :]
+        m = s.gather(1, mid).squeeze(1) / math.log(2)
     se = 1 / (valid.clamp(min=1).float().sqrt() * math.log(2))
     ok = (valid >= n // 4) & (m > 1 + z * se)
     fac = torch.where(ok, m, torch.ones_like(m)).repeat_interleave(n, 0)
     return torch.cat([fac, fac[-1:].expand(N - len(fac), K)]) if len(fac) < N else fac
+
+
+def _batch_time_coherence(x: torch.Tensor, pairs: list[tuple[float, float]], conj: bool, nfft: int = 64,
+                          segments: int = 8, reach: float = 2.0) -> list[float]:
+    "Evaluate `time_coherence` across multiple `(alpha, f)` candidates in one batched sub-band GEMM."
+    if not pairs:
+        return []
+    xs = as_signal(x)
+    N, B, hop = len(xs), segments, max(1, nfft // 4)
+    M_tot = (N - nfft) // hop + 1 if N >= nfft else 0
+    M = M_tot // B
+    if M < 2:
+        return [0.0] * len(pairs)
+    K_used = M * B
+    X_fr = frames(xs, nfft, hop)[:K_used]
+    fr = centered_freqs(nfft)
+    r = torch.arange(nfft, dtype=torch.float64)
+    w = make_window("hann", nfft).double()
+    cols = []
+    alphas = []
+    for alpha, f in pairs:
+        i = int(((fr - f + 0.5) % 1 - 0.5).abs().argmin())
+        fi = float(fr[i])
+        f1 = fi + alpha / 2
+        f2 = (alpha / 2 - fi) if conj else (fi - alpha / 2)
+        cols.append(w * cis_cycles(-f1 * r))
+        cols.append(w * cis_cycles(-f2 * r))
+        alphas.append(alpha)
+    W = torch.stack(cols, dim=1).to(torch.complex64).to(xs.device)
+    UV = (X_fr @ W).cpu().to(torch.complex128).reshape(K_used, len(pairs), 2)
+    n = hop * torch.arange(K_used, dtype=torch.float64)
+    a_vec = torch.tensor(alphas, dtype=torch.float64)
+    z = (UV[:, :, 0] * (UV[:, :, 1] if conj else UV[:, :, 1].conj())) * cis_cycles(-n[:, None] * a_vec[None, :])
+    d = torch.arange(-4 * reach, 4 * reach + 1, dtype=torch.float64) * 0.25 / N
+    rot = cis_cycles(-d[:, None] * n[None, :])                      # (offsets, frames)
+    # zr: (offsets, frames, peaks) -> (offsets, B, M, peaks) -> mean over M -> (offsets, B, peaks)
+    zb = (rot[:, :, None] * z[None, :, :]).reshape(len(d), B, M, len(pairs)).mean(2)
+    m = zb.mean(1)                                                  # (offsets, peaks)
+    s2 = (zb - m[:, None, :]).abs().pow(2).sum(1) / (B - 1)
+    stats = (B * m.abs() ** 2 / s2.clamp(min=1e-300)).amax(0)
+    return [min(1.0, 2 * reach * (1 + float(st) / (B - 1)) ** -(B - 1)) for st in stats]
 
 
 def time_coherence(x: torch.Tensor, alpha: float, f: float, conj: bool, nfft: int = 64, segments: int = 8,
@@ -180,23 +241,7 @@ def time_coherence(x: torch.Tensor, alpha: float, f: float, conj: bool, nfft: in
     A search peak knows α to about a cell, and an error δ turns the frame products by e^{i2πδn}:
     over the record, 2πδN. So the frame products are de-rotated over δ ∈ ±reach/N in quarter
     steps and the best is kept, its p-value multiplied by the 2·reach independent offsets searched."""
-    N, B = len(x), segments
-    u, v = shifted(x, alpha, conj, 0)
-    U, fr, starts = stft(u, nfft, absolute=False)
-    V, _, _ = stft(v, nfft, absolute=False)
-    i = int(((fr.cpu().double() - f + 0.5) % 1 - 0.5).abs().argmin())
-    z = (U[:, i] * V[:, i].conj()).cpu().to(torch.complex128)
-    M = len(z) // B
-    if M < 2:
-        return 0.0                                      # too short to split: no evidence against it
-    n = starts.cpu().double()[: M * B]
-    d = torch.arange(-4 * reach, 4 * reach + 1, dtype=torch.float64) * 0.25 / N
-    zr = z[None, : M * B] * torch.exp(-2j * math.pi * d[:, None] * n[None, :])  # (offsets, frames)
-    zb = zr.reshape(len(d), B, M).mean(2)
-    m = zb.mean(1)
-    s2 = (zb - m[:, None]).abs().pow(2).sum(1) / (B - 1)
-    stat = float((B * m.abs() ** 2 / s2.clamp(min=1e-300)).max())
-    return min(1.0, 2 * reach * (1 + stat / (B - 1)) ** -(B - 1))
+    return _batch_time_coherence(x, [(alpha, f)], conj, nfft=nfft, segments=segments, reach=reach)[0]
 
 
 def _cell_finder(A: torch.Tensor):
@@ -231,9 +276,31 @@ class SearchResult(NamedTuple):
     threshold: float
 
 
+def _ssca_lattice_profile(Vm: torch.Tensor, N: int, pad: int, conj: bool) -> tuple[torch.Tensor, torch.Tensor]:
+    "Exact integer-lattice cycle-domain max-profile for an SSCA plane (`M = pad·N`, `M % Np == 0`)."
+    M, Np = Vm.shape
+    S_step = M // Np
+    cc = Np // 2
+    bins = 2 * N if conj else N
+    lo = -1.0 if conj else 0.0
+    tot = bins * pad
+    base = M // 2 if conj else -M // 2
+    fine = torch.zeros(tot, dtype=Vm.dtype, device=Vm.device)
+    for k in range(Np):
+        off_k = base + (k - cc) * S_step
+        r0 = max(0, -off_k)
+        r1 = min(M, tot - off_k)
+        if r0 < r1:
+            dst = fine[off_k + r0: off_k + r1]
+            torch.maximum(dst, Vm[r0:r1, k], out=dst)
+    centres = lo + (torch.arange(bins, dtype=torch.float64) + 0.5) * (1.0 - lo) / bins
+    return centres, fine.reshape(bins, pad).amax(-1)
+
+
 @estimator("search", "search", legacy=("conj", "pfa", "max_peaks", "plane", "confirm", "pad"))
 def search(x: torch.Tensor, nchan: int = 64, *, conj: bool = False, pfa: float = 1e-3, max_peaks: int = 512,
-           plane: Plane | None = None, confirm: bool = True, pad: int = 2) -> SearchResult:
+           plane: Plane | None = None, confirm: bool = True, pad: int = 2,
+           _stft=None, _psd_cache: dict[str, Any] | None = None) -> SearchResult:
     """Blind cycle-frequency search with the SSCA and the standardised null statistic (the exact
     Gaussian null variance, inflated where the data show a non-Gaussian excess: `excess`). Every
     peak over the threshold is reported (`max_peaks` only bounds the work: a cap of 24 once cut
@@ -258,45 +325,87 @@ def search(x: torch.Tensor, nchan: int = 64, *, conj: bool = False, pfa: float =
         if plane.conj != conj:
             raise ValueError(f"plane has conj={plane.conj}, but search was called with conj={conj}")
         pl, nchan = plane, plane.S.shape[1]
+        S_pl, C_pl = pl.S, pl.C
+        N = int(round(pl.dt))
+        M = S_pl.shape[0]
+        pad = M // N
+        df, dalpha, K_eff = pl.df, pl.dalpha, pl.K
+        fk = None
     else:
-        pl = ssca(x, nchan, conj=conj, pad=pad)
-    N = int(round(pl.dt))
-    pad = pl.S.shape[0] // N
-    V = null_variance(x, nchan, N, conj, pad=pad)
+        S_pl, C_pl, fk, N, M = _ssca_core(x, nchan, conj=conj, pad=pad, _stft=_stft, full_axes=False)
+        df, dalpha, K_eff = 1.0 / nchan, 1.0 / N, N / nchan
+        pl = None
+
+    V = null_variance(x, nchan, N, conj, pad=pad, _psd_cache=_psd_cache)
     floor = 1e-6 * float(V.max())
-    T = pl.S.abs() ** 2 / V.clamp(min=floor)
+    S_abs = S_pl.abs()
+    T = (S_abs * S_abs) / V.clamp(min=floor)
     # Bonferroni over every cell looked at, padded ones included: a bound for any correlation. (With
     # N·N′ tests instead, pad = 2 meets p_fa = 0.2 almost exactly — 0.19, 0.20 in 150 noise records —
     # as its cells approach the continuous maximum over α.)
-    n_tests = pl.S.numel() / (1 if conj else 2)
+    n_tests = S_pl.numel() / (1 if conj else 2)
     gamma = math.log(n_tests / pfa)
     T = T / excess(T, gamma, 256 * pad, guard=3 * pad).to(T.device)   # a non-Gaussian null, measured
-    # A cell whose component f + α/2 or f ∓ α/2 lies within a channel width of ±½ also correlates
-    # the component one period over, and books it one unit off in α: a copy of a feature that its
-    # inner cells show in place. (The strip at f_k = −½ is the strip at +½.)
-    A, F = torch.broadcast_tensors(pl.alpha, pl.f)
-    c1, c2 = F + A / 2, (A / 2 - F) if conj else (F - A / 2)
-    near = lambda c: ((c + 0.5) % 1 - 0.5).abs() > 0.5 - pl.df
-    edge = (near(c1) | near(c2)).to(T.device)
-    T = T.masked_fill(edge, 0.0)
     lo = -1.0 if conj else 0.0
-    alpha, score = pl.profile(T, (lo, 1.0))
-    _, prof = pl.profile(pl.C.abs().masked_fill(edge, 0.0), (lo, 1.0))
-    keep = alpha.abs() < 1 - 2 * pl.df
+
+    # Fast exact 1-D edge masking & integer-lattice profile when running on SSCA's native grid
+    if pl is None and fk is not None and M % nchan == 0:
+        qm = (torch.arange(M, dtype=torch.float64) - M // 2) / M
+        bad_col = (((fk + 0.5) % 1 - 0.5).abs() > 0.5 - df).to(T.device)
+        c2_1d = qm if conj else -qm
+        bad_row = (((c2_1d + 0.5) % 1 - 0.5).abs() > 0.5 - df).to(T.device)
+        T[bad_row, :] = 0.0
+        T[:, bad_col] = 0.0
+        C_abs = C_pl.clone() if not C_pl.is_complex() else C_pl.abs()
+        C_abs[bad_row, :] = 0.0
+        C_abs[:, bad_col] = 0.0
+        alpha, score = _ssca_lattice_profile(T, N, pad, conj)
+        _, prof = _ssca_lattice_profile(C_abs, N, pad, conj)
+        k_col = torch.arange(nchan)
+
+        def cells_fn(lo_a: float, hi_a: float) -> torch.Tensor:
+            i0 = torch.ceil(M * (lo_a - fk) + M // 2).long().clamp(0, M)
+            i1 = (torch.floor(M * (hi_a - fk) + M // 2).long() + 1).clamp(0, M)
+            cnt = int((i1 - i0).max())
+            if cnt <= 0:
+                return torch.empty(0, dtype=torch.long)
+            r = i0[:, None] + torch.arange(cnt)[None, :]
+            return (r * nchan + k_col[:, None])[r < i1[:, None]]
+
+        def f_at(flat_j: int) -> float:
+            r_j, k_j = divmod(flat_j, nchan)
+            fk_v = float(fk[k_j])
+            a_j = fk_v + (r_j - M // 2) / M
+            return fk_v - 0.5 * a_j
+
+        cells = cells_fn
+    else:
+        assert pl is not None
+        A, F = torch.broadcast_tensors(pl.alpha, pl.f)
+        c1, c2 = F + A / 2, (A / 2 - F) if conj else (F - A / 2)
+        near = lambda c: ((c + 0.5) % 1 - 0.5).abs() > 0.5 - df
+        edge = (near(c1) | near(c2)).to(T.device)
+        T = T.masked_fill(edge, 0.0)
+        alpha, score = pl.profile(T, (lo, 1.0))
+        _, prof = pl.profile(C_pl.abs().masked_fill(edge, 0.0), (lo, 1.0))
+        Ff = F.reshape(-1)
+        f_at = lambda flat_j: float(Ff[flat_j])
+        cells = _cell_finder(A)
+
+    keep = alpha.abs() < 1 - 2 * df
     if not conj:
-        keep &= alpha.abs() > 4 * pl.dalpha
+        keep &= alpha.abs() > 4 * dalpha
     score = torch.where(keep.to(score.device), score, torch.zeros_like(score))
-    found = peaks(alpha, score, gamma, min_sep=3 * pl.dalpha)[:max_peaks]
-    Tf, Ff = T.reshape(-1).cpu(), F.reshape(-1)                          # the axes are exact: float64, CPU
-    Sf = pl.S.abs().reshape(-1).cpu()
-    cells = _cell_finder(A)
-    dets = []
+    found = peaks(alpha, score, gamma, min_sep=3 * dalpha)[:max_peaks]
+    Tf = T.reshape(-1).cpu()
+    Sf = S_abs.reshape(-1).cpu()
+    raw_cands: list[tuple[float, float, float, float, int]] = []
     for a, sc in found:
         i = min(max(int(round((a - lo) / (1.0 - lo) * len(alpha) - 0.5)), 0), len(alpha) - 1)
         f_peak: float = 0.0
         best: float | None = None
         for shift in (0.0, -1.0, 1.0):              # the line itself and its aliases α ∓ 1, at f ± ½
-            on = cells(a + shift - 1.5 * pl.dalpha, a + shift + 1.5 * pl.dalpha)
+            on = cells(a + shift - 1.5 * dalpha, a + shift + 1.5 * dalpha)
             if not len(on):
                 continue
             sig = on[Tf[on] > gamma]
@@ -305,13 +414,20 @@ def search(x: torch.Tensor, nchan: int = 64, *, conj: bool = False, pfa: float =
                 continue
             j = int(pick[Sf[pick].argmax()])
             if best is None or float(Sf[j]) > best:
-                best, f_peak = float(Sf[j]), float((Ff[j] - shift / 2 + 0.5) % 1 - 0.5)
-        near_a = cells(a - 1.5 * pl.dalpha, a + 1.5 * pl.dalpha)   # the evidence: the cell whose
-        f_test = float(Ff[near_a[Tf[near_a].argmax()]]) if len(near_a) else f_peak   # statistic found it
-        if confirm and time_coherence(x, a, f_test, conj, nchan) > pfa / len(found):
-            continue                                   # not the same in every part of the record
-        dets.append(Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc, f=f_peak))
-    return SearchResult(dets, alpha, prof, threshold(1.9 * pl.K, n_tests, pfa))
+                best, f_peak = float(Sf[j]), (f_at(j) - shift / 2 + 0.5) % 1 - 0.5
+        near_a = cells(a - 1.5 * dalpha, a + 1.5 * dalpha)   # the evidence: the cell whose
+        f_test = f_at(int(near_a[Tf[near_a].argmax()])) if len(near_a) else f_peak
+        raw_cands.append((a, sc, f_peak, f_test, i))
+
+    if confirm and raw_cands:
+        pvals = _batch_time_coherence(x, [(a, ft) for a, _, _, ft, _ in raw_cands], conj, nchan)
+        limit = pfa / len(found)
+        dets = [Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc, f=fp)
+                for (a, sc, fp, _, i), pv in zip(raw_cands, pvals) if pv <= limit]
+    else:
+        dets = [Detection(a, conj, float(prof[max(i - 1, 0): i + 2].max()), sc, f=fp)
+                for a, sc, fp, _, i in raw_cands]
+    return SearchResult(dets, alpha, prof, threshold(1.9 * K_eff, n_tests, pfa))
 
 
 def match(dets, truth, tol, rel=0.0):

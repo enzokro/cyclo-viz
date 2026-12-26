@@ -77,18 +77,57 @@ def lag_product(x: torch.Tensor, spec: tuple[tuple[int, bool], ...], lo: int, hi
     return out
 
 
+def _nufft_params(N: int):
+    "2×-oversampled 1-D Gaussian-spreading NUFFT grid (Greengard & Lee): ~7e-8 kernel accuracy."
+    M = 1 << (int(math.ceil(math.log2(max(N, 16)))) + 1)
+    J = 7
+    b = (4.0 / 3.0) * (J / math.pi)
+    return M, J, b, N // 2
+
+
 def sine_waves(z: torch.Tensor, alphas, n0: int = 0) -> torch.Tensor:
     "Fourier coefficients ⟨z(t)·e^{−i2παt}⟩ for each α (the 'sine-wave extraction' of z)."
-    t = torch.arange(len(z), dtype=torch.float64) + n0
+    N = len(z)
     a = torch.as_tensor(alphas, dtype=torch.float64)
+    if len(a) == 0:
+        return torch.empty(0, dtype=torch.complex64, device=z.device)
+    if len(a) >= 16 and N >= 256:
+        M, J, b, nc = _nufft_params(N)
+        n = torch.arange(N, dtype=torch.float64) - nc
+        tau = n / M
+        deconv = (torch.exp((math.pi ** 2 * b) * (tau * tau)) / (N * math.sqrt(math.pi * b))).to(torch.float32)
+        buf = torch.zeros(M, dtype=torch.complex64)
+        buf[n.long() % M] = z.detach().cpu().to(torch.complex64) * deconv
+        F = torch.fft.fft(buf).to(torch.complex128)
+        xi = (a % 1.0) * M
+        base = torch.floor(xi).long()[:, None] + torch.arange(-J, J + 1)[None, :]
+        w = torch.exp(-((base.double() - xi[:, None]) ** 2) / b)
+        val = (w * F[base % M]).sum(-1) * cis_cycles(-a * (n0 + nc))
+        return val.to(torch.complex64).to(z.device)
+    t = torch.arange(N, dtype=torch.float64) + n0
     E = cis_cycles(-a[:, None] * t).to(torch.complex64).to(z.device)
-    return (E @ z.to(torch.complex64)) / len(z)
+    return (E @ z.to(torch.complex64)) / N
 
 
 def synthesize(coef: torch.Tensor, alphas, n: int, n0: int = 0) -> torch.Tensor:
     "Σ_α coef_α·e^{i2παt} on t = n0 … n0+n−1."
-    t = torch.arange(n, dtype=torch.float64) + n0
     a = torch.as_tensor(alphas, dtype=torch.float64)
+    if len(a) == 0:
+        return torch.zeros(n, dtype=torch.complex64, device=coef.device)
+    if len(a) >= 16 and n >= 256:
+        M, J, b, nc = _nufft_params(n)
+        c_sh = coef.detach().cpu().to(torch.complex128) * cis_cycles(a * (n0 + nc))
+        xi = (a % 1.0) * M
+        base = torch.floor(xi).long()[:, None] + torch.arange(-J, J + 1)[None, :]
+        w = torch.exp(-((base.double() - xi[:, None]) ** 2) / b)
+        G = torch.zeros(M, dtype=torch.complex128)
+        G.index_add_(0, (base % M).reshape(-1), (c_sh[:, None] * w).reshape(-1))
+        f_time = torch.fft.ifft(G.to(torch.complex64)) * M
+        idx = torch.arange(n, dtype=torch.float64) - nc
+        tau = idx / M
+        deconv = (torch.exp((math.pi ** 2 * b) * (tau * tau)) / math.sqrt(math.pi * b)).to(torch.float32)
+        return (f_time[idx.long() % M] * deconv).to(torch.complex64).to(coef.device)
+    t = torch.arange(n, dtype=torch.float64) + n0
     E = cis_cycles(a[None, :] * t[:, None]).to(torch.complex64).to(coef.device)
     return E @ coef
 
@@ -107,9 +146,19 @@ def project_sines(z: torch.Tensor, alphas, n0: int = 0) -> torch.Tensor:
     small = d.abs() < 1e-12
     ds = torch.where(small, torch.ones_like(d) * 0.25, d)
     ratio = torch.where(small, torch.ones_like(d), torch.sin(math.pi * ds * N) / (N * torch.sin(math.pi * ds)))
+    y64 = y.cpu().to(torch.complex128)
+    if m >= 48:
+        r_off = ratio.masked_fill(small, 0.0)
+        if float(r_off.abs().sum(1).max()) < 0.35:
+            G_off = cis_cycles(-d * (n0 + 0.5 * (N - 1))) * r_off
+            c_it, term = y64, y64
+            for _ in range(4):
+                term = -(G_off @ term)
+                c_it = c_it + term
+            return c_it.to(torch.complex64).to(z.device)
     G = cis_cycles(-d * (n0 + 0.5 * (N - 1))) * ratio
     G = G + 1e-10 * torch.eye(m, dtype=G.dtype)
-    c = torch.linalg.solve(G, y.cpu().to(torch.complex128))
+    c = torch.linalg.solve(G, y64)
     return c.to(torch.complex64).to(z.device)
 
 

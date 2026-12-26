@@ -12,6 +12,7 @@ CycloViz ships ready for **Railway Pro** via the root [railway.json](../railway.
    - Builds [Dockerfile](../Dockerfile) (compact CPU PyTorch wheel, ~600 MB).
    - Injects `PORT` automatically and waits for `GET /healthz` (`200 OK`) before cutting traffic over.
    - Keeps **App Sleeping = Off** (default on always-on services; verify under **Settings → Deploy → Serverless / App Sleeping** that sleeping is **disabled** so WebSockets and initial loads are always warm).
+   - Under **Settings → Deploy → Region**, select the region closest to your primary audience (e.g., **US East / Virginia** rather than US West if primarily East Coast / Europe) to keep WebSocket round-trip latency under ~20 ms.
 
 ### Optional Environment Overrides (Railway → Service → Variables)
 
@@ -19,8 +20,8 @@ All production defaults are already baked into [Dockerfile](../Dockerfile); over
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `CYCLO_WORKERS` | `2` | Uvicorn worker processes (`1`–`4`) |
-| `OMP_NUM_THREADS` | `4` | PyTorch CPU threads per worker (4 avoids OpenMP barrier contention on 64-core nodes) |
+| `CYCLO_WORKERS` | `1` | Uvicorn worker processes (`1`–`2`) |
+| `CYCLO_THREADS` | `4` | PyTorch ATen / OpenMP threads per worker (4 avoids barrier contention on 64-core nodes) |
 | `CYCLO_MAX_WS` | `24` | Concurrent WebSocket cap per worker |
 | `CYCLO_IDLE_TIMEOUT` | `900` | Seconds of user inactivity before pausing an idle WebSocket tab |
 | `CYCLO_STATIC_MAX_AGE` | `3600` | `Cache-Control` max-age (seconds) for `/static/*` |

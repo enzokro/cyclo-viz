@@ -32,12 +32,22 @@ def frames(x: torch.Tensor, n: int, hop: int) -> torch.Tensor:
     return x.unfold(-1, n, hop)
 
 
+_DEMOD_CACHE: dict[tuple[int, torch.device], torch.Tensor] = {}
+
+
 def demod(nfft: int, starts: torch.Tensor, device=None) -> torch.Tensor:
-    "e^{−i2πf_k·n_m} for centred bins f_k = (k − nfft//2)/nfft, exact (integer phase index)."
-    k = torch.arange(nfft) - nfft // 2
-    idx = (k[None, :] * starts.long()[:, None]) % nfft
-    ph = idx.to(torch.float32) * (-2 * torch.pi / nfft)
-    return torch.polar(torch.ones_like(ph), ph).to(device)
+    "e^{−i2πf_k·n_m} for centred bins f_k = (k − nfft//2)/nfft, exact (integer phase index, period `nfft`)."
+    dev = torch.device(device) if device is not None else starts.device
+    key = (nfft, dev)
+    tbl = _DEMOD_CACHE.get(key)
+    if tbl is None:
+        if len(_DEMOD_CACHE) >= 32:
+            _DEMOD_CACHE.clear()
+        k = torch.arange(nfft) - nfft // 2
+        r = torch.arange(nfft)
+        ph = ((k[None, :] * r[:, None]) % nfft).to(torch.float32) * (-2 * torch.pi / nfft)
+        tbl = _DEMOD_CACHE[key] = torch.polar(torch.ones_like(ph), ph).to(dev)
+    return tbl[(starts.long() % nfft).to(dev)]
 
 
 def demodulate(x: torch.Tensor, fc: float, nchan: int, *, hop: int | None = None, window: str = "hann",

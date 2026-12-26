@@ -90,29 +90,31 @@ function niceAlphaMax(raw) {
 
 function recommendedAnalysis(spec) {
   const active = (spec?.sources || []).filter((s) => s && s.enabled !== false);
-  if (!active.length) return { alpha_max: 0.5, n: 65536 };
+  if (!active.length) return { alpha_max: 0.5, n: 32768, nchan: 64 };
   let amax = 0.02;
-  let n = 65536;
+  let n = 32768;
+  let nchan = 64;
   for (const s of active) {
     if (s.type === "impacts") {
       const r = +(s.rate ?? 0.008);
       amax = Math.max(amax, niceAlphaMax(6.25 * r));
-      if (r <= 0.015) n = Math.max(n, 131072);
+      if (r <= 0.004) n = Math.max(n, 65536);
     } else if (s.type === "ofdm") {
       const sp = +(s.spacing ?? (1 / 64));
       const cp = +(s.cp ?? 0.25);
       const rsym = sp / (1 + Math.max(0, cp));
       amax = Math.max(amax, niceAlphaMax(6.4 * rsym));
-      if (rsym <= 0.006) n = Math.max(n, 131072);
+      nchan = Math.max(nchan, 128);
+      if (rsym <= 0.006) n = Math.max(n, 65536);
     } else if (s.type === "dsss") {
       const fc = Math.abs(+(s.carrier ?? 0));
       amax = Math.max(amax, fc > 0.01 ? 0.5 : 0.3);
-      if (+(s.power_db ?? 0) <= -8) n = Math.max(n, 131072);
+      if (+(s.power_db ?? 0) <= -8) n = Math.max(n, 65536);
     } else {
       amax = Math.max(amax, 0.5);
     }
   }
-  return { alpha_max: amax, n };
+  return { alpha_max: amax, n, nchan };
 }
 
 function presetStillMatches(preset, spec) {
@@ -155,6 +157,7 @@ function applySpecMutation(nextSpec, { draft = false, reselect = false, structur
     const upd = {};
     if (!S.lockedAnalysis.has("alpha_max") && S.analysis.alpha_max !== rec.alpha_max) upd.alpha_max = rec.alpha_max;
     if (!S.lockedAnalysis.has("n") && S.analysis.n !== rec.n) upd.n = rec.n;
+    if (!S.lockedAnalysis.has("nchan") && S.analysis.nchan !== rec.nchan) upd.nchan = rec.nchan;
     if (Object.keys(upd).length) {
       nextAnalysis = { ...S.analysis, ...upd };
       S.analysis = nextAnalysis;
