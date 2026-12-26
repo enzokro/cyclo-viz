@@ -213,7 +213,7 @@ kbd {
 .cmd-trigger {
   display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 7px 0 10px;
   border-radius: 8px; border: 1px solid var(--line-2); background: var(--elev-bg);
-  cursor: pointer; min-width: 0; max-width: 245px; transition: background 0.14s, border-color 0.14s;
+  cursor: pointer; min-width: 0; max-width: 280px; transition: background 0.14s, border-color 0.14s;
 }
 .cmd-trigger:hover { background: var(--hover-bg); border-color: var(--line-3); }
 .cmd-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--nc); box-shadow: 0 0 8px var(--nc); flex: none; }
@@ -1195,12 +1195,15 @@ select option { background: var(--option-bg); color: var(--text); }
 .toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* ---------------------------------------------------------------- narrow screens */
+@media (max-width: 1380px) {
+  .cmd-scene-cat { display: none; }
+}
 @media (max-width: 1340px) {
   .topbar { gap: 8px; padding: 0 10px; }
   .top-left { gap: 7px; }
   .top-right { gap: 5px; }
   .page-nav button { padding: 0 9px; }
-  .cmd-trigger { max-width: 198px; }
+  .cmd-trigger { max-width: 245px; }
 }
 @media (max-width: 1260px) {
   .theme-lbl-pill { display: none; }

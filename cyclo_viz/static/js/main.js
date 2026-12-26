@@ -1232,7 +1232,12 @@ function updateSceneTrigger(titleOverride = null, catOverride = null, dotColor =
     cat = S.custom ? "Modified" : (S.preset?.category || "Custom");
   }
   $("#scene-name").textContent = name;
-  $("#scene-cat").textContent = cat;
+  const catEl = $("#scene-cat");
+  const showCat = Boolean(catOverride || S.custom);
+  catEl.textContent = showCat ? (cat === "Modified" ? "Edited" : cat) : "";
+  catEl.hidden = !showCat;
+  const trig = $("#cmd-trigger");
+  if (trig) trig.title = `${name}${cat ? ` · ${cat}` : ""} — switch scene or run commands (⌘K)`;
   const dot = $("#scene-dot");
   const c = dotColor || (S.custom ? T.theory : T.nc);
   dot.style.background = c;
