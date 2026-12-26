@@ -545,7 +545,7 @@ def cms(x, nchan=128, *, hop=None, window="hann", twin="hann", n0=0, equalise=Tr
                  1 / (M * hop), M * hop, M * hop / nfft)
 
 
-_FSC_STRIPS = {}
+_FSC_STRIPS: dict[tuple[int, bool, int], tuple[torch.Tensor, torch.Tensor]] = {}
 
 
 def _fsc_strip(Nw, conj, p):

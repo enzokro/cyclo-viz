@@ -56,7 +56,8 @@ def peaks(alpha: torch.Tensor, prof: torch.Tensor, thresh: float, min_sep: float
     idx = torch.nonzero(loc).flatten()
     idx = idx[torch.argsort(p[idx], descending=True)][:400]
     da = float(a[1] - a[0]) if len(a) > 1 else 0.0
-    found, kept = [], []
+    found: list[tuple[float, float]] = []
+    kept: list[int] = []
     for i in idx.tolist():
         if prominence and kept:
             j = bisect.bisect(kept, i)
@@ -368,9 +369,9 @@ def lag_search(x: torch.Tensor, max_lag: int | None = None, n_lags: int = 4, pfa
     mid = Z[first + 1:L]
     peak = (mid > Z[first:L - 1]) & (mid >= Z[first + 2:L + 1]) & (mid > gamma)
     cand = torch.nonzero(peak).flatten() + first + 1
-    cand = cand[torch.argsort(Z[cand], descending=True)][:n_lags].tolist()
+    cand_lags = cand[torch.argsort(Z[cand], descending=True)][:n_lags].tolist()
     out = []
-    for tau in cand:
+    for tau in cand_lags:
         z = x[tau:] * x[: N - tau].conj()
         out += [(tau, line) for line in find_lines(z, pfa=pfa) if abs(line.freq) > 2 / N]
     return sorted(out, key=lambda tl: -tl[1].stat)

@@ -8,6 +8,7 @@ spectral correlation without any per-recipe derivation.
 """
 import math
 from fractions import Fraction
+from typing import Any
 
 import torch
 
@@ -21,8 +22,8 @@ from .spec import Param as P, source
 
 _CONST = [k for k in ALPHABETS if not k.startswith("gaussian")]
 _PULSE = list(PULSES)
-RATE = dict(lo=0.002, hi=0.5, log=True, unit="cyc/sample")
-FREQ = dict(lo=-0.5, hi=0.5, step=0.0005, unit="cyc/sample")
+RATE: dict[str, Any] = dict(lo=0.002, hi=0.5, log=True, unit="cyc/sample")
+FREQ: dict[str, Any] = dict(lo=-0.5, hi=0.5, step=0.0005, unit="cyc/sample")
 POWER = P("power_db", 0.0, "Power", lo=-30, hi=10, step=0.5, unit="dB")
 PHASE = P("phase_deg", 0.0, "Carrier phase", lo=-180, hi=180, step=1, unit="°", advanced=True)
 SPAN = P("span", 8, "Pulse span", lo=2, hi=24, step=1, unit="symbols", advanced=True,

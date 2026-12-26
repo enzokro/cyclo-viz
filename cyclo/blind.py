@@ -128,7 +128,7 @@ def lag_period(found, tol: float, lines: int = 4):
     leaves no line more than R/10 off its multiple (sparse lines: DSSS's at 9, 14, 25 and 31 code
     harmonics), then least squares; the lag with the most lines wins. None if no lag qualifies —
     CPM's lag products carry tones at multiples of h/(2T), but at lags that are no period."""
-    by = {}
+    by: dict[int, list[float]] = {}
     for tau, line in found:
         by.setdefault(tau, []).append(abs(line.freq))
     best = None
@@ -167,7 +167,7 @@ def complete_comb(alpha: torch.Tensor, prof: torch.Tensor, thresh: float, R: flo
     p = prof.detach().cpu().double().numpy()
     a0, da, n = float(alpha[0]), float(alpha[1] - alpha[0]), len(p)
     i = np.rint(((np.arange(1, K) * R) % 1.0 - a0) / da).astype(int)
-    line = np.maximum.reduce([p[(i + s).clip(0, n - 1)] for s in (-1, 0, 1)])
+    line = np.stack([p[(i + s).clip(0, n - 1)] for s in (-1, 0, 1)]).max(axis=0)
     return bool((line > thresh).mean() >= frac)
 
 
@@ -203,7 +203,8 @@ def rate_candidates(x: torch.Tensor, nchan: int = 64, pfa: float = 1e-3, coarse:
     dets, alpha, prof, th = search(seg, nchan, conj=False, pfa=pfa)
     nc = [a for a, _ in sorted(((unaliased(d.alpha, d.f, False, cut), d.strength) for d in dets),
                                key=lambda ad: -ad[1]) if a > tol]
-    out, fund = [], []
+    out: list[float] = []
+    fund: list[float] = []
     R = lag_period(lag_search(raw, pfa=pfa), tol) if nc else None
     for top in nc:
         if any(abs(top / F - round(top / F)) * F < round(top / F) * tol for F in fund):

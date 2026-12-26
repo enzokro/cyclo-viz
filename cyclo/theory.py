@@ -47,7 +47,7 @@ import torch
 
 from ._util import TAU
 from .alphabets import Alphabet
-from .process import Process
+from .process import Atom, Process
 
 
 class TheoryTimeout(RuntimeError):
@@ -105,7 +105,7 @@ def _stats(src, ai, aj, conj):
 
 
 def _pairs(proc: Process):
-    by_src = {}
+    by_src: dict[Any, list[Atom]] = {}
     for a in proc.atoms:
         by_src.setdefault(a.src, []).append(a)
     for atoms in by_src.values():
@@ -118,7 +118,7 @@ def _wrap(f):
     return (f + 0.5) % 1.0 - 0.5
 
 
-_LEAK_CACHE = {}
+_LEAK_CACHE: dict[Any, tuple[float, float]] = {}
 
 
 def _band(a) -> tuple:
@@ -318,7 +318,8 @@ def _period(T, Qs, max_den=64, max_len=8192):
     return (K, L) if L <= max_len else None
 
 
-_CORR_CACHE, _CORR_BUDGET = {}, 1 << 23      # cached correlations, in complex128 elements (128 MB)
+_CORR_CACHE: dict[Any, Any] = {}
+_CORR_BUDGET = 1 << 23      # cached correlations, in complex128 elements (128 MB)
 
 
 def _sampled(ai, aj, conj, src, lo, hi, f):
@@ -802,7 +803,7 @@ def cyclic_cumulant(proc: Process, n: int, m: int, alpha: float, tol: float = 1e
             raise ValueError(f"lag vector length {len(taus)} must equal cumulant order {n}")
         if all(t == 0.0 for t in taus):
             taus = None
-    counts = {}
+    counts: dict[Any, int] = {}
     for a in proc.atoms:
         counts[a.src] = counts.get(a.src, 0) + 1
     if any(c > 1 for c in counts.values()) or any(a.jitter or a.tf is None for a in proc.atoms) \

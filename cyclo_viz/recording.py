@@ -182,11 +182,11 @@ class Store:
                             except OSError:
                                 pass
                     return rec
-            rec = self._read_disk(key, now)
-            if rec is not None:
-                self.items[key] = (rec, now)
+            disk_rec = self._read_disk(key, now)
+            if disk_rec is not None:
+                self.items[key] = (disk_rec, now)
                 self._prune_locked(now, keep=key)
-                return rec
+                return disk_rec
         raise KeyError(f"recording {key!r} is not loaded (the server restarted, or it was evicted): open it again")
 
     def delete(self, key: str) -> bool:

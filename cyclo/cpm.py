@@ -17,6 +17,7 @@ which is why MSK and GMSK have conjugate features at 2f₀ ± 1/(2T).
 """
 import math
 from fractions import Fraction
+from typing import Any
 
 import torch
 
@@ -84,7 +85,7 @@ class CPMSource:
     def __init__(self, h: Fraction, L: int):
         self.h, self.L = h, L
         self.half = h.denominator == 2                            # cos 2πh = −1 (h ∈ ½ + ℤ)
-        self._cache = {}
+        self._cache: dict[tuple[int, bool, int, bool], Any] = {}
 
     def mean_of(self, stream=0, conj=False):
         return torch.zeros(1, dtype=torch.complex128)             # the past randomises the phase
