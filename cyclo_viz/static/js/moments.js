@@ -192,6 +192,7 @@ export class Moments {
   frame(_now, dt) {
     const r = this.canvas.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return;
+    if (r.bottom < -40 || r.top > window.innerHeight + 40) return;
     if (this.dirty) { this._synth(); this.dirty = false; }
     const ctx = fitCanvas(this.canvas);
     ctx.clearRect(0, 0, r.width, r.height);
@@ -201,7 +202,7 @@ export class Moments {
       ctx.fillText(this.conj ? "No conjugate cycle frequencies detected." : "Waiting for data…", Math.round(r.width / 2), Math.round(r.height / 2));
       return;
     }
-    const L = 38, Rr = Math.max(76, Math.min(110, r.width * 0.21)), top = 8, bot = 58;
+    const L = d.taus[1] >= 100 ? 44 : 38, Rr = Math.max(76, Math.min(110, r.width * 0.21)), top = 8, bot = 58;
     const W = Math.max(40, r.width - L - Rr - 12), Hh = Math.max(40, r.height - top - bot);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.off, L, top, W, Hh);
@@ -209,7 +210,7 @@ export class Moments {
     const { nT, spanT } = this.img;
     const t2x = (t) => L + (t / spanT) * W, tau2y = (tau) => top + (1 - (tau - d.taus[0] + 0.5) / nT) * Hh;
     ctx.font = `500 10.5px ${MONO}`; ctx.fillStyle = T.ink2; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (const tau of tauTicks(d.taus[1])) ctx.fillText(`${tau}`, L - 5, Math.round(tau2y(tau)));
+    for (const tau of tauTicks(d.taus[1], Hh)) ctx.fillText(`${tau}`, L - 5, Math.round(tau2y(tau)));
     ctx.save(); ctx.translate(11, Math.round(top + Hh / 2)); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillStyle = T.ink2; ctx.fillText("τ", 0, 0); ctx.restore();
     // period boundaries
     ctx.strokeStyle = T.axis; ctx.setLineDash([2, 4]);
@@ -275,8 +276,10 @@ export class Moments {
 
 const keyOf = (a) => Math.round(a * 1e9);
 
-function tauTicks(tmax) {
-  const step = tmax > 80 ? 32 : tmax > 40 ? 16 : tmax > 16 ? 8 : 4;
+function tauTicks(tmax, availH = 180) {
+  const maxTicks = Math.max(3, Math.floor(availH / 22));
+  let step = tmax > 80 ? 32 : tmax > 40 ? 16 : tmax > 16 ? 8 : 4;
+  while (2 * Math.floor(tmax / step) + 1 > maxTicks && step < tmax) step *= 2;
   const out = [];
   for (let t = -Math.floor(tmax / step) * step; t <= tmax; t += step) out.push(t);
   return out;

@@ -20,12 +20,14 @@ void main() {
 }`;
 
 export class Channelizer {
-  constructor(root, { onPair, hint }) {
+  constructor(root, { onPair, hint, cancelBtn = null }) {
     this.psdCanvas = root.querySelector("canvas.psd");
     this.glc = root.querySelector(".wfwrap canvas.gl");
     this.ovl = root.querySelector(".wfwrap canvas.ovl");
     this.hint = hint;
+    this.cancelBtn = cancelBtn;
     this.onPair = onPair;
+    this.pairConj = false;
     const gl = (this.gl = context(this.glc));
     this.prog = program(gl, QUAD_VS, WF_FS);
     this.quad = quad(gl);
@@ -40,11 +42,24 @@ export class Channelizer {
     this.ax = new Axes(this.psdCanvas, { l: M.l, r: M.r, t: 8, b: 3 });
     this.psd = null; this.lines = []; this.sel = null; this.pending = null; this.hoverF = null;
     for (const c of [this.ovl, this.psdCanvas]) {
-      c.addEventListener("pointermove", (e) => { this.hoverF = this._f(e, c); });
+      c.addEventListener("pointermove", (e) => {
+        if (e.pointerType === "touch") return;
+        this.hoverF = this._f(e, c);
+      });
       c.addEventListener("pointerleave", () => { this.hoverF = null; });
+      c.addEventListener("pointercancel", () => { this.hoverF = null; });
       c.addEventListener("click", (e) => this._click(e, c));
     }
+    if (this.cancelBtn) this.cancelBtn.onclick = () => this._setPending(null);
+    this._mqCompact = window.matchMedia?.("(pointer: coarse), (max-width: 1180px)");
+    this._mqCompact?.addEventListener?.("change", () => this._setPending(this.pending));
     window.addEventListener("keydown", (e) => { if (e.key === "Escape") this._setPending(null); });
+    this._setPending(null);
+  }
+
+  setPairConj(c) {
+    this.pairConj = Boolean(c);
+    this._setPending(this.pending);
   }
 
   _f(e, c) {
@@ -55,7 +70,17 @@ export class Channelizer {
 
   _setPending(f) {
     this.pending = f;
-    this.hint.textContent = f == null ? "click 2 bands · ⌥ conj" : `f₁=${fmtF(f)} → click f₂`;
+    if (this.cancelBtn) this.cancelBtn.hidden = f == null;
+    const compact = Boolean(this._mqCompact?.matches);
+    const isCoarse = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+    const verb = isCoarse ? "tap" : "click";
+    if (f == null) {
+      this.hint.textContent = compact
+        ? `${verb} 2 bands${this.pairConj ? " (conj)" : ""}`
+        : "click 2 bands · ⌥ conj";
+    } else {
+      this.hint.textContent = `f₁=${fmtF(f)} → ${verb} f₂${this.pairConj ? " (conj)" : ""}`;
+    }
   }
 
   _click(e, c) {
@@ -64,7 +89,8 @@ export class Channelizer {
     if (this.pending == null) return this._setPending(f);
     const f1 = this.pending, f2 = f;
     this._setPending(null);
-    if (e.altKey) this.onPair({ f: (f1 - f2) / 2, alpha: f1 + f2, conj: true });
+    const conj = e.altKey || this.pairConj;
+    if (conj) this.onPair({ f: (f1 - f2) / 2, alpha: f1 + f2, conj: true });
     else this.onPair({ f: (f1 + f2) / 2, alpha: Math.abs(f1 - f2), conj: false, fsign: Math.sign(f1 - f2) });
   }
 
@@ -127,7 +153,12 @@ export class Channelizer {
     ctx.clearRect(0, 0, r.width, r.height);
     const X = (f) => M.l + (f + 0.5) * w;
     ctx.font = `500 11px ${MONO}`; ctx.fillStyle = T.ink2; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    for (const f of ticks(-0.5, 0.5, 8)) ctx.fillText(f.toFixed(2).replace(/0$/, ""), Math.round(X(f)), Math.round(h + 5));
+    const nTx = Math.max(4, Math.min(8, Math.round(w / 56)));
+    for (const f of ticks(-0.5, 0.5, nTx)) {
+      const txt = f.toFixed(2).replace(/0$/, "");
+      const hw = ctx.measureText(txt).width / 2 + 2;
+      ctx.fillText(txt, Math.max(hw, Math.min(r.width - hw, Math.round(X(f)))), Math.round(h + 5));
+    }
     ctx.save(); ctx.translate(13, Math.round(h / 2)); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("time →", 0, 0); ctx.restore();
     this._markers(ctx, X, 0, h);
   }
@@ -189,8 +220,8 @@ export class Channelizer {
       ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.setLineDash(p.conj ? [4, 3] : []);
       ctx.beginPath(); ctx.moveTo(xa, base); ctx.bezierCurveTo(xa, top, xb, top, xb, base); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
       ctx.font = `600 10.5px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      const midX = Math.max(ax.R.x + 40, Math.min(ax.R.x + ax.R.w - 40, (xa + xb) / 2));
-      haloText(ctx, `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`, midX, top + 6, c);
+      const midX = Math.max(ax.R.x + 62, Math.min(ax.R.x + ax.R.w - 44, (xa + xb) / 2));
+      haloText(ctx, `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`, midX, top + 7, c);
     }
   }
 }

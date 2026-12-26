@@ -270,6 +270,8 @@ export function applyTheme(id) {
   for (const [k, v] of Object.entries(th.css)) root.style.setProperty(k, v);
   const fav = document.getElementById("app-favicon");
   if (fav) fav.href = buildFaviconDataUri(th);
+  const tc = document.getElementById("app-theme-color");
+  if (tc && th.css["--bg"]) tc.setAttribute("content", th.css["--bg"]);
   try { localStorage.setItem("cyclo-theme", th.id); } catch { /* ignore */ }
   for (const fn of listeners) fn(T);
   return T;

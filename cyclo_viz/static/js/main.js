@@ -11,7 +11,7 @@ import { Hero } from "./hero.js";
 import { Moments } from "./moments.js";
 import { CycleProfile, Probe, SidePanel, hz } from "./panels.js";
 import { applyTheme, loadSavedTheme, T, THEME_LIST } from "./theme.js";
-import { $, $$, cmags, debounce, scrollContainerTo } from "./util.js";
+import { $, $$, cmags, debounce, isContainerScrollable, observeSize, scrollContainerTo } from "./util.js";
 import { decode } from "./wire.js";
 
 const ENGINE_PREF_KEYS = new Set(["estimator", "n", "nchan", "pfa", "live_chunk", "live_frames"]);
@@ -22,7 +22,7 @@ const S = {
   view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "paper", cmap: "obsidian" },
   snap: null, snapVersion: 0, live: null, liveMeta: null, liveRes: null, sel: null, blind: null, fs: null,
   playing: false, busy: false, ws: null, gain: null, floor: null, wantPlayOnConnect: false, wantPlayAfterSnap: false,
-  preset: null, originPreset: null, custom: false, expanded: null, sidebarOpen: true,
+  preset: null, originPreset: null, custom: false, expanded: null, sidebarOpen: true, drawerOpen: false, drawerTall: false,
   docSection: null,
   userAnalysis: {},
   lockedAnalysis: new Set(),
@@ -33,6 +33,7 @@ const S = {
 
 let hero, chan, cdp, side, probe, moments, composer, brief, cmd, schema, errataApi, dataPage;
 let _restoringNav = false;
+const mqMobile = window.matchMedia("(max-width: 1180px)");
 
 function normalizePage(raw) {
   const s = String(raw || "visualizer").toLowerCase();
@@ -49,20 +50,24 @@ function activeScrollEl(page = S.page) {
   return null;
 }
 
-function isScrollableEl(sc) {
-  return Boolean(sc && sc.scrollHeight > sc.clientHeight + 1 && getComputedStyle(sc).overflowY !== "visible");
-}
-
 function readDocScroll(page = S.page) {
-  const sc = activeScrollEl(page);
+  const p = normalizePage(page);
+  if (p === "visualizer") return mqMobile.matches ? window.scrollY : 0;
+  const sc = activeScrollEl(p);
   if (!sc) return 0;
-  return isScrollableEl(sc) ? sc.scrollTop : window.scrollY;
+  return isContainerScrollable(sc) ? sc.scrollTop : window.scrollY;
 }
 
 function writeDocScroll(page, top) {
-  const sc = activeScrollEl(page);
+  const p = normalizePage(page);
+  if (p === "visualizer") {
+    if (mqMobile.matches) window.scrollTo(0, top);
+    else if (window.scrollY !== 0) window.scrollTo(0, 0);
+    return;
+  }
+  const sc = activeScrollEl(p);
   if (!sc) return;
-  if (isScrollableEl(sc)) {
+  if (isContainerScrollable(sc)) {
     sc.scrollTop = top;
     if (window.scrollY !== 0) window.scrollTo(0, 0);
   } else {
@@ -116,6 +121,13 @@ function countEngineOverrides() {
   return Object.keys(S.userAnalysis).length + (S.lockedAnalysis.has("alpha_max") ? 1 : 0);
 }
 
+function syncEngineOverrideUI() {
+  const count = countEngineOverrides();
+  composer?.setEngineOverrideCount(count);
+  const dot = $("#controls-dot");
+  if (dot) dot.hidden = count === 0;
+}
+
 function recordUserAnalysis(partial) {
   const clean = sanitizeAnalysisPatch(partial);
   for (const [k, v] of Object.entries(clean)) {
@@ -123,7 +135,7 @@ function recordUserAnalysis(partial) {
     if (ENGINE_PREF_KEYS.has(k)) S.userAnalysis[k] = v;
   }
   saveEnginePrefs();
-  composer?.setEngineOverrideCount(countEngineOverrides());
+  syncEngineOverrideUI();
   return clean;
 }
 
@@ -140,7 +152,7 @@ function resetAnalysisDefaults() {
   }
   S.analysis = analysis;
   composer?.load(S.spec, S.analysis, S.preset);
-  composer?.setEngineOverrideCount(0);
+  syncEngineOverrideUI();
   configure({ analysis: S.analysis, keep_selection: true });
   toast("Engine settings reset to defaults");
 }
@@ -308,7 +320,7 @@ function saveOutgoingScroll() {
   if (_restoringNav) return;
   const prev = history.state && typeof history.state === "object" ? history.state : captureBrowserState();
   try {
-    history.replaceState({ ...prev, scrollTop: S.page === "visualizer" ? 0 : readDocScroll(S.page) }, "", location.href);
+    history.replaceState({ ...prev, scrollTop: readDocScroll(S.page) }, "", location.href);
   } catch { /* ignore */ }
 }
 
@@ -347,7 +359,7 @@ async function boot() {
   S.userAnalysis = loadSavedEnginePrefs(schema.analysis);
   initPopovers();
   hero = new Hero($("#hero"), { onSelect: (s) => select(snapSel(s)) });
-  chan = new Channelizer($("#wf"), { onPair: (s) => select(snapSel(s, true)), hint: $("#wf-hint") });
+  chan = new Channelizer($("#wf"), { onPair: (s) => select(snapSel(s, true)), hint: $("#wf-hint"), cancelBtn: $("#wf-cancel") });
   cdp = new CycleProfile($("#cdp"), { onPick: ({ alpha, conj, f }) => select({ alpha, conj, f: f != null ? f : peakF(alpha, conj) }) });
   side = new SidePanel($("#side2"));
   probe = new Probe($("#probe"));
@@ -364,6 +376,7 @@ async function boot() {
         applyPageDom("visualizer");
         S.docSection = null;
         loadPreset(p, send_);
+        if (send_) writeDocScroll("visualizer", 0);
       } finally {
         _restoringNav = false;
       }
@@ -385,7 +398,7 @@ async function boot() {
       if (S.expanded && S.expanded !== "side2") setExpanded(null);
       side.tab = t; S.view.tab = t;
       syncSeg('#side2 .seg[data-key="tab"]', t);
-      $('#side2 .seg[data-key="sliceq"]').style.visibility = t === "slice" ? "visible" : "hidden";
+      $('#side2 .seg[data-key="sliceq"]').hidden = t !== "slice";
       syncNavState();
     },
     setSplit: (v) => { setPage("visualizer"); setSplit(v); },
@@ -400,6 +413,12 @@ async function boot() {
     setColormap,
     setTheme,
     toggleSidebar: () => { setPage("visualizer"); toggleSidebar(); },
+    closeDrawer: () => setDrawer(false),
+    showTelemetry: () => {
+      const btn = $("#stats");
+      const anchor = btn && btn.offsetParent !== null ? btn : null;
+      showTelemetryPopover(anchor, S.snap?.meta, S.liveMeta);
+    },
     setAnalysis: (a) => {
       setPage("visualizer");
       pushHistory();
@@ -409,7 +428,7 @@ async function boot() {
       if (dropSel) S.sel = null;
       configure({ analysis: clean, keep_selection: !dropSel });
       composer.load(S.spec, S.analysis, S.preset);
-      composer.setEngineOverrideCount(countEngineOverrides());
+      syncEngineOverrideUI();
     },
     resetAnalysisDefaults,
     hasCustomEngine: () => countEngineOverrides() > 0,
@@ -466,6 +485,7 @@ async function boot() {
       if (play && !S.playing) S.wantPlayAfterSnap = true;
       if (p) loadPreset(p, true, conj != null ? !!conj : undefined);
       else if (conj != null) setKind(!!conj);
+      writeDocScroll("visualizer", 0);
     } finally {
       _restoringNav = false;
     }
@@ -519,6 +539,47 @@ async function boot() {
     onUndo: undo,
     onRedo: redo,
     onCollapse: toggleSidebar,
+    onToggleSheetSize: toggleDrawerTall,
+    onSetSheetTall: (wantTall) => {
+      if (!S.drawerOpen) return;
+      if (wantTall) {
+        S.drawerTall = true;
+        $("#body").classList.add("drawer-tall");
+      } else if (S.drawerTall) {
+        S.drawerTall = false;
+        $("#body").classList.remove("drawer-tall");
+      } else {
+        setDrawer(false);
+      }
+    },
+  });
+
+  const syncSheetVV = () => {
+    const vh = window.visualViewport?.height || window.innerHeight;
+    document.documentElement.style.setProperty("--sheet-vh", `${Math.round(vh)}px`);
+  };
+  syncSheetVV();
+  window.visualViewport?.addEventListener("resize", syncSheetVV);
+
+  const topbarEl = document.querySelector(".topbar");
+  if (topbarEl) {
+    const syncTopbarH = () => {
+      const h = Math.round(topbarEl.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+    };
+    syncTopbarH();
+    observeSize(topbarEl, syncTopbarH);
+  }
+
+  const syncComposerInert = () => {
+    const comp = $("#composer");
+    if (comp) comp.inert = mqMobile.matches && !S.drawerOpen;
+  };
+  syncComposerInert();
+  mqMobile.addEventListener?.("change", () => {
+    if (!mqMobile.matches && S.drawerOpen) setDrawer(false);
+    $("#body").classList.toggle("collapsed", !mqMobile.matches && !S.sidebarOpen);
+    syncComposerInert();
   });
 
   wireTools(api);
@@ -746,7 +807,7 @@ function restoreState(st) {
   S.sel = null;
   S.autoSwitchKind = true;
   composer.load(S.spec, S.analysis, S.preset);
-  composer.setEngineOverrideCount(countEngineOverrides());
+  syncEngineOverrideUI();
   updateSceneTrigger();
   configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
   syncHistoryButtons();
@@ -940,9 +1001,10 @@ function importSceneJson(spec, analysis) {
       for (const k of Object.keys(cleanAn)) S.lockedAnalysis.add(k);
     }
     composer.load(S.spec, S.analysis, null);
-    composer.setEngineOverrideCount(countEngineOverrides());
+    syncEngineOverrideUI();
     updateSceneTrigger("Imported scene", "JSON");
     configure({ spec: S.spec, analysis: S.analysis, keep_selection: false });
+    writeDocScroll("visualizer", 0);
   } finally {
     _restoringNav = false;
   }
@@ -1007,6 +1069,7 @@ function setKind(conj) {
 function setSplit(v) {
   const val = Math.max(0, Math.min(1, +v));
   hero.split = val;
+  hero._syncTouchAction?.();
   const wipe = $("#wipe");
   wipe.value = val;
   wipe.style.setProperty("--p", `${val * 100}%`);
@@ -1025,17 +1088,30 @@ function setLayout(layout) {
 }
 
 function setExpanded(panelId) {
-  S.expanded = panelId === S.expanded ? null : panelId;
+  const prev = S.expanded;
+  const next = panelId === S.expanded ? null : panelId;
+  if (mqMobile.matches && !prev && next) S._preExpandScrollY = window.scrollY;
+  S.expanded = next;
   const stage = $("#stage");
   stage.classList.toggle("has-expanded", !!S.expanded);
   $$(".panel").forEach((p) => p.classList.toggle("expanded", p.id === S.expanded));
+  if (mqMobile.matches) {
+    if (next) {
+      requestAnimationFrame(() => scrollContainerTo(null, document.getElementById(next), { smooth: false, offset: 8 }));
+    } else if (prev) {
+      requestAnimationFrame(() => window.scrollTo(0, S._preExpandScrollY || 0));
+    }
+  }
 }
 
 function applyPageDom(rawPage) {
   const page = normalizePage(rawPage) || "visualizer";
   closePopover();
   document.querySelectorAll(".float-menu").forEach((m) => m.remove());
-  if (page !== "visualizer" && S.playing) togglePlay();
+  if (page !== "visualizer") {
+    if (S.drawerOpen) setDrawer(false);
+    if (S.playing) togglePlay();
+  }
   S.page = page;
   $("#app").dataset.page = page;
   $("#body").hidden = page !== "visualizer";
@@ -1078,7 +1154,7 @@ function applyViewControls(v) {
     side.tab = v.tab;
     S.view.tab = v.tab;
     syncSeg('#side2 .seg[data-key="tab"]', v.tab);
-    $('#side2 .seg[data-key="sliceq"]').style.visibility = v.tab === "slice" ? "visible" : "hidden";
+    $('#side2 .seg[data-key="sliceq"]').hidden = v.tab !== "slice";
   }
   if (v.conj != null && v.conj !== S.view.conj) {
     S.view.conj = v.conj;
@@ -1108,7 +1184,7 @@ function restoreBrowserState(st) {
         side.hosLoading = true;
         S.pendingView = { conj: st.view?.conj ?? null, selection: st.sel || null };
         composer.load(S.spec, S.analysis, S.preset);
-        composer.setEngineOverrideCount(countEngineOverrides());
+        syncEngineOverrideUI();
         updateSceneTrigger();
         configure({ spec: S.spec, analysis: S.analysis, keep_selection: false, prefer_conj: st.view?.conj ?? undefined });
       } else {
@@ -1120,9 +1196,7 @@ function restoreBrowserState(st) {
     }
     const targetPage = normalizePage(st.page) || "visualizer";
     applyPageDom(targetPage);
-    if (targetPage !== "visualizer") {
-      requestAnimationFrame(() => writeDocScroll(targetPage, st.scrollTop ?? 0));
-    }
+    requestAnimationFrame(() => writeDocScroll(targetPage, st.scrollTop ?? 0));
   } finally {
     _restoringNav = false;
   }
@@ -1177,6 +1251,7 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
       });
       S.docSection = null;
       applyPageDom("visualizer");
+      if (!initial) writeDocScroll("visualizer", 0);
     } else {
       S.docSection = segs[1] || null;
       applyPageDom(page);
@@ -1189,7 +1264,36 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
   }
 }
 
+function setDrawer(open) {
+  S.drawerOpen = Boolean(open);
+  if (!S.drawerOpen) {
+    S.drawerTall = false;
+    $("#body").classList.remove("drawer-tall");
+    document.querySelectorAll(".float-menu, .inline-picker").forEach((m) => m.remove());
+  }
+  $("#body").classList.toggle("drawer-open", S.drawerOpen);
+  const comp = $("#composer");
+  if (comp) comp.inert = mqMobile.matches && !S.drawerOpen;
+  const bd = $("#drawer-backdrop");
+  if (bd) bd.hidden = !S.drawerOpen;
+  const btn = $("#controls-toggle");
+  if (btn) {
+    btn.classList.toggle("on", S.drawerOpen);
+    btn.setAttribute("aria-expanded", S.drawerOpen ? "true" : "false");
+  }
+}
+
+function toggleDrawerTall() {
+  if (!S.drawerOpen) return;
+  S.drawerTall = !S.drawerTall;
+  $("#body").classList.toggle("drawer-tall", S.drawerTall);
+}
+
 function toggleSidebar() {
+  if (mqMobile.matches) {
+    setDrawer(!S.drawerOpen);
+    return;
+  }
   S.sidebarOpen = !S.sidebarOpen;
   $("#body").classList.toggle("collapsed", !S.sidebarOpen);
   $("#sidebar-toggle")?.classList.toggle("on", !S.sidebarOpen);
@@ -1292,6 +1396,7 @@ function wireTools(api) {
       else if (key === "sliceq") { S.view.sliceq = v; side.q = v; }
       else if (key === "mkind") { S.view.mkind = v === "1"; moments.setKind(v === "1"); }
       else if (key === "mshow") { S.view.mshow = v; moments.setMode(v); }
+      else if (key === "wfconj") { chan.setPairConj(v === "1"); }
       else if (key === "layout") setLayout(v);
     });
   }
@@ -1312,6 +1417,8 @@ function wireTools(api) {
   $("#back-to-inst").onclick = () => setPage("visualizer");
   $("#theme-cycle").onclick = cycleTheme;
   $("#sidebar-expand").onclick = toggleSidebar;
+  $("#controls-toggle").onclick = () => setDrawer(!S.drawerOpen);
+  $("#drawer-backdrop").addEventListener("click", () => setDrawer(false));
   for (const b of $$("#page-nav button")) {
     b.onclick = () => setPage(b.dataset.page);
   }
@@ -1342,6 +1449,7 @@ function wireTools(api) {
       const floats = document.querySelectorAll(".float-menu");
       if (floats.length) { floats.forEach((m) => m.remove()); return; }
       if ($("#popover")?.classList.contains("on")) { closePopover(); return; }
+      if (S.drawerOpen) { setDrawer(false); return; }
       if (S.page !== "visualizer") { setPage("visualizer"); return; }
       if (S.expanded) { setExpanded(null); return; }
       return;
@@ -1432,7 +1540,7 @@ function loadPreset(p, send_ = false, conjOverride = undefined) {
   syncSeg('#hero .seg[data-key="quantity"]', q);
   $("#hero-title").textContent = q === "C" ? "Spectral coherence" : "Spectral correlation";
   composer.load(S.spec, S.analysis, p);
-  composer.setEngineOverrideCount(countEngineOverrides());
+  syncEngineOverrideUI();
   updateSceneTrigger();
   brief.render(S, { busy: send_ });
   if (send_) configure({ spec: S.spec, analysis: S.analysis, keep_selection: false, prefer_conj: wantConj });

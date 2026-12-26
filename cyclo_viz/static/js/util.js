@@ -29,7 +29,8 @@ export function debounce(fn, ms) {
 
 // Canvas sized to its CSS box at true device-pixel resolution. Returns the 2D context (or null for GL).
 export function fitCanvas(canvas, ctxType = "2d") {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const maxDpr = ctxType === "gl" && window.matchMedia?.("(pointer: coarse)").matches ? 2 : 3;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   const r = canvas.getBoundingClientRect();
   const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -85,20 +86,30 @@ export function cmags(a) {
   return out;
 }
 
+export function isContainerScrollable(sc) {
+  if (!sc) return false;
+  const oy = getComputedStyle(sc).overflowY;
+  return oy === "auto" || oy === "scroll" || oy === "overlay";
+}
+
 // Scroll a doc container (or window on narrow screens) to a target element without ever
 // scrolling the outer desktop document/topbar via Element.scrollIntoView().
 export function scrollContainerTo(sc, target, { smooth = true, offset = 18 } = {}) {
   if (!target) return 0;
-  const scCanScroll = sc && sc.scrollHeight > sc.clientHeight + 1 && getComputedStyle(sc).overflowY !== "visible";
   const behavior = smooth ? "smooth" : "auto";
-  if (scCanScroll) {
+  if (isContainerScrollable(sc)) {
     const top = Math.max(0, sc.scrollTop + target.getBoundingClientRect().top - sc.getBoundingClientRect().top - offset);
     sc.scrollTo({ top, behavior });
     if (window.scrollY !== 0) window.scrollTo(0, 0);
     return top;
   }
   const barH = document.querySelector(".topbar")?.getBoundingClientRect().height || 52;
-  const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - barH - 14);
+  const toc = sc?.querySelector(".doc-toc");
+  const tocList = toc?.querySelector(".doc-toc-list");
+  const tocStickyH = toc && tocList && getComputedStyle(toc).position === "sticky" && getComputedStyle(tocList).flexDirection === "row"
+    ? toc.getBoundingClientRect().height
+    : 0;
+  const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - barH - tocStickyH - offset);
   window.scrollTo({ top, behavior });
   return top;
 }
@@ -109,4 +120,55 @@ export function scrollIntoList(list, item, pad = 6) {
   const ir = item.getBoundingClientRect();
   if (ir.top < lr.top + pad) list.scrollTop -= (lr.top + pad) - ir.top;
   else if (ir.bottom > lr.bottom - pad) list.scrollTop += ir.bottom - (lr.bottom - pad);
+}
+
+// Center an active horizontal TOC pill inside its scrollable nav rail (never scrolls the viewport).
+export function centerTocChip(link) {
+  const nav = link?.closest(".doc-toc-list");
+  if (!nav || nav.scrollWidth <= nav.clientWidth + 2) return;
+  const targetLeft = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
+  nav.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+}
+
+// Responsive IntersectionObserver + bottom-of-scroll spy that works for both desktop container
+// scrolling (.doc-page) and tablet/mobile window scrolling (and rebuilds on rotation/resize).
+export function bindDocScrollSpy(root, getNodes, setActive) {
+  let io = null;
+  let nodes = [];
+  const mq = window.matchMedia("(max-width: 1180px)");
+
+  const rebuild = () => {
+    io?.disconnect();
+    nodes = getNodes().filter(Boolean);
+    if (!nodes.length) return;
+    const useContainer = isContainerScrollable(root);
+    io = new IntersectionObserver((entries) => {
+      if (root.hidden) return;
+      const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (vis[0]) setActive(vis[0].target.id);
+    }, { root: useContainer ? root : null, rootMargin: useContainer ? "-12% 0px -70% 0px" : "-18% 0px -65% 0px", threshold: 0 });
+    for (const n of nodes) io.observe(n);
+  };
+
+  const onScroll = () => {
+    if (root.hidden || !nodes.length) return;
+    if (isContainerScrollable(root)) {
+      if (root.scrollTop < 40) { setActive(nodes[0].id); return; }
+      if (root.scrollHeight > root.clientHeight + 2 && root.scrollTop + root.clientHeight >= root.scrollHeight - 24) {
+        setActive(nodes[nodes.length - 1].id);
+      }
+    } else {
+      if (window.scrollY < 40) { setActive(nodes[0].id); return; }
+      const docH = document.documentElement.scrollHeight;
+      if (docH > window.innerHeight + 2 && window.scrollY + window.innerHeight >= docH - 28) {
+        setActive(nodes[nodes.length - 1].id);
+      }
+    }
+  };
+
+  root.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("scroll", onScroll, { passive: true });
+  mq.addEventListener?.("change", rebuild);
+  rebuild();
+  return { refresh: rebuild };
 }

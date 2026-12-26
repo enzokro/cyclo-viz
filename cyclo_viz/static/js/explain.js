@@ -1,5 +1,5 @@
 // Equations, accessible "i" popovers for every panel, timing telemetry inspector, and the Primer.
-import { $, el, scrollContainerTo } from "./util.js";
+import { $, bindDocScrollSpy, centerTocChip, el, scrollContainerTo } from "./util.js";
 
 export function tex(src, node, display = false) {
   if (window.katex) {
@@ -16,9 +16,9 @@ const INFO = {
     body: [
       "Each point (f, α) measures whether spectral components at <em>f + α/2</em> and <em>f − α/2</em> are correlated. Stationary signals are non-zero only at α = 0 (the PSD); cyclostationary signals concentrate along discrete cycle frequencies α.",
       "Coherence |C| normalises correlation to [0, 1]; |S| is its unnormalised level (dB). Conjugate pairs correlate X(f + α/2) with X(α/2 − f) and vanish unless E{a²} ≠ 0 (BPSK, ASK, MSK, GMSK, AM) or I/Q imbalance is present.",
-      "Use the <em>est / th</em> wipe to compare against exact theory. Drag to orbit, scroll to zoom, double-click to reset, click any peak to link views.",
+      "Use the <em>est / th</em> wipe to compare against exact theory. Drag to orbit, scroll or pinch to zoom, double-click or tap Reset to recenter, click or tap any peak to link views.",
     ],
-    eq: String.raw`C^{\alpha}(f)=\frac{S^{\alpha}(f)}{\sqrt{S^{0}(f{+}\frac{\alpha}{2})\,S^{0}(\pm(f{-}\frac{\alpha}{2}))}},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)\,e^{-i2\pi f\tau}\,d\tau`,
+    eq: String.raw`\begin{gathered}C^{\alpha}(f)=\frac{S^{\alpha}(f)}{\sqrt{S^{0}(f{+}\frac{\alpha}{2})\,S^{0}(\pm(f{-}\frac{\alpha}{2}))}}\\[5pt]S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)\,e^{-i2\pi f\tau}\,d\tau\end{gathered}`,
     how: "FAM (Roberts, Brown & Loomis 1991) or Fast-SC (Antoni et al. 2017), full-record smooth_len, 2× padded in α, equalised by R_w(δ). Theory sums discrete-time aliases explicitly.",
   },
   cdp: {
@@ -36,7 +36,7 @@ const INFO = {
       "One cycle frequency α plotted across spectral frequency f. Shift the signal by −α/2 and +α/2 so both components land on f, then take their Welch cross-spectrum.",
       "The shaded band is ±2σ Welch standard error (including Isserlis' improper pairing |S<sub>c</sub>(2f)|²). For bandlimited PSK, non-conjugate features live solely in the roll-off overlap.",
     ],
-    eq: String.raw`S_{x^{(*)}}^{\alpha}(f)=S_{uv}(f),\quad u(t)=x(t)e^{-i\pi\alpha t},\ v(t)=x^{(*)}(t)e^{+i\pi\alpha t}`,
+    eq: String.raw`\begin{gathered}S_{x^{(*)}}^{\alpha}(f)=S_{uv}(f)\\[4pt]u(t)=x(t)e^{-i\pi\alpha t},\quad v(t)=x^{(*)}(t)e^{+i\pi\alpha t}\end{gathered}`,
     how: "Time-smoothed cyclic periodogram (`scf_slice(..., err=True)`); v uses x(t) for S_x^α and x*(t) for conjugate S_{x*}^α.",
   },
   hos: {
@@ -52,7 +52,7 @@ const INFO = {
     title: "Channelizer",
     body: [
       "An STFT filter bank. Each waterfall column tracks one channel's power over time; the PSD above is its time average.",
-      "Click any two sub-bands to correlate them directly (hold ⌥ / Alt on the second click for conjugate pairing). The arc connects the selected pair; its span is α.",
+      "Click or tap any two sub-bands to correlate them directly (hold ⌥ / Alt on desktop, or switch the NC / Conj toggle on touch). The arc connects the selected pair; its span is α.",
     ],
     eq: String.raw`X(t,f)=\sum_n w(n-t)\,x(n)\,e^{-i2\pi f n}`,
     how: "256-point Hann STFT ring buffer; 512-point Welch PSD with exact theory dashed and first-order lines marked.",
@@ -72,7 +72,7 @@ const INFO = {
       "In time, the autocorrelation R(t, τ) = E{x(t + τ/2) x*(t − τ/2)} oscillates periodically in t. Its Fourier coefficients R<sup>α</sup>(τ) form a Fourier pair with S<sup>α</sup>(f).",
       "Toggle harmonics below or press <em>synthesize</em> to build R(t, τ) term by term. The bottom trace shows instantaneous power R(t, 0) and first-order mean m(t).",
     ],
-    eq: String.raw`R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)\,e^{i2\pi\alpha t},\qquad m_x(t)=\sum_{\beta}M_x^{\beta}\,e^{i2\pi\beta t}`,
+    eq: String.raw`\begin{gathered}R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)\,e^{i2\pi\alpha t}\\[4pt]m_x(t)=\sum_{\beta}M_x^{\beta}\,e^{i2\pi\beta t}\end{gathered}`,
     how: "`cyclo.cyclic_autocorrelation` (snapshot) and `cyclo.CAFStream` (live NC + conjugate).",
   },
 };
@@ -81,19 +81,36 @@ let _activeAnchor = null;
 
 function positionPopover(pop, anchor) {
   _activeAnchor = anchor;
-  const r = anchor.getBoundingClientRect();
+  const bd = $("#popover-backdrop");
+  const isSheet = window.matchMedia?.("(max-width: 768px)").matches;
   pop.classList.add("on");
+  pop.classList.toggle("sheet", Boolean(isSheet));
   pop.setAttribute("aria-hidden", "false");
+  if (bd) bd.hidden = !isSheet;
+  if (isSheet) {
+    pop.style.left = "";
+    pop.style.top = "";
+    return;
+  }
   const w = pop.offsetWidth, h = pop.offsetHeight;
+  const barH = document.querySelector(".topbar")?.getBoundingClientRect().height || 52;
+  if (!anchor) {
+    pop.style.left = `${Math.max(12, Math.round((window.innerWidth - w) / 2))}px`;
+    pop.style.top = `${Math.round(barH + 12)}px`;
+    return;
+  }
+  const r = anchor.getBoundingClientRect();
   pop.style.left = `${Math.max(12, Math.min(window.innerWidth - w - 12, r.right - w))}px`;
-  pop.style.top = `${r.bottom + 8 + h > window.innerHeight ? Math.max(12, r.top - h - 8) : r.bottom + 8}px`;
+  pop.style.top = `${r.bottom + 8 + h > window.innerHeight ? Math.max(barH + 8, r.top - h - 8) : r.bottom + 8}px`;
 }
 
 export function closePopover() {
   const pop = $("#popover");
+  const bd = $("#popover-backdrop");
   _activeAnchor = null;
+  if (bd) bd.hidden = true;
   if (!pop) return;
-  pop.classList.remove("on");
+  pop.classList.remove("on", "sheet");
   pop.setAttribute("aria-hidden", "true");
 }
 
@@ -152,7 +169,12 @@ export function initPopovers() {
     tex(info.eq, eq, true);
     positionPopover(pop, b);
   });
-  window.addEventListener("resize", closePopover);
+  const bd = $("#popover-backdrop");
+  if (bd) bd.addEventListener("click", () => closePopover());
+  let lastW = window.innerWidth;
+  window.addEventListener("resize", () => {
+    if (window.innerWidth !== lastW) { lastW = window.innerWidth; closePopover(); }
+  });
 }
 
 const PRIMER = [
@@ -174,21 +196,21 @@ const PRIMER = [
     n: "03", id: "p-gardner", short: "Frequency-shift view",
     title: "Frequency-shift interpretation",
     body: "Shift one copy of x(t) down by α/2 and another up by α/2. The components originally at f + α/2 and f − α/2 now sit together at f, and their ordinary cross-spectrum is S<sub>x</sub><sup>α</sup>(f). Dividing by the geometric mean of the two PSDs gives the spectral coherence C<sub>x</sub><sup>α</sup>(f), bounded in magnitude by 1.",
-    eq: String.raw`u=x\,e^{-i\pi\alpha t},\;v=x\,e^{+i\pi\alpha t}:\quad S_x^{\alpha}(f)=S_{uv}(f),\quad C_x^{\alpha}(f)=\frac{S_x^{\alpha}(f)}{\sqrt{S_x^{0}(f+\frac{\alpha}{2})S_x^{0}(f-\frac{\alpha}{2})}}`,
+    eq: String.raw`\begin{gathered}u=x\,e^{-i\pi\alpha t},\;v=x\,e^{+i\pi\alpha t}:\quad S_x^{\alpha}(f)=S_{uv}(f)\\[5pt]C_x^{\alpha}(f)=\frac{S_x^{\alpha}(f)}{\sqrt{S_x^{0}(f+\frac{\alpha}{2})S_x^{0}(f-\frac{\alpha}{2})}}\end{gathered}`,
     try: { preset: "rolloff", label: "Excess bandwidth" },
   },
   {
     n: "04", id: "p-moments", short: "Time-varying moments",
     title: "Periodic moments in the time domain",
     body: "For a cyclostationary signal, both the mean m<sub>x</sub>(t) and the autocorrelation R<sub>x</sub>(t, τ) are periodic (or almost periodic) in t. Their Fourier series coefficients are the cyclic mean M<sub>x</sub><sup>β</sup> and cyclic autocorrelation R<sub>x</sub><sup>α</sup>(τ), and R<sub>x</sub><sup>α</sup>(τ) transforms over τ into S<sub>x</sub><sup>α</sup>(f).",
-    eq: String.raw`m_x(t)=\sum_{\beta}M_x^{\beta}e^{i2\pi\beta t},\qquad R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)e^{i2\pi\alpha t},\qquad S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)e^{-i2\pi f\tau}d\tau`,
+    eq: String.raw`\begin{gathered}m_x(t)=\sum_{\beta}M_x^{\beta}e^{i2\pi\beta t},\qquad R_x(t,\tau)=\sum_{\alpha}R_x^{\alpha}(\tau)e^{i2\pi\alpha t}\\[4pt]S_x^{\alpha}(f)=\int R_x^{\alpha}(\tau)e^{-i2\pi f\tau}d\tau\end{gathered}`,
     try: { preset: "rect", layout: "time", label: "Rectangular pulses (Time)" },
   },
   {
     n: "05", id: "p-conjugate", short: "Conjugate features",
     title: "Conjugate spectral correlation",
     body: "Correlating X(f + α/2) with X(α/2 − f) without conjugating the second factor measures the conjugate spectral correlation. Circular constellations (E{a²} = 0, such as QPSK and QAM) produce none; improper signals (BPSK, ASK, AM, MSK, GMSK) and receivers with I/Q imbalance produce features near 2f₀ + k/T₀ (or k/T₀ for baseband image leakage).",
-    eq: String.raw`S_{x^{*}}^{\alpha}(f)=\lim\,\Delta f\,\big\langle X(t,f+\tfrac{\alpha}{2})\,X(t,\tfrac{\alpha}{2}-f)\big\rangle,\qquad \alpha\approx 2f_0+k/T_0`,
+    eq: String.raw`\begin{gathered}S_{x^{*}}^{\alpha}(f)=\lim\,\Delta f\,\big\langle X(t,f+\tfrac{\alpha}{2})\,X(t,\tfrac{\alpha}{2}-f)\big\rangle\\[4pt]\alpha\approx 2f_0+k/T_0\end{gathered}`,
     try: { preset: "bpsk", conj: true, label: "Conjugate BPSK" },
     try2: { preset: "iq", conj: true, label: "I/Q imbalance" },
   },
@@ -224,14 +246,14 @@ const PRIMER = [
     n: "10", id: "p-warp", short: "Shaking clock",
     title: "A shaking clock",
     body: "A vibrating receiver warps time periodically — a linear, periodically time-varying channel. The signal remains cyclostationary, and by Jacobi–Anger every cycle frequency grows Bessel sidebands, just like FM.",
-    eq: String.raw`x\big(t+\varepsilon\sin\tfrac{2\pi t}{P}\big):\quad \alpha\;\to\;\alpha+\tfrac{n}{P},\qquad\text{weight}\;\approx J_n(2\pi\alpha\varepsilon)`,
+    eq: String.raw`\begin{gathered}x\big(t+\varepsilon\sin\tfrac{2\pi t}{P}\big):\quad \alpha\;\to\;\alpha+\tfrac{n}{P}\\[4pt]\text{weight}\;\approx J_n(2\pi\alpha\varepsilon)\end{gathered}`,
     try: { preset: "vibration", label: "Vibrating platform" },
   },
   {
     n: "11", id: "p-phasenoise", short: "Wandering clock",
     title: "A wandering clock",
     body: "Oscillator phase noise is a random walk φ(t). Non-conjugate lag products see only the phase <em>difference</em> over τ, so their features survive, blurred by a Lorentzian. Conjugate products keep the phase itself, which wanders without bound and averages to zero in infinite time.",
-    eq: String.raw`\mathbb{E}\{e^{i[\varphi(t+\tau/2)-\varphi(t-\tau/2)]}\}=e^{-\pi\beta|\tau|}\;\Rightarrow\;S_y^{\alpha}=L_\beta\otimes S_x^{\alpha},\qquad S_{y^{*}}^{\alpha}=0`,
+    eq: String.raw`\begin{gathered}\mathbb{E}\{e^{i[\varphi(t+\tau/2)-\varphi(t-\tau/2)]}\}=e^{-\pi\beta|\tau|}\\[4pt]S_y^{\alpha}=L_\beta\otimes S_x^{\alpha},\qquad S_{y^{*}}^{\alpha}=0\end{gathered}`,
     try: { preset: "phasenoise", label: "Phase noise" },
   },
 ];
@@ -329,22 +351,15 @@ export function initPrimerPage(root, { onLaunch, onJumpSection }) {
 
   root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
 
-  // Scroll-spy active chapter highlight
+  // Scroll-spy active chapter highlight (works across desktop container & mobile window scrolling)
   const setActive = (id) => {
-    for (const l of tocLinks) l.classList.toggle("on", l.dataset.target === id);
+    for (const l of tocLinks) {
+      const on = l.dataset.target === id;
+      l.classList.toggle("on", on);
+      if (on) centerTocChip(l);
+    }
   };
   setActive(PRIMER[0].id);
   const allSections = [...sections, root.querySelector("#p-refs")].filter(Boolean);
-  const io = new IntersectionObserver((entries) => {
-    const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-    if (vis[0]) setActive(vis[0].target.id);
-  }, { root, rootMargin: "-12% 0px -70% 0px", threshold: 0 });
-  for (const s of allSections) io.observe(s);
-  const onBottomCheck = () => {
-    if (root.hidden || !allSections.length) return;
-    if (root.scrollHeight > root.clientHeight + 2 && root.scrollTop + root.clientHeight >= root.scrollHeight - 24) {
-      setActive(allSections[allSections.length - 1].id);
-    }
-  };
-  root.addEventListener("scroll", onBottomCheck, { passive: true });
+  bindDocScrollSpy(root, () => allSections, setActive);
 }

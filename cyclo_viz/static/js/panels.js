@@ -11,17 +11,19 @@ export class CycleProfile {
   constructor(root, { onPick }) {
     this.canvas = root.querySelector("canvas");
     this.tip = root.querySelector(".tip");
-    this.ax = new Axes(this.canvas, { l: 38, r: 12, t: 12, b: 24 });
+    this.ax = new Axes(this.canvas, { l: 38, r: 12, t: 12, b: 28 });
     this.onPick = onPick;
     this.data = null;
     this.conj = false;
     this.sel = null;
     this.hover = null;
     this.canvas.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") return;
       const r = this.canvas.getBoundingClientRect();
       this.hover = [e.clientX - r.left, e.clientY - r.top];
     });
     this.canvas.addEventListener("pointerleave", () => { this.hover = null; this.tip.style.opacity = 0; });
+    this.canvas.addEventListener("pointercancel", () => { this.hover = null; this.tip.style.opacity = 0; });
     this.canvas.addEventListener("click", (e) => {
       const r = this.canvas.getBoundingClientRect(), px = e.clientX - r.left;
       if (!this.data || !this.ax.inside(px, e.clientY - r.top)) return;
@@ -29,12 +31,15 @@ export class CycleProfile {
       const conj = this.conj;
       const dets = conj ? this.data.dC : this.data.dN;
       const snap = dets.reduce((b, d) => (Math.abs(d.alpha - a) < Math.abs((b?.alpha ?? 1e9) - a) ? d : b), null);
-      const tol = 0.018 * (this.ax.x[1] - this.ax.x[0]);
+      const isCoarse = window.matchMedia?.("(pointer: coarse)").matches;
+      const span = this.ax.x[1] - this.ax.x[0];
+      const tol = isCoarse ? Math.max(0.055 * span, (22 / Math.max(100, this.ax.R.w)) * span) : 0.018 * span;
       if (snap && Math.abs(snap.alpha - a) < tol) {
         this.onPick({ alpha: snap.alpha, conj, f: snap.f });
       } else {
         this.onPick({ alpha: a, conj });
       }
+      if (isCoarse) { this.hover = null; this.tip.style.opacity = 0; }
     });
   }
 
@@ -142,7 +147,7 @@ export class SidePanel {
     this.canvas = root.querySelector("canvas");
     this.tip = root.querySelector(".tip");
     this.metaEl = root.querySelector("#side2-meta");
-    this.ax = new Axes(this.canvas, { l: 40, r: 12, t: 10, b: 24 });
+    this.ax = new Axes(this.canvas, { l: 40, r: 12, t: 10, b: 28 });
     this.tab = "slice";
     this.q = "C";
     this.slice = null;
@@ -150,12 +155,40 @@ export class SidePanel {
     this.hosLoading = false;
     this.fs = null;
     this.hover = null;
+    this._touchPinned = false;
     this._metaKey = "";
     this.canvas.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") return;
+      this._touchPinned = false;
       const r = this.canvas.getBoundingClientRect();
       this.hover = [e.clientX - r.left, e.clientY - r.top];
     });
-    this.canvas.addEventListener("pointerleave", () => { this.hover = null; this.tip.style.opacity = 0; });
+    this.canvas.addEventListener("pointerleave", () => { if (!this._touchPinned) { this.hover = null; this.tip.style.opacity = 0; } });
+    this.canvas.addEventListener("pointercancel", () => { this._touchPinned = false; this.hover = null; this.tip.style.opacity = 0; });
+    this.canvas.addEventListener("click", (e) => {
+      if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+      const r = this.canvas.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      if (this._touchPinned && this.hover && Math.hypot(this.hover[0] - px, this.hover[1] - py) < 22) {
+        this._touchPinned = false;
+        this.hover = null;
+        this.tip.style.opacity = 0;
+      } else if (this.ax.inside(px, py)) {
+        this._touchPinned = true;
+        this.hover = [px, py];
+      } else {
+        this._touchPinned = false;
+        this.hover = null;
+        this.tip.style.opacity = 0;
+      }
+    });
+    document.addEventListener("pointerdown", (e) => {
+      if (this._touchPinned && !root.contains(e.target)) {
+        this._touchPinned = false;
+        this.hover = null;
+        this.tip.style.opacity = 0;
+      }
+    });
   }
 
   _renderMeta() {
@@ -313,7 +346,22 @@ export class SidePanel {
       const msg = this.hosLoading
         ? "Estimating carrier, symbol rate & higher-order cumulants…"
         : "No single-carrier blind fingerprint (stationary, OFDM, or non-PAM).";
-      ctx.fillText(msg, ax.W / 2, ax.H / 2);
+      const maxW = Math.max(120, ax.W - 28);
+      if (ctx.measureText(msg).width <= maxW) {
+        ctx.fillText(msg, ax.W / 2, ax.H / 2);
+      } else {
+        const words = msg.split(" ");
+        const lines = [];
+        let cur = "";
+        for (const w of words) {
+          const test = cur ? `${cur} ${w}` : w;
+          if (cur && ctx.measureText(test).width > maxW) { lines.push(cur); cur = w; }
+          else cur = test;
+        }
+        if (cur) lines.push(cur);
+        const lh = 17, y0 = ax.H / 2 - ((lines.length - 1) * lh) / 2;
+        lines.forEach((ln, i) => ctx.fillText(ln, ax.W / 2, y0 + i * lh));
+      }
       return;
     }
     const rows = h.rows.filter((r) => r.k === 0);
@@ -494,6 +542,8 @@ export class Probe {
 }
 
 function placeTip(tip, px, py, W, H) {
+  tip.style.left = "0px";
+  tip.style.top = "0px";
   const tw = tip.offsetWidth || 180, th = tip.offsetHeight || 48;
   const x = px + 12 + tw > W - 6 ? Math.max(6, px - tw - 12) : Math.max(6, px + 12);
   const y = py - th - 8 < 6 ? Math.min(H - th - 6, py + 12) : Math.max(6, py - th - 8);

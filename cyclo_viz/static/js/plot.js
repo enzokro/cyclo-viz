@@ -32,7 +32,7 @@ export class Axes {
     const ctx = this.ctx, R = this.R;
     ctx.font = `500 11px ${MONO}`;
     ctx.lineWidth = 1;
-    xt = xt || ticks(this.x[0], this.x[1], Math.max(3, Math.round(R.w / 70)));
+    xt = xt || ticks(this.x[0], this.x[1], Math.max(3, Math.round(R.w / 76)));
     yt = yt || ticks(this.y[0], this.y[1], Math.max(2, Math.round(R.h / 34)));
     if (grid) {
       ctx.strokeStyle = T.grid;
@@ -45,10 +45,15 @@ export class Axes {
     ctx.beginPath(); ctx.moveTo(R.x + 0.5, R.y); ctx.lineTo(R.x + 0.5, R.y + R.h); ctx.lineTo(R.x + R.w, R.y + R.h + 0.5); ctx.stroke();
     ctx.fillStyle = T.ink2;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    for (const v of xt) ctx.fillText(xfmt(v), Math.round(this.X(v)), Math.round(R.y + R.h + 5));
+    for (const v of xt) {
+      const txt = xfmt(v);
+      const hw = ctx.measureText(txt).width / 2 + 2;
+      const x = Math.max(hw, Math.min(this.W - hw, Math.round(this.X(v))));
+      ctx.fillText(txt, x, Math.round(R.y + R.h + 4));
+    }
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
     for (const v of yt) ctx.fillText(yfmt(v), Math.round(R.x - 6), Math.round(this.Y(v)));
-    if (xlabel) { ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillStyle = T.ink; ctx.fillText(xlabel, Math.round(R.x + R.w), Math.round(R.y + R.h + 15)); }
+    if (xlabel) { ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillStyle = T.ink; ctx.fillText(xlabel, Math.round(R.x + R.w), Math.round(this.H - 1)); }
     if (ylabel) { ctx.save(); ctx.translate(11, Math.round(R.y + R.h / 2)); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = T.ink; ctx.fillText(ylabel, 0, 0); ctx.restore(); }
   }
 

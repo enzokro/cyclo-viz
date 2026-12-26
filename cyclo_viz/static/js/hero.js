@@ -33,6 +33,7 @@ precision highp float;
 in vec3 v_p; in vec3 v_n; in float v_v; in vec2 v_uv;
 uniform sampler2D u_lut;
 uniform vec3 u_eye, u_bg, u_grid, u_splitCol;
+uniform vec2 u_fog;
 uniform float u_split, u_fstep, u_astep, u_alo, u_ahi, u_light;
 out vec4 o;
 float gridline(float x, float step) {
@@ -71,7 +72,7 @@ void main() {
     float dl = abs(v_uv.x - u_split) / fwidth(v_uv.x);
     col = mix(col, u_splitCol, (1.0 - smoothstep(0.0, 1.6, dl)) * 0.9);
   }
-  float fog = smoothstep(2.7, 7.2, length(u_eye - v_p));
+  float fog = smoothstep(u_fog.x, u_fog.y, length(u_eye - v_p));
   o = vec4(mix(col, u_bg, fog * 0.72), 1.0);
 }`;
 
@@ -186,12 +187,17 @@ export class Hero {
     upload(this.gl, this.texEst, v.cols, v.rows, this.disp);
     if (v.th) upload(this.gl, this.texTh, v.thCols, v.thRows, v.th);
     else upload(this.gl, this.texTh, 2, 2, new Float32Array(4));
+    this._syncTouchAction();
   }
 
   setFeatures(theoryFeats, detections) { this.feats = theoryFeats || []; this.dets = detections || []; this._ver = (this._ver || 0) + 1; }
   setSelection(sel) { this.sel = sel; }
-  setMode(m) { this.mode = m; this.hover = null; this.tip.style.opacity = 0; this.lastTouch = performance.now(); }
+  setMode(m) { this.mode = m; this.hover = null; this.tip.style.opacity = 0; this._syncTouchAction(); this.lastTouch = performance.now(); }
   clearHover() { this.hover = null; this.tip.style.opacity = 0; }
+  _syncTouchAction() {
+    if (!this.ovl) return;
+    this.ovl.style.touchAction = this.mode === "3d" ? "none" : "pan-y";
+  }
 
   // ---------------------------------------------------------------- geometry helpers
   _alphaOf(uvy) { const v = this.view; return v.lo + uvy * (v.hi - v.lo); }
@@ -214,16 +220,19 @@ export class Hero {
 
   _matrices(w, h) {
     const c = this.cam;
-    const eye = [c.dist * Math.cos(c.pitch) * Math.sin(c.yaw), c.dist * Math.sin(c.pitch), c.dist * Math.cos(c.pitch) * Math.cos(c.yaw)];
+    const aspect = Math.max(0.55, w / Math.max(1, h));
+    const effDist = c.dist * (aspect < 1.65 ? Math.min(2.45, 1.68 / aspect) : 1);
+    const eye = [effDist * Math.cos(c.pitch) * Math.sin(c.yaw), effDist * Math.sin(c.pitch), effDist * Math.cos(c.pitch) * Math.cos(c.yaw)];
     const at = [0, 0.1, 0.05];
-    const proj = mat4.perspective(0.62, w / h, 0.05, 30);
+    const proj = mat4.perspective(0.62, aspect, 0.05, 36);
     const viewM = mat4.lookAt([eye[0] + at[0], eye[1] + at[1], eye[2] + at[2]], at, [0, 1, 0]);
-    return { mvp: mat4.mul(proj, viewM), eye: [eye[0] + at[0], eye[1] + at[1], eye[2] + at[2]] };
+    return { mvp: mat4.mul(proj, viewM), eye: [eye[0] + at[0], eye[1] + at[1], eye[2] + at[2]], effDist };
   }
 
   _mapRect() {
     const r = this.ovl.getBoundingClientRect();
-    return { x: MARGIN.l, y: MARGIN.t, w: r.width - MARGIN.l - MARGIN.r - 30, h: r.height - MARGIN.t - MARGIN.b };
+    const left = this.view && (Math.abs(this.view.hi) < 0.1 || this.view.conj) ? 54 : MARGIN.l;
+    return { x: left, y: MARGIN.t, w: Math.max(40, r.width - left - 54), h: Math.max(40, r.height - MARGIN.t - MARGIN.b) };
   }
 
   // screen (css px) → {f, alpha, uvx, uvy} or null
@@ -266,18 +275,70 @@ export class Hero {
   // ---------------------------------------------------------------- input
   _input() {
     const c = this.ovl;
+    this._syncTouchAction();
+    const ptrs = new Map();
     let drag = null;
+    let pinch = null;
+    let hadPinch = false;
+
+    const ptrDist = () => {
+      const [a, b] = [...ptrs.values()];
+      return Math.hypot(b.x - a.x, b.y - a.y);
+    };
+
+    const endPtr = (e, allowClick) => {
+      const wasDrag = drag && drag.id === e.pointerId;
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) pinch = null;
+      if (wasDrag) {
+        if (allowClick && !drag.moved && !drag.split && !hadPinch) {
+          const r = c.getBoundingClientRect();
+          const p = this.pick(e.clientX - r.left, e.clientY - r.top);
+          if (p) this.onSelect({ f: p.f, alpha: p.alpha, conj: this.view.conj });
+        }
+        drag = null;
+      }
+      if (ptrs.size === 1 && this.mode === "3d") {
+        const [[remId, rem]] = [...ptrs.entries()];
+        drag = { id: remId, isTouch: e.pointerType === "touch", x: rem.x, y: rem.y, yaw: this.cam.yaw, pitch: this.cam.pitch, moved: true, split: false };
+      } else if (ptrs.size === 0) {
+        hadPinch = false;
+        if (e.pointerType === "touch") { this.hover = null; this.tip.style.opacity = 0; }
+      }
+    };
+
     c.addEventListener("pointerdown", (e) => {
-      c.setPointerCapture(e.pointerId);
-      drag = { x: e.clientX, y: e.clientY, yaw: this.cam.yaw, pitch: this.cam.pitch, moved: false,
-               split: this.mode === "map" && this._nearSplit(e) };
+      try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const isTouch = e.pointerType === "touch";
+      if (isTouch) { this.hover = null; this.tip.style.opacity = 0; }
+      if (ptrs.size === 2 && this.mode === "3d") {
+        pinch = { dist0: Math.max(10, ptrDist()), camDist0: this.cam.dist };
+        hadPinch = true;
+        drag = null;
+      } else if (ptrs.size === 1) {
+        hadPinch = false;
+        drag = {
+          id: e.pointerId, isTouch, x: e.clientX, y: e.clientY,
+          yaw: this.cam.yaw, pitch: this.cam.pitch, moved: false,
+          split: this.mode === "map" && this._nearSplit(e, isTouch ? 18 : 8),
+        };
+      }
       this.lastTouch = performance.now();
     });
     c.addEventListener("pointermove", (e) => {
       const r = c.getBoundingClientRect();
-      if (drag) {
+      if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && ptrs.size === 2 && this.mode === "3d") {
+        const d = Math.max(10, ptrDist());
+        this.cam.dist = clamp(pinch.camDist0 * (pinch.dist0 / d), 1.6, 8);
+        this.lastTouch = performance.now();
+        return;
+      }
+      if (drag && drag.id === e.pointerId) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        if (Math.hypot(dx, dy) > 3) drag.moved = true;
+        const slop = drag.isTouch ? 9 : 3;
+        if (Math.hypot(dx, dy) > slop) drag.moved = true;
         if (drag.split) {
           const R = this._mapRect();
           this.split = clamp((e.clientX - r.left - R.x) / R.w, 0, 1);
@@ -287,19 +348,16 @@ export class Hero {
           this.cam.pitch = clamp(drag.pitch + dy * 0.005, 0.08, 1.45);
         }
         this.lastTouch = performance.now();
+        return;
       }
+      if (e.pointerType === "touch") return;
       this.hover = this.pick(e.clientX - r.left, e.clientY - r.top);
       this.hoverPx = [e.clientX - r.left, e.clientY - r.top];
-      c.style.cursor = this.mode === "map" && this._nearSplit(e) ? "ew-resize" : this.mode === "3d" ? (drag ? "grabbing" : "grab") : "crosshair";
+      c.style.cursor = this.mode === "map" && this._nearSplit(e, 8) ? "ew-resize" : this.mode === "3d" ? (drag ? "grabbing" : "grab") : "crosshair";
     });
-    c.addEventListener("pointerup", (e) => {
-      if (drag && !drag.moved && !drag.split) {
-        const r = c.getBoundingClientRect();
-        const p = this.pick(e.clientX - r.left, e.clientY - r.top);
-        if (p) this.onSelect({ f: p.f, alpha: p.alpha, conj: this.view.conj });
-      }
-      drag = null;
-    });
+    c.addEventListener("pointerup", (e) => endPtr(e, true));
+    c.addEventListener("pointercancel", (e) => endPtr(e, false));
+    c.addEventListener("lostpointercapture", (e) => endPtr(e, false));
     c.addEventListener("pointerleave", () => { this.hover = null; });
     c.addEventListener("wheel", (e) => {
       if (this.mode !== "3d") return;
@@ -310,10 +368,12 @@ export class Hero {
     c.addEventListener("dblclick", () => { this.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 }; });
   }
 
-  _nearSplit(e) {
+  _nearSplit(e, tol = 8) {
     if (this.split <= 0.001 || this.split >= 0.999 || !this.view?.th) return false;
     const r = this.ovl.getBoundingClientRect(), R = this._mapRect();
-    return Math.abs(e.clientX - r.left - (R.x + this.split * R.w)) < 7;
+    const py = e.clientY - r.top;
+    if (py < R.y - 6 || py > R.y + R.h + 6) return false;
+    return Math.abs(e.clientX - r.left - (R.x + this.split * R.w)) < tol;
   }
 
   // ---------------------------------------------------------------- drawing
@@ -365,7 +425,7 @@ export class Hero {
 
   _draw3d(ctx, r) {
     const gl = this.gl, v = this.view;
-    const { mvp, eye } = this._matrices(r.width, r.height);
+    const { mvp, eye, effDist } = this._matrices(r.width, r.height);
     gl.enable(gl.DEPTH_TEST);
     const p = this.progSurf;
     gl.useProgram(p.p);
@@ -376,6 +436,7 @@ export class Hero {
     gl.uniform3fv(p.u.u_bg, T.glBg);
     gl.uniform3fv(p.u.u_grid, T.glGrid);
     gl.uniform3fv(p.u.u_splitCol, hexVec3(T.theory));
+    gl.uniform2f(p.u.u_fog, Math.max(0.5, effDist - 0.3), effDist + 4.2);
     gl.uniform1f(p.u.u_light, T.isLight ? 1.0 : 0.0);
     const at = ticks(v.lo, v.hi, 6);
     gl.uniform1f(p.u.u_fstep, 0.1);
@@ -433,11 +494,16 @@ export class Hero {
     gl.disable(gl.BLEND);
 
     // axis labels
-    const proj = (x, y, z) => {
+    const projRaw = (x, y, z) => {
       const q = mat4.apply(mvp, [x, y, z]);
       if (q[3] <= 0) return null;
-      const px = (q[0] * 0.5 + 0.5) * r.width, py = (0.5 - q[1] * 0.5) * r.height;
-      return px < 22 || px > r.width - 22 || py < 12 || py > r.height - 12 ? null : [px, py];
+      return [(q[0] * 0.5 + 0.5) * r.width, (0.5 - q[1] * 0.5) * r.height];
+    };
+    const proj = (x, y, z) => {
+      const p2 = projRaw(x, y, z);
+      if (!p2) return null;
+      const [px, py] = p2;
+      return px < 22 || px > r.width - 22 || py < 12 || py > r.height - 12 ? null : p2;
     };
     ctx.font = `500 11px ${MONO}`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -446,22 +512,42 @@ export class Hero {
       if (s) haloText(ctx, f.toFixed(1), s[0], s[1], T.ink2);
     }
     const sF = proj(0, 0, 1.24);
-    if (sF) haloText(ctx, "f  (cycles/sample)", sF[0], sF[1], T.ink);
+    if (sF) {
+      const fLbl = "f  (cycles/sample)";
+      const fw = ctx.measureText(fLbl).width / 2 + 8;
+      haloText(ctx, fLbl, clamp(sF[0], fw, r.width - fw), Math.min(r.height - 10, sF[1]), T.ink);
+    }
+    let topAlphaY = Infinity;
     for (const a of ticks(v.lo, v.hi, 5)) {
       const s = proj(-1.1, 0, (0.5 - this._uvyOf(a)) * 2);
-      if (s) haloText(ctx, fmtTick(a), s[0], s[1], T.ink2);
+      if (s) {
+        if (s[1] < topAlphaY) topAlphaY = s[1];
+        haloText(ctx, fmtTick(a), s[0], s[1], T.ink2);
+      }
     }
-    const sA = proj(-1.12, 0, -1.2) || proj(-1.3, 0, 0);
+    const sA = projRaw(-1.12, 0, -1.16) || projRaw(-1.25, 0, 0);
     if (sA) {
-      const label = v.conj ? "α  (conjugate)" : "α  (cycle frequency)";
-      const w = ctx.measureText(label).width / 2 + 6;
-      haloText(ctx, label, Math.min(Math.max(sA[0], w), r.width - w), sA[1], v.conj ? T.conj : T.nc);
+      const label = v.conj
+        ? (r.width < 460 ? "α (conj)" : "α  (conjugate)")
+        : (r.width < 460 ? "α (cycle freq)" : "α  (cycle frequency)");
+      const hw = ctx.measureText(label).width / 2 + 8;
+      const ax = clamp(sA[0], hw, Math.max(hw, r.width - 66 - hw));
+      const desiredY = isFinite(topAlphaY) ? Math.min(sA[1] - 12, topAlphaY - 18) : sA[1];
+      const ay = clamp(desiredY, 46, r.height - 16);
+      haloText(ctx, label, ax, ay, v.conj ? T.conj : T.nc);
     }
     if (this.sel && this.sel.conj === v.conj) {
       const uy = this._uvyOf(this.sel.alpha), ux = this.sel.f + 0.5;
       if (uy >= 0 && uy <= 1) {
-        const s = proj((ux - 0.5) * 2, this.valueAt(ux, uy) * H + 0.26, (0.5 - uy) * 2);
-        if (s) { ctx.font = `600 11.5px ${MONO}`; haloText(ctx, `α ${fmtA(this.sel.alpha)}`, s[0], s[1] - 8, T.detect); }
+        const s = projRaw((ux - 0.5) * 2, this.valueAt(ux, uy) * H + 0.26, (0.5 - uy) * 2);
+        if (s && s[1] > -20 && s[1] < r.height + 20) {
+          ctx.font = `600 11.5px ${MONO}`;
+          const txt = `α ${fmtA(this.sel.alpha)}`;
+          const hw = ctx.measureText(txt).width / 2 + 6;
+          const tx = clamp(s[0], hw, Math.max(hw, r.width - 64 - hw));
+          const ty = clamp(s[1] - 8, 14, r.height - 14);
+          haloText(ctx, txt, tx, ty, T.detect);
+        }
       }
     }
   }
@@ -491,12 +577,17 @@ export class Hero {
     ctx.strokeRect(R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1);
     ctx.font = `10.5px ${MONO}`; ctx.fillStyle = T.ink3;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    for (const f of ticks(-0.5, 0.5, 8)) { ctx.fillText(f.toFixed(2).replace(/0$/, ""), X(f), R.y + R.h + 6); }
-    ctx.fillStyle = T.ink2; ctx.fillText("f", R.x + R.w - 6, R.y + R.h + 17);
+    const nFx = Math.max(4, Math.min(8, Math.round(R.w / 54)));
+    for (const f of ticks(-0.5, 0.5, nFx)) {
+      const txt = f.toFixed(2).replace(/0$/, "");
+      const hw = ctx.measureText(txt).width / 2 + 2;
+      ctx.fillText(txt, clamp(X(f), hw, r.width - hw), R.y + R.h + 5);
+    }
+    ctx.fillStyle = T.ink2; ctx.textBaseline = "bottom"; ctx.fillText("f", R.x + R.w - 6, r.height - 1);
     ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillStyle = T.ink3;
-    for (const a of ticks(v.lo, v.hi, 6)) ctx.fillText(fmtTick(a), R.x - 7, Y(a));
-    ctx.save(); ctx.translate(12, R.y + R.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
-    ctx.fillStyle = v.conj ? T.conj : T.nc; ctx.fillText(v.conj ? "α (conjugate)" : "α", 0, 0); ctx.restore();
+    for (const a of ticks(v.lo, v.hi, Math.max(4, Math.min(6, Math.round(R.h / 42))))) ctx.fillText(fmtTick(a), R.x - 6, Y(a));
+    ctx.save(); ctx.translate(10, R.y + R.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
+    ctx.fillStyle = v.conj ? T.conj : T.nc; ctx.fillText(v.conj ? "α (conj)" : "α", 0, 0); ctx.restore();
     // theory and detection ticks along the edges
     if (this.showTheory) for (const ft of this.feats) {
       if (ft.alpha < v.lo || ft.alpha > v.hi || ft.strength < 0.1) continue;
@@ -527,7 +618,7 @@ export class Hero {
 
   _colorbar(ctx, r) {
     const v = this.view;
-    const x = r.width - 16, y0 = this.mode === "map" ? MARGIN.t + 4 : 14, hgt = Math.min(120, r.height * 0.32);
+    const x = r.width - 13, y0 = this.mode === "map" ? MARGIN.t + 4 : 14, hgt = Math.min(120, r.height * 0.32);
     const g = ctx.createLinearGradient(0, y0 + hgt, 0, y0);
     for (let i = 0; i <= 16; i++) g.addColorStop(i / 16, lutCss(this.cmap, i / 16));
     ctx.fillStyle = g;

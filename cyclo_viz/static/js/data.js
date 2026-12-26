@@ -1,7 +1,7 @@
 // Signals and export page: discrete-time signal conventions, SigMF / binary downloads,
 // editable scene JSON & Python, benchmark scenes, and literature references.
 import { toPythonSnippet } from "./agent.js";
-import { el, scrollContainerTo } from "./util.js";
+import { bindDocScrollSpy, centerTocChip, el, scrollContainerTo } from "./util.js";
 
 const EXPORT_NS = [
   [16384, "16k"],
@@ -192,13 +192,13 @@ export class DataPage {
       this._presetsWrap,
     );
 
-    const fmtTable = el("table", { class: "errata-table" },
+    const fmtTable = el("table", { class: "errata-table data-fmt-tbl" },
       el("thead", {}, el("tr", {}, el("th", {}, "Extension"), el("th", {}, "Format"), el("th", {}, "Contents"))),
       el("tbody", {}, ...FORMAT_DOCS.map(([ext, std, desc]) =>
         el("tr", {},
-          el("td", { class: "col-id" }, el("span", { class: "id-badge" }, ext)),
-          el("td", {}, el("strong", {}, std)),
-          el("td", {}, desc),
+          el("td", { class: "col-id col-ext" }, el("span", { class: "id-badge" }, ext)),
+          el("td", { class: "col-fmt" }, el("strong", {}, std)),
+          el("td", { class: "col-desc" }, desc),
         ),
       )),
     );
@@ -251,19 +251,15 @@ export class DataPage {
     this._renderPresets();
 
     const nodes = [secModel, secPackage, secSpec, secPresets, secProv];
-    const setActive = (id) => { for (const l of this._tocLinks) l.classList.toggle("on", l.dataset.target === id); };
-    setActive(chapters[0][1]);
-    const io = new IntersectionObserver((entries) => {
-      const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-      if (vis[0]) setActive(vis[0].target.id);
-    }, { root: this.root, rootMargin: "-12% 0px -70% 0px", threshold: 0 });
-    for (const n of nodes) io.observe(n);
-    this.root.addEventListener("scroll", () => {
-      if (this.root.hidden || !nodes.length) return;
-      if (this.root.scrollHeight > this.root.clientHeight + 2 && this.root.scrollTop + this.root.clientHeight >= this.root.scrollHeight - 24) {
-        setActive(nodes[nodes.length - 1].id);
+    const setActive = (id) => {
+      for (const l of this._tocLinks) {
+        const on = l.dataset.target === id;
+        l.classList.toggle("on", on);
+        if (on) centerTocChip(l);
       }
-    }, { passive: true });
+    };
+    setActive(chapters[0][1]);
+    bindDocScrollSpy(this.root, () => nodes, setActive);
   }
 
   _renderPresets() {
@@ -275,9 +271,9 @@ export class DataPage {
       const nExp = mergedAn.n || 65536;
       const nLbl = fmtSamples(nExp);
       tbody.append(el("tr", {},
-        el("td", {}, el("strong", {}, p.title)),
-        el("td", { class: "col-id" }, el("span", { class: "id-badge" }, p.category || "Scene")),
-        el("td", {}, p.tagline || ""),
+        el("td", { class: "col-scene" }, el("strong", {}, p.title)),
+        el("td", { class: "col-id col-grp" }, el("span", { class: "id-badge" }, p.category || "Scene")),
+        el("td", { class: "col-sum" }, p.tagline || ""),
         el("td", { class: "data-row-acts" },
           el("button", { type: "button", class: "mini-pill primary", onclick: () => this.api.loadPreset(p, true) }, "Open →"),
           el("button", { type: "button", class: "mini-pill", title: `Download ${nLbl} SigMF bundle for ${p.title}`,
@@ -287,7 +283,7 @@ export class DataPage {
         ),
       ));
     }
-    const tbl = el("table", { class: "errata-table" },
+    const tbl = el("table", { class: "errata-table data-presets-tbl" },
       el("thead", {}, el("tr", {}, el("th", {}, "Scene"), el("th", {}, "Group"), el("th", {}, "Summary"), el("th", { class: "col-st" }, "Actions"))),
       tbody,
     );

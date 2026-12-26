@@ -2,7 +2,7 @@
 // resolution, perceptual colormap swatches, recordings, and reproducible Python/JSON export).
 import { lutCss } from "./gl.js";
 import { onThemeChange, T, THEME_LIST } from "./theme.js";
-import { el } from "./util.js";
+import { el, scrollIntoList } from "./util.js";
 
 const COLORMAPS = ["obsidian", "phosphor", "magma", "inferno", "viridis", "cividis"];
 
@@ -11,6 +11,7 @@ const SVG_CLOSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5
 const SVG_UNDO = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.5 2.8 7.5 6 10.5M3.2 7.5H10a3.2 3.2 0 1 1 0 6.4H8"/></svg>`;
 const SVG_REDO = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4.5 13.2 7.5 10 10.5M12.8 7.5H6a3.2 3.2 0 1 0 0 6.4h2"/></svg>`;
 const SVG_COLLAPSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6.2 2.5v11"/></svg>`;
+const SVG_RESIZE_SHEET = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.5 8 3.5l3 3M5 9.5 8 12.5l3-3"/></svg>`;
 
 function shortUnit(u) {
   if (!u) return "";
@@ -127,6 +128,8 @@ function control(p, value, { input, commit, accent = null }) {
   r.oninput = () => { dragged = true; const v = fromPos(+r.value); paint(); show(v); input(v); };
   r.onchange = () => { dragged = false; commit(fromPos(+r.value)); };
   r.addEventListener("pointerup", finishIfDragged);
+  r.addEventListener("pointercancel", finishIfDragged);
+  r.addEventListener("touchend", finishIfDragged, { passive: true });
   r.addEventListener("blur", finishIfDragged);
   r.addEventListener("keyup", (e) => { if (dragged && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End" || e.key === "PageUp" || e.key === "PageDown")) finishIfDragged(); });
   r.ondblclick = () => {
@@ -138,7 +141,7 @@ function control(p, value, { input, commit, accent = null }) {
   val.onclick = () => {
     if (val.querySelector("input")) return;
     const cur = fromPos(+r.value);
-    const box = el("input", { type: "text", class: "val-edit", value: `${cur}` });
+    const box = el("input", { type: "text", inputmode: lo < 0 ? "text" : "decimal", class: "val-edit", value: `${cur}` });
     val.replaceChildren(box); box.focus(); box.select();
     let settled = false;
     const done = (cancel = false) => {
@@ -162,11 +165,12 @@ function control(p, value, { input, commit, accent = null }) {
 }
 
 function closeFloatMenus() {
-  document.querySelectorAll(".float-menu").forEach((m) => m.remove());
+  document.querySelectorAll(".float-menu, .inline-picker").forEach((m) => m.remove());
+  document.querySelectorAll('.add[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
 }
 
 export class Composer {
-  constructor(root, schema, analysis, { onSpec, onAnalysis, onResetAnalysis, onOpenData, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse }) {
+  constructor(root, schema, analysis, { onSpec, onAnalysis, onResetAnalysis, onOpenData, onColormap, onTheme, onCopyPython, onCopyJson, onUndo, onRedo, onCollapse, onToggleSheetSize, onSetSheetTall }) {
     this.root = root;
     this.onResetAnalysis = onResetAnalysis;
     this.onOpenData = onOpenData;
@@ -177,6 +181,8 @@ export class Composer {
     this.onUndo = onUndo;
     this.onRedo = onRedo;
     this.onCollapse = onCollapse;
+    this.onToggleSheetSize = onToggleSheetSize;
+    this.onSetSheetTall = onSetSheetTall;
     this.recipes = Object.fromEntries(schema.sources.map((r) => [r.name, r]));
     this.ops = Object.fromEntries(schema.channel.map((r) => [r.name, r]));
     this.analysisParams = analysis;
@@ -189,8 +195,11 @@ export class Composer {
     this._canRedo = false;
     this.customEngineCount = 0;
     onThemeChange((th) => { this.themeId = th.id; this.render(); });
-    document.addEventListener("click", (e) => { if (!e.target.closest(".float-menu, .add")) closeFloatMenus(); });
-    window.addEventListener("resize", closeFloatMenus);
+    document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".float-menu, .inline-picker, .add")) closeFloatMenus(); });
+    let lastW = window.innerWidth;
+    window.addEventListener("resize", () => {
+      if (window.innerWidth !== lastW) { lastW = window.innerWidth; closeFloatMenus(); }
+    });
   }
 
   setEngineOverrideCount(n) {
@@ -246,10 +255,12 @@ export class Composer {
     uBtn.disabled = !this._canUndo;
     const rBtn = el("button", { type: "button", id: "redo-btn", class: "rail-btn", title: "Redo scene change (⇧⌘Z)", "aria-label": "Redo", html: SVG_REDO, onclick: () => this.onRedo?.() });
     rBtn.disabled = !this._canRedo;
-    const cBtn = el("button", { type: "button", id: "sidebar-toggle", class: "rail-btn", title: "Collapse controls rail ([)", "aria-label": "Collapse controls", html: SVG_COLLAPSE, onclick: () => this.onCollapse?.() });
+    const cBtn = el("button", { type: "button", id: "sidebar-toggle", class: "rail-btn rail-only", title: "Collapse controls rail ([)", "aria-label": "Collapse controls", html: SVG_COLLAPSE, onclick: () => this.onCollapse?.() });
+    const szBtn = el("button", { type: "button", class: "rail-btn sheet-size-btn", title: "Expand or shrink controls sheet", "aria-label": "Toggle sheet height", html: SVG_RESIZE_SHEET, onclick: () => this.onToggleSheetSize?.() });
+    const doneBtn = el("button", { type: "button", class: "rail-btn drawer-close-btn", title: "Close controls", "aria-label": "Close controls", html: SVG_CLOSE, onclick: () => this.onCollapse?.() });
     return el("div", { class: "comp-head" },
       el("div", { class: "comp-tabs" }, bSig, bEng),
-      el("div", { class: "comp-acts" }, uBtn, rBtn, cBtn),
+      el("div", { class: "comp-acts" }, uBtn, rBtn, cBtn, szBtn, doneBtn),
     );
   }
 
@@ -363,7 +374,7 @@ export class Composer {
       el("label", { class: "switch" }, ncb, el("span"))));
     noiseCard.append(control({ name: "noise_db", default: -10, label: "Noise power", kind: "float", lo: -40, hi: 10, step: 0.5, unit: "dB", doc: "Total power of circular white Gaussian noise (PSD level, fs = 1)." },
       s.noise_db ?? -10, { input: (v) => { s.noise_db = v; this.emit(true); }, commit: (v) => { s.noise_db = v; this.emit(false); }, accent: T.ink3 }));
-    const seed = el("input", { type: "number", value: s.seed ?? 0, "aria-label": "Realisation seed" });
+    const seed = el("input", { type: "number", inputmode: "numeric", value: s.seed ?? 0, "aria-label": "Realisation seed" });
     seed.onchange = () => { s.seed = parseInt(seed.value, 10) || 0; this.emit(false); };
     const dice = el("button", { type: "button", class: "seed-btn", title: "New random realisation", "aria-label": "Random seed", html: SVG_SHUFFLE });
     dice.onclick = () => { s.seed = Math.floor(Math.random() * 1e6); seed.value = s.seed; this.emit(false); };
@@ -374,11 +385,40 @@ export class Composer {
     return [srcSec, chSec, rx];
   }
 
+  _sheetHandle() {
+    const handle = el("button", {
+      type: "button",
+      class: "sheet-handle",
+      title: "Tap or drag to resize controls",
+      "aria-label": "Resize controls sheet",
+    }, el("span", { "aria-hidden": "true" }));
+    let startY = null;
+    let swiped = false;
+    handle.addEventListener("pointerdown", (e) => {
+      startY = e.clientY;
+      swiped = false;
+      try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
+    handle.addEventListener("pointerup", (e) => {
+      if (startY == null) return;
+      const dy = e.clientY - startY;
+      startY = null;
+      if (dy < -28) { swiped = true; this.onSetSheetTall?.(true); }
+      else if (dy > 38) { swiped = true; this.onSetSheetTall?.(false); }
+    });
+    handle.addEventListener("pointercancel", () => { startY = null; });
+    handle.addEventListener("click", () => {
+      if (swiped) { swiped = false; return; }
+      this.onToggleSheetSize?.();
+    });
+    return handle;
+  }
+
   render() {
     closeFloatMenus();
     const prevScroll = this.root.querySelector(".comp-scroll")?.scrollTop || 0;
     const scroll = el("div", { class: "comp-scroll" }, ...(this.tab === "engine" ? this._engineTab() : this._signalTab()));
-    this.root.replaceChildren(this._tabs(), scroll);
+    this.root.replaceChildren(this._sheetHandle(), this._tabs(), scroll);
     scroll.scrollTop = prevScroll;
   }
 
@@ -432,20 +472,36 @@ export class Composer {
   }
 
   _adder(text, registry, pick) {
-    const b = el("button", { type: "button", class: "add" }, text);
-    b.onclick = (e) => {
-      e.stopPropagation();
-      closeFloatMenus();
-      const menu = el("div", { class: "float-menu" });
+    const wrap = el("div", { class: "adder-wrap" });
+    const b = el("button", { type: "button", class: "add", "aria-expanded": "false" }, text);
+    const buildItems = (container, afterPick) => {
       const groups = {};
       for (const item of Object.values(registry)) (groups[item.group || ""] = groups[item.group || ""] || []).push(item);
       for (const [g, list] of Object.entries(groups)) {
-        if (g && g !== "channel") menu.append(el("div", { class: "grp" }, g));
+        if (g && g !== "channel") container.append(el("div", { class: "grp" }, g));
         for (const item of list) {
-          menu.append(el("button", { type: "button", title: item.doc, onclick: () => { closeFloatMenus(); pick(item.name); } }, item.label));
+          container.append(el("button", { type: "button", title: item.doc, onclick: () => { afterPick(); pick(item.name); } }, item.label));
         }
       }
+    };
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (window.matchMedia("(max-width: 1180px)").matches) {
+        const existing = wrap.querySelector(".inline-picker");
+        closeFloatMenus();
+        if (existing) return;
+        const tray = el("div", { class: "inline-picker" });
+        buildItems(tray, closeFloatMenus);
+        wrap.append(tray);
+        b.setAttribute("aria-expanded", "true");
+        requestAnimationFrame(() => scrollIntoList(this.root.querySelector(".comp-scroll"), tray, 12));
+        return;
+      }
+      closeFloatMenus();
+      const menu = el("div", { class: "float-menu" });
+      buildItems(menu, closeFloatMenus);
       document.body.append(menu);
+      b.setAttribute("aria-expanded", "true");
       const r = b.getBoundingClientRect();
       const mh = menu.offsetHeight, mw = menu.offsetWidth;
       const top = r.bottom + 6 + mh > window.innerHeight ? Math.max(10, r.top - mh - 6) : r.bottom + 6;
@@ -453,7 +509,8 @@ export class Composer {
       menu.style.left = `${left}px`;
       menu.style.top = `${top}px`;
     };
-    return b;
+    wrap.append(b);
+    return wrap;
   }
 }
 

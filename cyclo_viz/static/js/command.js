@@ -168,11 +168,12 @@ export class CommandPalette {
         el("kbd", {}, "J/K"), " next α · ",
         el("kbd", {}, "["), " sidebar"),
     );
+    this.closeBtn = el("button", { type: "button", class: "cmd-close", "aria-label": "Close palette", onclick: () => this.hide() }, "Esc");
     const box = el("div", { class: "cmd-box" },
       el("div", { class: "cmd-head" },
         el("span", { class: "cmd-icon" }, "⌘"),
         this.input,
-        el("button", { type: "button", class: "cmd-close", "aria-label": "Close palette", onclick: () => this.hide() }, "Esc"),
+        this.closeBtn,
       ),
       this.list,
       this.footer,
@@ -180,6 +181,12 @@ export class CommandPalette {
     this.modal.replaceChildren(box);
     this.modal.addEventListener("click", (e) => { if (e.target === this.modal) this.hide(); });
     this.input.addEventListener("input", () => { this.idx = 0; this._refresh(); });
+    this._syncVV = () => {
+      if (!this.open) return;
+      const vh = window.visualViewport?.height || window.innerHeight;
+      this.modal.style.setProperty("--cmd-vh", `${Math.round(vh)}px`);
+    };
+    window.visualViewport?.addEventListener("resize", this._syncVV);
   }
 
   _bindKeys() {
@@ -203,13 +210,24 @@ export class CommandPalette {
   show(initial = "") {
     document.querySelectorAll(".float-menu").forEach((m) => m.remove());
     this.api.closePopover?.();
+    this.api.closeDrawer?.();
     this.open = true;
     this.idx = 0;
     this.input.value = initial;
+    const isCoarse = window.matchMedia?.("(pointer: coarse)").matches;
+    const isNarrow = window.innerWidth <= 540;
+    this.input.placeholder = isNarrow
+      ? "Search scenes, features, or actions…"
+      : 'Search scenes, features, or run ("bpsk snr -5", "add iq", "fast-sc")…';
+    if (this.closeBtn) this.closeBtn.textContent = (isCoarse || isNarrow) ? "×" : "Esc";
     this.modal.classList.add("on");
     this.modal.setAttribute("aria-hidden", "false");
+    this._syncVV();
     this._refresh();
-    requestAnimationFrame(() => { this.input.focus(); this.input.select(); });
+    this.list.scrollTop = 0;
+    if (!isCoarse || initial) {
+      requestAnimationFrame(() => { this.input.focus(); this.input.select(); });
+    }
   }
 
   hide() {
@@ -272,7 +290,8 @@ export class CommandPalette {
       { title: "Plane Estimator: FAM", meta: "FFT Accumulation Method", badge: "FAM", keywords: "estimator fam", run: () => api.setAnalysis({ estimator: "fam" }) },
       { title: "Plane Estimator: Fast-SC", meta: "Antoni's Fast Spectral Correlation", badge: "Fast-SC", keywords: "estimator fast-sc antoni", run: () => api.setAnalysis({ estimator: "fast-sc" }) },
       ...(api.hasCustomEngine?.() ? [{ title: "Reset Engine settings to defaults", meta: "Clear sticky estimator, N, channels & live preferences", badge: "Reset", keywords: "reset engine defaults analysis clear", run: () => api.resetAnalysisDefaults() }] : []),
-      { title: "Toggle Composer Sidebar", meta: "Expand stage width", badge: "[", keywords: "sidebar composer hide collapse", run: () => api.toggleSidebar() },
+      { title: "Toggle Signal & Engine Controls", meta: "Open or hide composer controls", badge: "[", keywords: "sidebar composer controls drawer hide collapse", run: () => api.toggleSidebar() },
+      { title: "Compute & resolution telemetry", meta: "Device, block N, Δt·Δf, and stage timings", badge: "Stats", keywords: "telemetry stats timing latency fps device mps cpu", run: () => api.showTelemetry?.() },
       { title: "Copy Python snippet", meta: "cyclo.build(...) script", badge: "Python", keywords: "export copy python code snippet", run: () => api.copyPython() },
       { title: "Copy scene JSON", meta: "Scene parameters", badge: "JSON", keywords: "export copy json spec", run: () => api.copyJson() },
       { title: "Visualizer", meta: "Six-panel cyclostationary analyzer", badge: "Page", keywords: "visualizer instrument workbench home main", run: () => api.setPage("visualizer") },
@@ -348,8 +367,8 @@ export class CommandPalette {
         class: `cmd-item${i === this.idx ? " on" : ""}`,
         "aria-selected": i === this.idx ? "true" : "false",
         "data-idx": `${i}`,
-        onmouseenter: () => { this.idx = i; this._paintSelection(false); },
-        onclick: () => { this.hide(); it.run(); },
+        onmouseenter: () => { if (!window.matchMedia?.("(pointer: coarse)").matches) { this.idx = i; this._paintSelection(false); } },
+        onclick: (e) => { e.stopPropagation(); this.hide(); it.run(); },
       },
       el("div", { class: "cmd-main" },
         el("span", { class: "cmd-title" }, it.title),

@@ -1,5 +1,5 @@
 // Errata appendix — rendered from /api/errata (docs/errata.md) in a 3-column publication layout.
-import { $, el, scrollContainerTo } from "./util.js";
+import { $, bindDocScrollSpy, centerTocChip, el, isContainerScrollable, scrollContainerTo } from "./util.js";
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -22,7 +22,11 @@ function mdInline(raw) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[+i]);
 }
 
-// Split a verification cell ("`test_a::b`, `test_c`") into discrete unbroken test chips
+function formatChipHtml(name) {
+  return esc(name).replace(/::/g, "::<wbr>").replace(/_/g, "_<wbr>");
+}
+
+// Split a verification cell ("`test_a::b`, `test_c`") into discrete wrapping test chips
 function parseTestChips(raw) {
   if (!raw) return [];
   const trimmed = String(raw).trim();
@@ -136,8 +140,16 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     return q.split(/\s+/).every((tok) => hay.includes(tok));
   }
 
-  let io = null;
+  let spy = null;
   let currentNodes = [];
+
+  const setActiveToc = (targetId) => {
+    for (const b of tocMap.values()) {
+      const on = b.dataset.target === targetId;
+      b.classList.toggle("on", on);
+      if (on) centerTocChip(b);
+    }
+  };
 
   function renderRow(sec, row) {
     const isOurs = sec.kind === "ours";
@@ -171,7 +183,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
         tdEff.append(el("div", { class: "er-effect muted" }, "Pending online capture check."));
       }
       if (tests.length) {
-        tdEff.append(el("div", { class: "er-tests" }, ...tests.map((t) => el("code", { class: "er-test-chip" }, t))));
+        tdEff.append(el("div", { class: "er-tests" }, ...tests.map((t) => el("code", { class: "er-test-chip", html: formatChipHtml(t) }))));
       }
     } else {
       const hasLoc = cols[1] === "where" || cols[1] === "location";
@@ -194,7 +206,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
       }
       const chips = parseTestChips(verRaw);
       if (chips.length) {
-        tdEff.append(el("div", { class: "er-tests" }, ...chips.map((t) => el("code", { class: "er-test-chip" }, t))));
+        tdEff.append(el("div", { class: "er-tests" }, ...chips.map((t) => el("code", { class: "er-test-chip", html: formatChipHtml(t) }))));
       }
     }
 
@@ -272,30 +284,16 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
       ? `${sum.total_entries} entries · ${data.sections.length} sections`
       : `${shownRows} of ${sum.total_entries} entries`;
 
-    io?.disconnect();
     currentNodes = activeNodes;
-    io = new IntersectionObserver((entries) => {
-      const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-      if (!vis[0]) return;
-      const targetId = vis[0].target.id;
-      for (const b of tocMap.values()) b.classList.toggle("on", b.dataset.target === targetId);
-    }, { root, rootMargin: "-12% 0px -70% 0px", threshold: 0 });
-    for (const n of activeNodes) io.observe(n);
-    if (activeNodes[0]) {
-      for (const b of tocMap.values()) b.classList.toggle("on", b.dataset.target === activeNodes[0].id);
-    }
-    if (root.scrollTop > 0 && root.scrollTop + root.clientHeight > root.scrollHeight + 4) {
-      root.scrollTop = 0;
+    if (!spy) spy = bindDocScrollSpy(root, () => currentNodes, setActiveToc);
+    else spy.refresh();
+    if (activeNodes[0]) setActiveToc(activeNodes[0].id);
+    if (isContainerScrollable(root)) {
+      if (root.scrollTop > 0 && root.scrollTop + root.clientHeight > root.scrollHeight + 4) root.scrollTop = 0;
+    } else if (!root.hidden && window.scrollY > 0 && window.scrollY + window.innerHeight > document.documentElement.scrollHeight + 4) {
+      window.scrollTo(0, 0);
     }
   }
-
-  root.addEventListener("scroll", () => {
-    if (root.hidden || !currentNodes.length) return;
-    if (root.scrollHeight > root.clientHeight + 2 && root.scrollTop + root.clientHeight >= root.scrollHeight - 24) {
-      const lastId = currentNodes[currentNodes.length - 1].id;
-      for (const b of tocMap.values()) b.classList.toggle("on", b.dataset.target === lastId);
-    }
-  }, { passive: true });
 
   if (searchInput) {
     searchInput.addEventListener("input", () => {
