@@ -118,7 +118,8 @@ def test_a_scene_whose_theory_is_too_costly_goes_without(monkeypatch):
     import cyclo_viz.engine as engine
     monkeypatch.setattr(engine, "THEORY_BUDGET", 0.0)
     s = Session("cpu")
-    s.configure({"seed": 1, "noise_db": -10, "sources": [{"type": "linear", "rate": 0.1}]}, {"n": 16384, "nchan": 64})
+    s.configure({"seed": 1, "noise_db": -10, "sources": [{"type": "linear", "rate": 0.1}]},
+                {"n": 16384, "nchan": 64, "alpha_max": 0.5})
     meta, arrays = s.snapshot()
     assert not meta["exact"] and "estimates only" in meta["theory_note"]
     assert not any(k.endswith("_theory") for k in arrays) and "nc_C" in arrays and meta["nc_detections"]

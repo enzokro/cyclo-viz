@@ -24,7 +24,7 @@ All production defaults are already baked into [Dockerfile](../Dockerfile); over
 | `CYCLO_THREADS` | `4` | PyTorch ATen / OpenMP threads per worker (4 avoids barrier contention on 64-core nodes) |
 | `CYCLO_MAX_WS` | `24` | Concurrent WebSocket cap per worker |
 | `CYCLO_IDLE_TIMEOUT` | `900` | Seconds of user inactivity before pausing an idle WebSocket tab |
-| `CYCLO_STATIC_MAX_AGE` | `3600` | `Cache-Control` max-age (seconds) for `/static/*` |
+| `CYCLO_STATIC_MAX_AGE` | `0` | `0` uses `Cache-Control: no-cache` (ETag/304 validation so deploys are instant with zero stale ES modules) |
 | `CYCLO_ALLOW_UPLOADS` | `0` | Disables `/api/recording` uploads in production |
 
 ---

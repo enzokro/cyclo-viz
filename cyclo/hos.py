@@ -174,6 +174,8 @@ def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: floa
     magnification win as canonical representatives rather than ±H splitting a single alias."""
     sigs = [(f0, rate)] + [s for s in (extra_signals or ()) if s[0] is not None and s[1]]
     out: list[float] = []
+    nb = max(1, int(math.floor(1.0 / max(tol, 1e-12))))
+    buckets: dict[int, list[float]] = {}
     for f_s, r_s in sigs:
         if not r_s or r_s <= 0:
             continue
@@ -181,8 +183,18 @@ def moment_set(k: int, j: int, f0: float, rate: float, harmonics: int, tol: floa
         ordered_h = sorted(range(-H, H + 1), key=lambda h: (abs(h), h < 0))
         for h in ordered_h:
             a = (k - 2 * j) * f_s + h * r_s
-            if all(abs((a - b + 0.5) % 1 - 0.5) > tol for b in out):
+            bi = int((a % 1.0) * nb) % nb
+            dup = False
+            for off in (-1, 0, 1):
+                for b in buckets.get((bi + off) % nb, ()):
+                    if abs((a - b + 0.5) % 1 - 0.5) <= tol:
+                        dup = True
+                        break
+                if dup:
+                    break
+            if not dup:
                 out.append(a)
+                buckets.setdefault(bi, []).append(a)
     return out
 
 

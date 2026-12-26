@@ -62,7 +62,7 @@ app.mount("/static", _CachedStatic(directory=STATIC), name="static")
 # MPS/CUDA do not tolerate tensors being touched from several threads. HOS runs 100% on CPU on
 # its own executor so blind carrier/cumulant estimation never blocks clicks, sliders, or live ticks.
 TORCH = ThreadPoolExecutor(max_workers=1, thread_name_prefix="torch")
-HOS_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hos")
+HOS_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="hos")
 
 
 @app.middleware("http")
@@ -254,7 +254,7 @@ async def ws(sock: WebSocket):
     hos_wake = asyncio.Event()
 
     async def hos_worker():
-        "Run CPU-only blind HOS off the TORCH lock, yielding to live stream & interactive updates."
+        "Run CPU-only blind HOS off the TORCH lock, yielding only to interactive pending requests."
         while state["alive"]:
             await hos_wake.wait()
             hos_wake.clear()
@@ -262,8 +262,8 @@ async def ws(sock: WebSocket):
                 await asyncio.sleep(0.02)
                 if not state["alive"]:
                     break
-                if state["playing"] or pending:
-                    await asyncio.sleep(0.08)
+                if pending:
+                    await asyncio.sleep(0.04)
                     continue
                 ctx = hos_ctx["ctx"]
                 hos_ctx["ctx"] = None

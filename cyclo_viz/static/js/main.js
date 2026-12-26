@@ -150,7 +150,11 @@ function currentSceneTitle() {
   return describeCustomScene(S.spec).title;
 }
 
-function buildRouteHash() {
+function defaultPreset() {
+  return schema?.presets?.find((p) => p.id === schema.default_preset) || schema?.presets?.[0] || null;
+}
+
+function buildRouteUrl() {
   if (S.page !== "visualizer") {
     return S.docSection ? `#${S.page}/${S.docSection}` : `#${S.page}`;
   }
@@ -164,6 +168,10 @@ function buildRouteHash() {
   const defQ = S.preset?.view?.quantity || "C";
   if (S.view.quantity !== defQ) params.set("q", S.view.quantity);
   const qs = params.toString();
+  const defId = defaultPreset()?.id;
+  if (!S.custom && slug === defId && !qs) {
+    return location.pathname || "/";
+  }
   return `#visualizer/${slug}${qs ? `?${qs}` : ""}`;
 }
 
@@ -306,17 +314,17 @@ function saveOutgoingScroll() {
 
 function pushNavState(scrollOverride = null) {
   if (_restoringNav) return;
-  const nextHash = buildRouteHash();
+  const nextUrl = buildRouteUrl();
   const nextState = captureBrowserState(scrollOverride);
   try {
-    history.pushState(nextState, "", nextHash);
+    history.pushState(nextState, "", nextUrl);
   } catch { /* ignore */ }
 }
 
 function syncNavState() {
   if (_restoringNav) return;
   try {
-    history.replaceState(captureBrowserState(), "", buildRouteHash());
+    history.replaceState(captureBrowserState(), "", buildRouteUrl());
   } catch { /* ignore */ }
 }
 
@@ -515,7 +523,7 @@ async function boot() {
 
   wireTools(api);
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-  const initPreset = schema.presets.find((p) => p.id === schema.default_preset) || schema.presets[0];
+  const initPreset = defaultPreset();
   loadPreset(initPreset, false);
   applyHashRoute(location.hash, { initial: true });
   syncNavState();
@@ -585,7 +593,7 @@ function connect() {
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
       const m = JSON.parse(e.data);
-      if (m.type === "error") { setBusy(false); toast(m.message, true); }
+      if (m.type === "error") { setBusy(false); side.hosLoading = false; toast(m.message, true); }
       else if (m.type === "idle") { setBusy(false); toast(m.message); }
       return;
     }
@@ -1122,7 +1130,25 @@ function restoreBrowserState(st) {
 
 function applyHashRoute(rawHash, { initial = false } = {}) {
   const clean = String(rawHash || "").replace(/^#/, "");
-  if (!clean) return;
+  if (!clean) {
+    if (initial) return;
+    _restoringNav = true;
+    try {
+      const def = defaultPreset();
+      if (def) loadPreset(def, true);
+      applyViewControls({
+        layout: "overview",
+        tab: "slice",
+        mode: "3d",
+        quantity: def?.view?.quantity || "C",
+      });
+      S.docSection = null;
+      applyPageDom("visualizer");
+    } finally {
+      _restoringNav = false;
+    }
+    return;
+  }
   const [pathPart, queryPart = ""] = clean.split("?");
   const segs = pathPart.split("/").filter(Boolean);
   const page = normalizePage(segs[0] || "visualizer");
@@ -1134,7 +1160,9 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
       const presetId = segs[1]?.toLowerCase();
       const params = new URLSearchParams(queryPart);
       const conjParam = params.has("conj") ? params.get("conj") === "1" : undefined;
-      const p = presetId && presetId !== "custom" ? schema.presets.find((x) => x.id === presetId) : null;
+      const p = presetId && presetId !== "custom"
+        ? (schema.presets.find((x) => x.id === presetId) || defaultPreset())
+        : (!presetId && !initial ? defaultPreset() : null);
       if (p) {
         loadPreset(p, !initial, conjParam);
       } else if (conjParam !== undefined) {
