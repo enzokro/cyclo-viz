@@ -22,7 +22,7 @@ import cyclo
 
 from .engine import ANALYSIS, Session
 from .errata import load_errata
-from .presets import PRESETS
+from .presets import DEFAULT, PRESETS
 from .recording import MAX_BYTES, STORE
 from .wire import pack
 
@@ -120,7 +120,8 @@ def _clamp_analysis(analysis: dict | None) -> dict | None:
 @app.get("/api/schema")
 async def api_schema():
     return JSONResponse({"signals": cyclo.schema(), "analysis": _analysis_schema(),
-                         "presets": PRESETS, "device": str(cyclo.get_device(DEVICE))})
+                         "presets": PRESETS, "default_preset": DEFAULT["id"],
+                         "device": str(cyclo.get_device(DEVICE))})
 
 
 @app.get("/api/errata")

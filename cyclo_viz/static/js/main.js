@@ -515,7 +515,8 @@ async function boot() {
 
   wireTools(api);
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-  loadPreset(schema.presets[0], false);
+  const initPreset = schema.presets.find((p) => p.id === schema.default_preset) || schema.presets[0];
+  loadPreset(initPreset, false);
   applyHashRoute(location.hash, { initial: true });
   syncNavState();
   // Repaint cached canvases once fonts finish loading so canvas labels never stick in fallback

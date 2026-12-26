@@ -117,4 +117,4 @@ PRESETS = [
          view={"alpha_max": 0.5}),
 ]
 
-DEFAULT = PRESETS[0]
+DEFAULT = next(p for p in PRESETS if p["id"] == "bearing")
