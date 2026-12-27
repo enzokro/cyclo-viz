@@ -267,3 +267,13 @@ def test_guides_at_narrow_alpha_and_real_noise_and_odd_nchan():
     s65 = float(cyclo.fast_sc(bp, 65, conj=True, alphas=[0.2]).S.abs().max())
     assert abs(s64 - s65) / s64 < 0.06
     assert cyclo.fast_sc(bp, 64, conj=True, alpha_range=(0.98, 1.0)).S.numel() > 0
+
+
+def test_fam_and_ssca_use_full_record():
+    "CY-15: fam and ssca use smooth_len instead of truncating N = 2^16 down to 2^15."
+    N_rec = 1 << 16
+    x = cyclo.build(scene("bpsk-rrc")).render(N_rec)
+    pf = cyclo.fam(x, 64, pad=1)
+    ps = cyclo.ssca(x, 64, pad=1)
+    assert pf.dt > 0.9 * N_rec, pf.dt
+    assert ps.dt > 0.9 * N_rec, ps.dt

@@ -1,0 +1,249 @@
+{
+  "figure_1_aliasing": {
+    "h1": {
+      "alpha": 0.1,
+      "peak_f": 0.0508,
+      "est_vs_dt_peak_db": -0.025,
+      "ct_vs_dt_peak_db": -0.036,
+      "ct_vs_dt_max_gap_db": -0.16,
+      "shape_err_vs_dt_db": 0.076,
+      "shape_err_vs_ct_db": 0.077,
+      "dt_inside_2sigma_frac": 0.992
+    },
+    "h3": {
+      "alpha": 0.30000000000000004,
+      "peak_f": 0.1602,
+      "est_vs_dt_peak_db": -0.26,
+      "ct_vs_dt_peak_db": -0.506,
+      "ct_vs_dt_max_gap_db": -0.875,
+      "shape_err_vs_dt_db": 0.12,
+      "shape_err_vs_ct_db": 0.255,
+      "dt_inside_2sigma_frac": 0.98
+    }
+  },
+  "figure_2_calibration": {
+    "calibration_db": {
+      "on_grid": {
+        "TSM": 0.033,
+        "FSM": 0.164,
+        "FAM": 0.094,
+        "Fast-SC": 0.031,
+        "SSCA": 0.032,
+        "CMS": -0.046
+      },
+      "off_grid": {
+        "TSM": 0.042,
+        "FSM": 0.207,
+        "FAM": 0.04,
+        "Fast-SC": -0.384,
+        "SSCA": -0.03,
+        "CMS": -0.127
+      }
+    },
+    "coherence_snr": {
+      "snrs_db": [
+        -16,
+        -12,
+        -8,
+        -4,
+        0,
+        4,
+        8,
+        12
+      ],
+      "empirical": [
+        0.1189,
+        0.2341,
+        0.4143,
+        0.6133,
+        0.7646,
+        0.8495,
+        0.889,
+        0.9056
+      ],
+      "theory_asymptotic": [
+        0.1073,
+        0.2311,
+        0.4284,
+        0.6511,
+        0.8233,
+        0.921,
+        0.9669,
+        0.9866
+      ],
+      "theory_finite_k": [
+        0.106,
+        0.216,
+        0.3954,
+        0.5988,
+        0.7555,
+        0.8443,
+        0.886,
+        0.9038
+      ],
+      "k_eff": 530.8
+    }
+  },
+  "figure_3_detection_and_bearing": {
+    "far_empirical": {
+      "0.1": 0.0,
+      "0.01": 0.0,
+      "0.001": 0.0
+    },
+    "far_trials": 60,
+    "pd_snr_db": [
+      -16,
+      -15,
+      -14,
+      -13,
+      -12,
+      -11,
+      -10,
+      -8
+    ],
+    "pd_bpsk": [
+      0.0,
+      0.0,
+      0.0,
+      0.083,
+      0.25,
+      0.833,
+      1.0,
+      1.0
+    ],
+    "pd_dsss": [
+      0.0,
+      0.0,
+      0.0,
+      0.083,
+      0.5,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "bearing": {
+      "n_samples": [
+        8192,
+        16384,
+        32768,
+        65536,
+        131072,
+        262144
+      ],
+      "impacts": [
+        66,
+        131,
+        262,
+        524,
+        1049,
+        2097
+      ],
+      "theory_cs2": 0.9878,
+      "iid_jitter": [
+        0.9864,
+        0.9859,
+        0.9857,
+        0.9853,
+        0.9855,
+        0.9857
+      ],
+      "cumulative_slip": [
+        0.9206,
+        0.9018,
+        0.8543,
+        0.7705,
+        0.6628,
+        0.3567
+      ]
+    }
+  },
+  "figure_4_benchmarks": {
+    "host": "Darwin arm64",
+    "cpu_count": 12,
+    "torch_version": "2.14.1",
+    "rust_native": true,
+    "timings": {
+      "32768": {
+        "FAM image": {
+          "pytorch_cpu_ms": 68.75,
+          "rust_ms": 18.96,
+          "speedup": 3.63
+        },
+        "Fast-SC image": {
+          "pytorch_cpu_ms": 107.69,
+          "rust_ms": 13.31,
+          "speedup": 8.09
+        },
+        "Blind search": {
+          "pytorch_cpu_ms": 98.18,
+          "rust_ms": 22.18,
+          "speedup": 4.43
+        },
+        "TSM slice": {
+          "pytorch_cpu_ms": 2.32,
+          "rust_ms": 1.71,
+          "speedup": 1.36
+        },
+        "CAF (9\u00d733)": {
+          "pytorch_cpu_ms": 2.99,
+          "rust_ms": 1.56,
+          "speedup": 1.92
+        }
+      },
+      "65536": {
+        "FAM image": {
+          "pytorch_cpu_ms": 146.06,
+          "rust_ms": 38.1,
+          "speedup": 3.83
+        },
+        "Fast-SC image": {
+          "pytorch_cpu_ms": 235.8,
+          "rust_ms": 27.34,
+          "speedup": 8.62
+        },
+        "Blind search": {
+          "pytorch_cpu_ms": 205.29,
+          "rust_ms": 45.49,
+          "speedup": 4.51
+        },
+        "TSM slice": {
+          "pytorch_cpu_ms": 3.51,
+          "rust_ms": 2.46,
+          "speedup": 1.43
+        },
+        "CAF (9\u00d733)": {
+          "pytorch_cpu_ms": 6.12,
+          "rust_ms": 3.12,
+          "speedup": 1.96
+        }
+      },
+      "131072": {
+        "FAM image": {
+          "pytorch_cpu_ms": 321.29,
+          "rust_ms": 81.09,
+          "speedup": 3.96
+        },
+        "Fast-SC image": {
+          "pytorch_cpu_ms": 494.82,
+          "rust_ms": 52.45,
+          "speedup": 9.43
+        },
+        "Blind search": {
+          "pytorch_cpu_ms": 401.24,
+          "rust_ms": 92.37,
+          "speedup": 4.34
+        },
+        "TSM slice": {
+          "pytorch_cpu_ms": 4.72,
+          "rust_ms": 4.12,
+          "speedup": 1.15
+        },
+        "CAF (9\u00d733)": {
+          "pytorch_cpu_ms": 14.03,
+          "rust_ms": 5.8,
+          "speedup": 2.42
+        }
+      }
+    }
+  }
+}

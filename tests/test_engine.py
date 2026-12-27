@@ -158,3 +158,15 @@ def test_replacing_source_matches_preset_and_flushes_live_buffer():
     assert torch.allclose(aA["nc_C_theory"], aB["nc_C_theory"], atol=1e-6)
     assert [round(t["strength"], 4) for t in mA["nc_theory"]] == [round(t["strength"], 4) for t in mB["nc_theory"]]
     assert abs(mA["selection"]["alpha"] - 0.008) < 1e-3 and abs(mB["selection"]["alpha"] - 0.008) < 1e-3
+
+
+def test_cpu_live_tick_uses_smooth_len():
+    "CY-23: on CPU, live_tick uses smooth_len frames rather than truncating to a power of two."
+    s = Session("cpu")
+    s.configure(PRESETS[0]["spec"], {"n": 16384, "nchan": 64, "live_chunk": 2048, "live_frames": 512}, keep_selection=False)
+    s.snapshot()
+    for _ in range(3):
+        m, _ = s.live_tick()
+    # buf = 6144 samples -> frames_avail = (6144 - 64)//16 + 1 = 381 -> smooth_len(381, 4) = 360 (not pow2 256)
+    dt = m["resolution"]["dt"]
+    assert dt > 256 * 16, dt

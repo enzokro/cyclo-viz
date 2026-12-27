@@ -11,3 +11,7 @@ deploy/.env
 .sesskey
 .ruff_cache/
 .mypy_cache/
+target/
+**/_native*.so
+**/_native*.dylib
+**/_native*.pyd

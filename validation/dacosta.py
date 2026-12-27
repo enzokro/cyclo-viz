@@ -4,9 +4,9 @@ GNU Octave beside our ssca, and judged by the exact theory of the sampled signal
     python -m validation.dacosta     the tables
     pytest validation                the facts docs/landscape.md cites (skipped without Octave)
 
-MATLAB's Communications Toolbox ships `commP25ssca.m` with its P25 spectrum-sensing example. Its
-code is not published, and we do not run it. Its help text, as Spooner quotes it (CSP Blog,
-14 Jan 2019), says it "is written according to (1) Figure 3 and Figure 5 of" E. L. Da Costa,
+MATLAB's Communications Toolbox ships `commP25ssca.m` as an example helper with its P25
+spectrum-sensing example (proprietary licensed source, not publicly published; not run here). Its
+help text, as Spooner quotes it (CSP Blog, 14 Jan 2019), says it "is written according to (1) Figure 3 and Figure 5 of" E. L. Da Costa,
 "Detection and Identification of Cyclostationary Signals", MS thesis, Naval Postgraduate School,
 1996, "(2) Section 3.2 of" E. April (1994), and the example cites the thesis for its
 implementation. The thesis prints that SSCA in full, as AUTOSSCA (Appendix C). Spooner found that
@@ -26,7 +26,8 @@ Two things in it, each shown by fixing one line (VARIANTS):
   decimation   The channelizer advances L = Np/4 samples per frame, and each demodulate is held
                for L samples ("replication") before multiplying x*(n). A held sequence carries
                images at multiples of 1/L, so every feature, α = 0 included, is copied to α + k/L.
-               L = 1 removes them, as a reader of Spooner's post found.
+               L = 1 removes them, as Zack Pyatt previously diagnosed in the comments on Spooner's
+               2019 post (citing April §3.1).
   alignment    Each held demodulate multiplies x*(n) at the *start* of its window, where the
                Hamming taper is 0.08, not at its centre. The estimate is then the cyclic
                correlation weighted by the window with lag 0 on its tail: on white noise the PSD

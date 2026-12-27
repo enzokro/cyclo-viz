@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use CycloViz, cyclo_learn, or the Rust cyclo-viz crate in research or engineering work, please cite this software."
+title: "CycloViz: Discrete-Time Calibration, Analytical Theory, and High-Performance Visualization for Cyclostationary Signal Processing"
+type: software
+version: "0.2.0"
+date-released: "2026-12-27"
+license: MIT
+url: "https://cycloviz.com"
+repository-code: "https://github.com/enzokro/cyclo-viz"
+abstract: >-
+  CycloViz is an open-source cyclostationary signal processing suite comprising three citable
+  packages: cyclo_learn (Python/PyTorch reference library pairing compositional continuous-time
+  signal synthesis with exact discrete-time analytical theory, calibrated estimators, blind
+  detection, and higher-order cyclic cumulants), cyclo_viz (Python interactive WebGL2/Canvas2D
+  visualizer and FastAPI server), and cyclo-viz (pure-Rust Rayon/RustFFT production DSP crate
+  with optional PyO3 bindings). Includes a pinned cross-implementation estimator errata audit.
+authors:
+  - family-names: Kroenke
+    given-names: Chris
+    website: "https://enzokro.dev"
+keywords:
+  - cyclostationary signal processing
+  - spectral correlation function
+  - spectral coherence
+  - FFT accumulation method
+  - fast spectral correlation
+  - strip spectral correlation analyzer
+  - higher-order cyclic cumulants
+  - discrete-time calibration
+  - rust
+  - pytorch

@@ -318,13 +318,17 @@ comparison, over 4 seeds; N = 2^15.
 - **Its +0.09 dB elsewhere.** The scanning window mirrors w² about the window's first maximum,
   w²(I_w) + 2Σ_{j<I_w} w²(j). For an even-length window (all Fast_SC accepts) that drops one peak
   sample of Σw²: predicted +0.091 dB at Nw = 128, +0.045 at 256; measured +0.088.
-- **Its off-grid scalloping.** Its α grid is 1/(N − Nw + R), not 1/N, with no taper over frames and
-  no padding. Antoni's own demo's 2f₀ falls 0.4 of a cell off it: sinc(0.4) predicts −1.2 dB,
-  measured −1.6. The same scalloping takes its coherence on real BPSK from 0.95 at N = 2^15, where
-  α happens to sit on its grid, to 0.86 at 2^17.
-- **No cells for a real carrier's features.** Its plane has f ≥ 0 for the lower component, so it
-  never computes |f| < α/2. That is where a real signal's 2f_c + k/T features live, correlating
-  +f_c with −f_c. This follows from its scope, vibration, where α is far below the resonances.
+- **Its off-grid scalloping.** Its α grid is 1/(K·R) (with K = ⌊(N − Nw)/R⌋ + 1), not 1/N,
+  with no taper over frames and no padding. On our recreation of Antoni's demo (N = 2^15, Nw = 256,
+  R = 10, K = 3252), 2f₀ = 0.02 falls 0.40 of a cell off bin q = 650: sinc(0.4) predicts −1.21 dB
+  (40-seed bin expectation −1.21 dB); at coherence 0.24, single-cell argmax hopped to bin 652 on
+  seed 3, giving −1.58 dB over 4 seeds. The same scalloping takes its coherence on real BPSK from
+  0.95 at N = 2^15, where α happens to sit on its grid, to 0.86 at N = 2^17.
+- **No cells for a real carrier's features.** Although real signals satisfy symmetric reflection
+  S^α(f_sym) = S^α(−f_sym), Fast_SC indexes spectral frequency by the lower correlated component
+  f_low = f_sym − α/2 and keeps only f_low ≥ 0 (f_sym ≥ α/2), so it never computes |f_sym| < α/2
+  where a real carrier's 2f_c + k/T features peak (correlating +f_c with −f_c). Its per-Hz density
+  scaling also divides by Fs (L319), so Fs = 1000 Hz differs from normalized Fs = 1 by 1000×.
 - **CPS_W is correct**, and so is its confidence interval. Our TSM slice and it agree to a few
   hundredths of a dB and a few thousandths in coherence. Its variance-reduction factor predicts
   the spread of its estimates (0.97 at a featureless α, 16 records).
@@ -387,9 +391,9 @@ within 0.011 at −16 dB.
 
 ## MATLAB's commP25ssca, through its published source
 
-`python -m validation.dacosta`. MATLAB's Communications Toolbox ships `commP25ssca.m` with its
-[P25 spectrum-sensing example](https://www.mathworks.com/help/comm/ug/p25-spectrum-sensing-with-synthesized-and-captured-data.html).
-Its code is not published, and it is not run here. Its help text, as
+`python -m validation.dacosta`. MATLAB's Communications Toolbox ships `commP25ssca.m` as an example
+helper with its [P25 spectrum-sensing example](https://www.mathworks.com/help/comm/ug/p25-spectrum-sensing-with-synthesized-and-captured-data.html).
+It is proprietary licensed source (not publicly published) and is not run here. Its help text, as
 [Spooner quotes it](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/), says it
 "is written according to (1) Figure 3 and Figure 5 of" E. L. Da Costa's NPS thesis (1996) and
 "(2) Section 3.2 of" April (1994), and the example cites the thesis for its implementation. The
@@ -421,19 +425,21 @@ df. The listing reproduces every one. Here α is read within |α| ≤ ½, where 
   ("replication") before it multiplies x*(n). A held sequence carries images at multiples of
   1/L, so every feature, α = 0 among them, reappears at α + k/L: k/4 at df = 1/16, k/8 at 1/32,
   k/16 at the P25 example's 1/64. On BPSK the images rival the feature they copy: 1/4 + 1/9 reads
-  −0.5 dB against the PSD, the true 1/9 −0.7 dB. With `L=1` they are gone, as a reader of
-  Spooner's post wrote of commP25ssca itself: "If you modify commP25ssca to set L = 1 the false
-  cycle frequencies disappear." At the example's own call, 2^14 samples, the plane
-  is noisy enough that on noise only 2 of its 16 image lines stand out; with a signal present, its
-  features' images are as strong as theirs.
+  −0.5 dB against the PSD, the true 1/9 −0.7 dB. With `L=1` they are gone, as Zack Pyatt
+  previously diagnosed in the comments on Spooner's 2019 post (citing April §3.1): "If you modify
+  commP25ssca to set L = 1 the false cycle frequencies disappear." At the example's own call, 2^14
+  samples, the plane is noisy enough that on noise only 2 of its 16 image lines stand out; with a
+  signal present, its features' images are as strong as theirs.
 - **x*(n) is taken at the start of each frame, not its centre.** Lag 0 then falls on the Hamming
   taper's end, 0.08, and the estimate is the cyclic correlation weighted by the window shifted by
   half its length. On white noise the PSD stands lower over the plane's floor by exactly
   a(start)/a(centre): 10.9 dB at L = 1 and 5.9 dB at L = 4 (the mean over the four held
-  samples), both as predicted to 0.1 dB. On a broadband spectrum it bends the shape: 1.56 dB
-  median error at L = 1, against 0.18. The listing as printed reads 0.37, because its hold
-  averages the taper over L samples, so the first defect partly hides the second. Centring x*(n)
-  alone leaves the false lines as they are.
+  samples), both as predicted to 0.1 dB. It also interacts strongly with DC-1: sitting on Hamming's
+  steep flank boosts the ±1/4 decimation image relative to the PSD by 5.02 dB (−4.18 dB frame-start
+  vs. −9.20 dB centred at df = 1/16, L = 4), providing an output-only signature for DC-2. On a
+  broadband spectrum it bends the shape: 1.56 dB median error at L = 1, against 0.18. The listing as
+  printed reads 0.37, because its hold averages the taper over L samples, so the first defect partly
+  hides the second. Centring x*(n) alone leaves the false lines as they are.
 - **With both fixed it is our SSCA:** the PSD's margin, the level of 1/T and the shape agree
   within 0.1 dB.
 - Its output is |S|, unnormalised (`M=abs(XF2)`), on an (N′ + 1) × (2N + 1) grid whose rows
@@ -442,9 +448,10 @@ df. The listing reproduces every one. Here α is read within |α| ≤ ½, where 
 **What this says about commP25ssca.** The listing reproduces every false cycle frequency Spooner
 reported, at his settings, and the decimation explains them; that L = 1 removes them from
 commP25ssca as well is consistent with it. Whether commP25ssca also takes x*(n) at the frame's
-start cannot be checked without its source. The same reader, who based his own implementation on
-it, later wrote that "L > 1 is the only thing 'wrong' with the Matlab code": either MathWorks
-centred it, or the shift was never tested for. It stays open.
+start cannot be checked without inspecting licensed source (or measuring its ±1/4-to-PSD ratio
+against the 5.0 dB interaction gap). Zack Pyatt, who based his own C++ port partly on it, later
+wrote that "L > 1 is the only thing 'wrong' with the Matlab code": either MathWorks centred it, or
+the shift was never tested for. It stays open.
 
 **Lineage.** The thesis's AUTOFAM (Appendix B) is the field's FAM too. PySDR's FAM cites the
 thesis and copies its comments word for word; phwl's, by way of avian2's, keeps its variable
@@ -466,15 +473,15 @@ code; **docs** = read only the documentation or paper.
 | what | language, licence | scope | how we know | what we take / where we stand |
 |---|---|---|---|---|
 | [CSP Blog](https://cyclostationary.blog) (C. M. Spooner) | MATLAB snippets, data | theory, FSM/TSM/SSCA, cyclic cumulants, blind CSP, datasets | **compared** | The verification data and galleries above. His posts on estimator pitfalls are a checklist we test against. His code is mostly unpublished. |
-| [MATLAB `commP25ssca.m`](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/) | MATLAB (Comms Toolbox), unpublished | SSCA | **compared** through its published source, Da Costa's AUTOSSCA, in Octave (above) | Its help text cites Da Costa's thesis. The listing reproduces every false cycle frequency Spooner reported (0.25, 0.5, 0.75 on noise; 1/4 ∓ 1/9 on BPSK): images of each feature at k/L from a decimated, held channelizer, gone at L = 1. The listing also takes x*(n) at each frame's start (6–11 dB of the PSD's margin on noise; a bent spectrum); whether commP25ssca does is open. Ours has neither. |
+| [MATLAB `commP25ssca.m`](https://cyclostationary.blog/2019/01/14/matlabs-ssca-commp25ssca-m/) | proprietary MATLAB (Comms Toolbox), not publicly published | SSCA | **compared** through its published source, Da Costa's AUTOSSCA, in Octave (above) | Its help text cites Da Costa's thesis. The listing reproduces every false cycle frequency Spooner reported (0.25, 0.5, 0.75 on noise; 1/4 ∓ 1/9 on BPSK): images of each feature at k/L from a decimated, held channelizer, gone at L = 1 (previously noted by Zack Pyatt). The listing also takes x*(n) at each frame's start (6–11 dB of the PSD's margin on noise; 5.0 dB stronger ±1/4 image relative to PSD); whether commP25ssca does is open. Ours has neither. |
 | [Da Costa (1996), NPS thesis](https://archive.org/details/detectionndident109458241) | MATLAB listings | FAM, SSCA (auto and cross) | **compared** (AUTOSSCA, as printed, in Octave) | The source of commP25ssca, and of the field's FAM ports (PySDR's cites it; phwl's by way of avian2's). Its OCR text is pinned and its code lines corrected against the scan. |
 | [Antoni, Fast_SC](https://www.mathworks.com/matlabcentral/fileexchange/60561-fast_sc-x-nw-alpha_max-fs-opt) | MATLAB, File Exchange | Fast spectral correlation, coherence | **compared** (Octave) | Our `fast_sc` follows the paper (Antoni, Xin & Hamzaoui 2017), with each strip equalised by its window's response R_w(δ) at every offset. His code keeps positive frequencies only (real signals; no cells for a real carrier's features); it reads every level 3 dB low at α_max > Fs/4, and +0.09 dB otherwise (even-window mirror sum); its untapered, unpadded α grid scallops. On steep spectra at coarse resolution neither is more accurate: both match their resolution on the grid, and his off-grid value sits nearer the pointwise theory by cancelling errors (above). |
 | [Buzzoni, cyclic modulation spectrum](https://www.mathworks.com/matlabcentral/fileexchange/71457-cyclic-modulation-spectrum) | Octave (`endfor`), File Exchange | CMS, coherence, SES | **compared** (read through File Exchange's public viewer) | Its α axis is scaled by (K·R)/N, and its coherence is not equalised for the window, as ours was not; ours now is (above). |
 | [Antoni, cyclic spectral analysis](https://www.mathworks.com/matlabcentral/fileexchange/48909-cyclic-spectral-analysis/) | MATLAB, File Exchange | Welch-type cyclic spectrum and coherence (CPS_W, SCoh_W) | **compared** (Octave) | Correct, and equivalent to our TSM slice to a few hundredths of a dB. Its confidence intervals are calibrated; ours now come the same way (`scf_slice(err=True)`). |
 | [Markowski, `libcsp.py`](https://udel.edu/~mm/csp/) | Python/NumPy | SSCA, FAM, TSM, FSM, coherence; `mksig.py` signals; `blog` lessons | **compared** (all of it: the page's tarball is the pinned commit) | "Best effort … not an answer key", in its own words. FSM, TSM, SSCA calibrated; the FAM books α a line high at 1.5·N′ the PSD (Spooner's figure of it averages that away); the report pipeline is uncalibrated (20 false cycle frequencies on noise at 2^14) and crashes on an empty candidate list. mksig makes the signals it says, but rounds rates to whole samples per symbol; its two-BPSK demo led to our multi-signal carriers (side by side, above). |
-| [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's whole-bin shift loses 7 dB at an off-grid α; the coherence is not one (it divides by the raw transform). Its examples are good onboarding presets. |
-| [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus a TSM cyclic periodogram and coherence (acoustics) | **compared** | A correct TSM up to a time axis stretched by Ndft/(Ndft − 1) (0.1 dB) and a rectangular window's leakage. Overlaps our vibration and impacts scenarios. |
-| [phwl/cyclostationary](https://github.com/phwl/cyclostationary) | Python | FAM; S3CA, a sparse-FFT SSCA (Li, …, Spooner, Leong) | **compared** (FAM) | The FAM (Da Costa's AUTOFAM by way of avian2's, as PySDR's is Da Costa's) is calibrated and places features right, but drops half the record when its frame count is just under a power of two (a slip of the ports, not of AUTOFAM). S3CA (Sep 2026) not compared: a speed method for top-κ peaks. |
+| [PySDR ch. 22](https://pysdr.org/content/cyclostationary.html) | Python/NumPy (tutorial) | CAF, FSM, TSM, FAM, coherence, conjugate SCF | **compared** | Teaching code, unnormalised; no SSCA, no theory comparison, cumulants "coming soon". The FSM's truncated integer shift loses 7 dB at α = 0.1 (with a [0, 2)-bin miss at any N); the coherence omits smoothing and |X|² (scaling with amplitude); FAM stores |S|² (PY-4). Its examples are good onboarding presets. |
+| [fchirono/cyclostationarity_analysis](https://github.com/fchirono/cyclostationarity_analysis) ([docs](https://cyclostationarity-analysis.readthedocs.io/)) | Python | test signals plus a TSM cyclic periodogram and coherence (acoustics) | **compared** | A correct TSM up to a time axis stretched by Ndft/(Ndft − 1) (|sinc(α)| loss: −0.1 dB near α = 0.1, −1.2 dB at 0.4) and a rectangular window's leakage. Overlaps our vibration and impacts scenarios. |
+| [phwl/cyclostationary](https://github.com/phwl/cyclostationary) | Python | FAM; S3CA, a sparse-FFT SSCA (Li, …, Spooner, Leong) | **compared** (FAM) | The FAM (Da Costa's AUTOFAM by way of avian2's, as PySDR's is Da Costa's) is calibrated and places features right, but when `N` is omitted (the default) drops up to half the record by rounding frames down to a power of two (callers can pass `N` explicitly). S3CA (Sep 2026) not compared: a speed method for top-κ peaks. |
 | [gr-CycloDSP](https://github.com/krono-i2/gr-CycloDSP) ([paper](https://arxiv.org/abs/2405.16911)) | C++/Python, GNU Radio | streaming cyclic cross-correlation (direct method) | docs | No FAM/SSCA; compares to GMSK theory visually. GNU Radio flowgraph integration is a direction we do not cover (`cyclo` provides PyTorch `CAFStream` and `ProbeStream`). |
 | [SSTGroup/Cyclostationary-Signal-Processing](https://github.com/SSTGroup/Cyclostationary-Signal-Processing) | MATLAB | detection papers' code | docs | Multi-antenna CS detectors; a source for detection baselines. |
 | [Screeen/cMWF](https://github.com/Screeen/cMWF), [Screeen/cmpdr](https://github.com/Screeen/cmpdr) | Python | cyclic multichannel Wiener filter, MPDR beamforming for almost-cyclostationary processes | docs | FRESH-type filtering and beamforming. We have none yet. |

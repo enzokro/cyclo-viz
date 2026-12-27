@@ -212,3 +212,35 @@ def test_defensive_limits_and_short_records():
     dets, *_ = cyclo.search(short, 64, plane=pl)       # derives nchan=32 from plane
     assert isinstance(dets, list)
     assert isinstance(cyclo.find_lines(short[:64]), list)
+
+
+def test_fam_blocks_streams_as_generator():
+    "CY-09: _fam_blocks yields channel-pair blocks lazily as a generator rather than materialising all blocks."
+    import inspect
+    x = cyclo.build({"seed": 1, "noise_db": -10, "sources": [{"type": "linear", "rate": 0.1}]}).render(1 << 13)
+    meta, blocks = cyclo.scf._fam_blocks(x, 32, False, None, "hann", "hamming", 0, block=64, pad=1)
+    assert inspect.isgenerator(blocks)
+    count = sum(1 for _ in blocks)
+    assert count >= 4 and meta["P"] > 0
+
+
+def test_estimator_registry_and_contract():
+    "CY-19: estimators share the registry contract, typed outputs, float64 axes, and legacy deprecation warnings."
+    import warnings
+    x = cyclo.build({"seed": 2, "noise_db": -10, "sources": [{"type": "linear", "rate": 0.1, "carrier": 0.05}]}).render(1 << 13)
+    for name in ("psd", "scf_slice", "scf_fsm", "fam", "ssca", "cms", "fast-sc", "search",
+                 "cyclic_mean", "cyclic_autocorrelation", "cyclic_cumulants"):
+        assert name in cyclo.ESTIMATORS
+    sp = cyclo.psd(x, 128)
+    assert isinstance(sp, cyclo.Spectrum) and sp.f.dtype == torch.float64
+    sl = cyclo.scf_slice(x, 0.1, 128)
+    assert isinstance(sl, cyclo.Slice) and sl.f.dtype == torch.float64
+    pl = cyclo.fam(x, 32, pad=1)
+    assert isinstance(pl, cyclo.Plane) and pl.alpha.dtype == torch.float64 and pl.f.dtype == torch.float64
+    sr = cyclo.search(x, 32, pad=1)
+    assert isinstance(sr, cyclo.SearchResult) and sr.alpha.dtype == torch.float64
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always", DeprecationWarning)
+        sp_alias = cyclo.psd(x, nfft=128)
+        assert any(issubclass(w.category, DeprecationWarning) for w in rec)
+        assert torch.allclose(sp.S, sp_alias.S)

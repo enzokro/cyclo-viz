@@ -321,3 +321,22 @@ def test_candidates_beyond_what_is_proven(name, srcs, want):
     else:
         (c,) = cand
         assert abs(c["f0"] - want[0]) < 1e-5 and c["order"] == want[1] and abs(c["rate"] - want[2]) < 1e-5, c
+
+
+def test_isolated_subharmonic_does_not_hijack_rate():
+    """CY-18: an isolated weaker subharmonic at rate/12 (like GSM's TDMA burst line) without >=50%
+    of its harmonic comb present must not displace the stronger symbol rate."""
+    n = 1 << 16
+    rate = 0.12
+    sub = rate / 12                                   # 0.01: an isolated subharmonic line
+    x = cyclo.build({"seed": 3, "noise_db": -10, "sources": [
+        {"type": "linear", "constellation": "bpsk", "rate": rate, "carrier": 0.05, "pulse": "rrc", "rolloff": 0.5},
+    ]}).render(n)
+    t = torch.arange(n, dtype=torch.float64)
+    # Mild sinusoidal amplitude modulation adds a weaker cycle frequency at `sub` (|C| ~ 0.25 < 0.9)
+    env = (1.0 + 0.25 * torch.cos(2 * math.pi * sub * t)).to(torch.complex64)
+    y = x * env
+    dets = cyclo.search(y[: 1 << 15], 64)[0]
+    assert any(abs(d.alpha - sub) < 2e-4 for d in dets)   # subharmonic IS detected in the plane
+    r = blind.estimate_rate(y)
+    assert r is not None and abs(r - rate) < 1e-4, r

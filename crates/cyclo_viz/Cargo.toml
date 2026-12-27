@@ -1,0 +1,22 @@
+[package]
+name = "cyclo-viz"
+description = "Calibrated, multi-threaded cyclostationary signal processing estimators (TSM, FSM, FAM, Fast-SC, SSCA, CMS, CAF, blind detection) in pure Rust."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["dsp", "cyclostationary", "fft", "spectral-correlation", "signal-processing"]
+categories = ["science", "algorithms", "mathematics"]
+
+[lib]
+name = "cyclo_viz"
+path = "src/lib.rs"
+
+[dependencies]
+num-complex = "0.4"
+rayon = "1.10"
+rustfft = "6.2"

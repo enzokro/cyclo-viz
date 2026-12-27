@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: test · ${{ matrix.os }} · py${{ matrix.python }}
+    name: python · ${{ matrix.os }} · py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -47,37 +47,65 @@ jobs:
       - name: Test
         run: python -m pytest -q --durations=10
 
+  rust:
+    name: rust · cyclo-viz crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test -p cyclo-viz --release
+      - name: Build PyO3 native module
+        run: cargo build --release -p cyclo-viz-py
+
   package:
-    name: build and install the wheel
+    name: build and verify wheels
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Build sdist and wheel
+      - name: Build root and sub-package wheels
         run: |
           python -m pip install build twine
-          python -m build
-          python -m twine check --strict dist/*
-      - name: The wheel carries the app's static files and no tests
+          python -m build --outdir dist/root
+          python -m build --outdir dist/cyclo_learn packages/cyclo_learn
+          python -m build --outdir dist/cyclo_viz packages/cyclo_viz
+          python -m twine check --strict dist/root/* dist/cyclo_learn/* dist/cyclo_viz/*
+      - name: Verify wheel manifests contain static assets and no tests
         run: |
           python - <<'EOF'
           import glob, zipfile
-          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          for need in ("cyclo/__init__.py", "cyclo/io.py", "cyclo/py.typed", "cyclo_viz/static/index.html",
-                       "cyclo_viz/static/data/errata.md", "cyclo_viz/static/js/main.js",
-                       "cyclo_viz/static/js/agent.js", "cyclo_viz/static/js/command.js",
-                       "cyclo_viz/static/js/theme.js"):
-              assert need in names, need
-          assert not any(n.startswith(("tests/", "validation/")) for n in names), "tests leaked into the wheel"
-          print(len(names), "files")
+          root_whl = zipfile.ZipFile(glob.glob("dist/root/*.whl")[0]).namelist()
+          for need in ("cyclo/__init__.py", "cyclo_learn/__init__.py", "cyclo_learn/io.py", "cyclo_learn/py.typed",
+                       "cyclo_viz/static/index.html", "cyclo_viz/static/data/errata.md",
+                       "cyclo_viz/static/js/main.js", "cyclo_viz/static/js/agent.js",
+                       "cyclo_viz/static/js/command.js", "cyclo_viz/static/js/theme.js"):
+              assert need in root_whl, f"missing {need} in root wheel"
+          assert not any(n.startswith(("tests/", "validation/")) for n in root_whl), "tests leaked into root wheel"
+
+          learn_whl = zipfile.ZipFile(glob.glob("dist/cyclo_learn/*.whl")[0]).namelist()
+          for need in ("cyclo_learn/__init__.py", "cyclo_learn/experiment.py", "cyclo_learn/presets.py", "cyclo_learn/py.typed"):
+              assert need in learn_whl, f"missing {need} in cyclo_learn wheel"
+
+          viz_whl = zipfile.ZipFile(glob.glob("dist/cyclo_viz/*.whl")[0]).namelist()
+          for need in ("cyclo_viz/__init__.py", "cyclo_viz/backend.py", "cyclo_viz/static/index.html", "cyclo_viz/static/data/errata.md"):
+              assert need in viz_whl, f"missing {need} in cyclo_viz wheel"
+          print(f"root={len(root_whl)}, cyclo_learn={len(learn_whl)}, cyclo_viz={len(viz_whl)} files")
           EOF
       - name: Install the wheel alone and run the suite against it
         run: |
           python -m venv /tmp/wheel-env
           /tmp/wheel-env/bin/pip install "torch>=2.10" --index-url https://download.pytorch.org/whl/cpu
-          /tmp/wheel-env/bin/pip install "$(ls dist/*.whl)[viz]" pytest
+          /tmp/wheel-env/bin/pip install "$(ls dist/root/*.whl)[viz]" pytest
           cp -r tests /tmp/wheel-tests
           cd /tmp && OMP_NUM_THREADS=2 /tmp/wheel-env/bin/python -m pytest -q -x /tmp/wheel-tests
       - uses: actions/upload-artifact@v4

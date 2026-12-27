@@ -1,10 +1,13 @@
 [project]
 name = "cyclo-viz"
-version = "0.1.0"
-description = "A principled PyTorch toolbox for cyclostationary signal processing, and a living visualizer built on it."
+version = "0.2.0"
+description = "Discrete-time cyclostationary signal processing: cyclo_learn (Python/PyTorch theory & estimators) and cyclo_viz (interactive visualizer + Rust production DSP)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [
+    { name = "Chris Kroenke", email = "chris@enzokro.dev" },
+]
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.10",
@@ -13,6 +16,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://cycloviz.com"
+Documentation = "https://enzokro.dev"
 Repository = "https://github.com/enzokro/cyclo-viz"
 
 [project.optional-dependencies]
@@ -27,19 +31,28 @@ cyclo-viz = "cyclo_viz.__main__:main"
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools.packages.find]
-include = ["cyclo*"]
+[tool.setuptools]
+packages = ["cyclo", "cyclo_learn", "cyclo_viz"]
+
+[tool.setuptools.package-dir]
+cyclo = "cyclo"
+cyclo_learn = "packages/cyclo_learn/src/cyclo_learn"
+cyclo_viz = "packages/cyclo_viz/src/cyclo_viz"
 
 [tool.setuptools.package-data]
 cyclo = ["py.typed"]
+cyclo_learn = ["py.typed"]
 cyclo_viz = ["static/**/*"]
+
+[tool.setuptools.exclude-package-data]
+cyclo_viz = ["_native*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 130
-extend-exclude = [".venv"]
+extend-exclude = [".venv", "crates", "target"]
 
 [tool.ruff.lint]
 select = ["E9", "F"]      # syntax errors and pyflakes: undefined names, unused imports and variables
@@ -49,4 +62,5 @@ python_version = "3.11"
 ignore_missing_imports = true
 warn_unused_ignores = true
 check_untyped_defs = false
-files = ["cyclo", "cyclo_viz"]
+mypy_path = ["packages/cyclo_learn/src", "packages/cyclo_viz/src"]
+files = ["packages/cyclo_learn/src/cyclo_learn", "packages/cyclo_viz/src/cyclo_viz"]

@@ -1,52 +1,69 @@
-"""cyclo — a small, principled toolbox for cyclostationary signal processing in PyTorch.
+"""Backwards-compatible alias for `cyclo_learn`.
 
-Layers (each builds only on the ones above it):
-
-  pulses, alphabets, rng     the raw material: pulse shapes with their spectra, symbol statistics,
-                             counter-based random streams and walks
-  io                         recorded signals in the CSP Blog's .tim format
-  process                    signals as functions of continuous time, composed with operators,
-                             tracking the PAM 'atoms' they are made of
-  cpm                        continuous-phase modulation and Laurent's decomposition
-  signals, channel, spec     recipes (PSK, MSK, GMSK, OFDM, DSSS, AM, impacts …), channel operators,
-                             and declarative specs → Process
-  spectral, scf, caf, hos    estimators: channelizers, SCF/coherence (TSM, FSM, FAM, SSCA, CMS, Fast-SC),
-                             cyclic moments, cyclic cumulants
-  detect, blind, theory      blind cycle-frequency search, blind carrier/rate estimation, and the
-                             exact theory to check it all
-
-Units: time in samples, frequency in cycles/sample.
+The core PyTorch library now lives in `cyclo_learn`. Importing `cyclo` or any submodule
+(`cyclo.scf`, `cyclo.theory`, `cyclo.blind`, …) resolves directly to the corresponding
+`cyclo_learn` module object so existing code, tests, and notebooks keep working unchanged.
 """
-from importlib.metadata import PackageNotFoundError, version as _version
+from __future__ import annotations
 
-from . import alphabets, blind, caf, channel, cpm, detect, hos, io, pulses, registry, signals, spectral, theory
-from ._util import get_device
-from .alphabets import ALPHABETS, alphabet
-from .blind import blind_cumulants, estimate_carrier, estimate_rate
-from .caf import CAFStream, caf as cyclic_autocorrelation, cyclic_mean, find_lines, tv_autocorr
-from .detect import SearchResult, search, threshold
-from .hos import cyclic_cumulants
-from .io import read_tim, write_tim
-from .process import Atom, Process, Tone, awgn, const, pam, pam_train
-from .pulses import make_pulse
-from .registry import ESTIMATORS, Estimator
-from .scf import Plane, ProbeStream, Slice, cms, fam, fast_sc, scf_fsm, scf_slice, ssca, subband_probe
-from .spec import SOURCES, CHANNELS, build, schema
-from .spectral import Spectrum, demodulate, psd, stft
+import importlib
+import importlib.abc
+import importlib.machinery
+import sys
 
-__all__ = [
-    "Atom", "Process", "Tone", "Plane", "Slice", "Spectrum", "SearchResult", "Estimator", "ESTIMATORS",
-    "CAFStream", "ProbeStream",
-    "ALPHABETS", "SOURCES", "CHANNELS", "alphabets", "channel", "detect", "hos", "pulses", "registry", "signals",
-    "spectral",
-    "alphabet", "awgn", "blind", "blind_cumulants", "build", "caf", "cms", "const", "cpm",
-    "cyclic_autocorrelation", "cyclic_cumulants", "cyclic_mean", "demodulate", "estimate_carrier", "estimate_rate",
-    "fam", "fast_sc", "find_lines", "get_device", "io", "make_pulse", "pam", "pam_train", "psd", "read_tim",
-    "schema", "scf_fsm", "scf_slice", "search", "ssca", "stft", "subband_probe", "threshold", "theory",
-    "tv_autocorr", "write_tim",
-]
+import cyclo_learn as _target
+from cyclo_learn import *  # noqa: F401, F403
+from cyclo_learn import __all__, __version__  # noqa: F401
 
-try:
-    __version__ = _version("cyclo-viz")
-except PackageNotFoundError:                     # a source tree that was never installed
-    __version__ = "0+unknown"
+
+class _CycloAliasLoader(importlib.abc.Loader):
+    def __init__(self, target_name: str):
+        self.target_name = target_name
+        self._orig_spec = None
+        self._orig_pkg = None
+
+    def create_module(self, spec):
+        mod = importlib.import_module(self.target_name)
+        self._orig_spec = getattr(mod, "__spec__", None)
+        self._orig_pkg = getattr(mod, "__package__", None)
+        sys.modules[spec.name] = mod
+        return mod
+
+    def exec_module(self, module):
+        # Restore the target module's own __spec__/__package__ so relative imports inside
+        # `cyclo_learn.*` never see a mismatched `cyclo` parent spec.
+        if self._orig_spec is not None:
+            module.__spec__ = self._orig_spec
+        if self._orig_pkg is not None:
+            module.__package__ = self._orig_pkg
+        return None
+
+
+class _CycloAliasFinder(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path, target=None):
+        if not fullname.startswith("cyclo."):
+            return None
+        target_name = "cyclo_learn." + fullname.removeprefix("cyclo.")
+        try:
+            target_spec = importlib.util.find_spec(target_name)
+        except (ImportError, ValueError):
+            return None
+        if target_spec is None:
+            return None
+        return importlib.machinery.ModuleSpec(
+            fullname,
+            _CycloAliasLoader(target_name),
+            is_package=target_spec.submodule_search_locations is not None,
+        )
+
+
+if not any(isinstance(f, _CycloAliasFinder) for f in sys.meta_path):
+    sys.meta_path.insert(0, _CycloAliasFinder())
+
+
+def __getattr__(name: str):
+    return getattr(_target, name)
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(dir(_target)))

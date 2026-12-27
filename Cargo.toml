@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cyclo_viz",
+    "crates/cyclo_viz_py",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+authors = ["Chris Kroenke <chris@enzokro.dev>"]
+repository = "https://github.com/enzokro/cyclo-viz"
+homepage = "https://cycloviz.com"
+rust-version = "1.78"
