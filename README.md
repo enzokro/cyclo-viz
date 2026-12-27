@@ -2,7 +2,7 @@
 
 **Calibrated theory, estimators, and interactive visualization for cyclostationary signal processing.**
 
-**[cycloviz.com](https://cycloviz.com)** · **[Paper](paper/cycloviz_paper.md)** · **[Notebook tour](notebooks/cycloviz_tour.ipynb)** · **[Errata](docs/errata.md)** · [Chris Kroenke](https://enzokro.dev)
+**[cycloviz.com](https://cycloviz.com)** · **[Paper](paper/cycloviz_paper.md)** · **[Quick tour](notebooks/cycloviz_tour.ipynb)** · **[Full tutorial](notebooks/cyclostationarity_tutorial.ipynb)** · **[Errata](docs/errata.md)** · [Chris Kroenke](https://enzokro.dev)
 
 ![Bearing fault in the CycloViz 3D spectral coherence plane](docs/bearing.png)
 

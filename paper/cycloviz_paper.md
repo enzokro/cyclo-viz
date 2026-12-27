@@ -261,7 +261,7 @@ python paper/generate_figures.py
 pytest validation -q
 ```
 
-An executed Jupyter notebook walking through all major workflows lives at `notebooks/cycloviz_tour.ipynb`. If you use `cyclo_learn`, `cyclo_viz`, or the Rust `cyclo-viz` crate, please cite `CITATION.cff`:
+Two executed Jupyter notebooks accompany the suite: a short API tour at `notebooks/cycloviz_tour.ipynb` and a progressive tutorial from first principles to full channel composition at `notebooks/cyclostationarity_tutorial.ipynb`. If you use `cyclo_learn`, `cyclo_viz`, or the Rust `cyclo-viz` crate, please cite `CITATION.cff`:
 
 ```bibtex
 @software{kroenke2026cycloviz,
