@@ -1,5 +1,5 @@
 // Equations, accessible "i" popovers for every panel, timing telemetry inspector, and the Primer.
-import { $, bindDocScrollSpy, centerTocChip, el, scrollContainerTo } from "./util.js";
+import { $, bindDocScrollSpy, bindScrollFade, centerTocChip, el, scrollContainerTo } from "./util.js";
 
 export function tex(src, node, display = false) {
   if (window.katex) {
@@ -78,18 +78,29 @@ const INFO = {
 };
 
 let _activeAnchor = null;
+let _returnFocus = null;
+let _telemetryOpen = false;
 
 function positionPopover(pop, anchor) {
   _activeAnchor = anchor;
+  let focusClose = false;
+  if (!pop.classList.contains("on")) {
+    const ae = document.activeElement;
+    const usable = ae && ae !== document.body && !ae.closest('#cmd-modal, [aria-hidden="true"]');
+    _returnFocus = usable ? ae : ($("#cmd-trigger") || anchor);
+    if (!usable) focusClose = true;
+  }
   const bd = $("#popover-backdrop");
   const isSheet = window.matchMedia?.("(max-width: 768px)").matches;
   pop.classList.add("on");
   pop.classList.toggle("sheet", Boolean(isSheet));
+  pop.setAttribute("aria-modal", isSheet ? "true" : "false");
   pop.setAttribute("aria-hidden", "false");
   if (bd) bd.hidden = !isSheet;
   if (isSheet) {
     pop.style.left = "";
     pop.style.top = "";
+    requestAnimationFrame(() => pop.querySelector(".cmd-close")?.focus({ preventScroll: true }));
     return;
   }
   const w = pop.offsetWidth, h = pop.offsetHeight;
@@ -97,50 +108,76 @@ function positionPopover(pop, anchor) {
   if (!anchor) {
     pop.style.left = `${Math.max(12, Math.round((window.innerWidth - w) / 2))}px`;
     pop.style.top = `${Math.round(barH + 12)}px`;
+    requestAnimationFrame(() => pop.querySelector(".cmd-close")?.focus({ preventScroll: true }));
     return;
   }
   const r = anchor.getBoundingClientRect();
   pop.style.left = `${Math.max(12, Math.min(window.innerWidth - w - 12, r.right - w))}px`;
   pop.style.top = `${r.bottom + 8 + h > window.innerHeight ? Math.max(barH + 8, r.top - h - 8) : r.bottom + 8}px`;
+  if (focusClose) requestAnimationFrame(() => pop.querySelector(".cmd-close")?.focus({ preventScroll: true }));
 }
 
 export function closePopover() {
   const pop = $("#popover");
   const bd = $("#popover-backdrop");
+  const hadFocus = Boolean(pop && pop.contains(document.activeElement)) || document.activeElement === document.body;
+  const target = _returnFocus;
   _activeAnchor = null;
+  _returnFocus = null;
+  _telemetryOpen = false;
   if (bd) bd.hidden = true;
   if (!pop) return;
   pop.classList.remove("on", "sheet");
+  pop.setAttribute("aria-modal", "false");
   pop.setAttribute("aria-hidden", "true");
+  if (hadFocus && target?.isConnected && typeof target.focus === "function") {
+    try { target.focus(); } catch { /* ignore */ }
+  }
+}
+
+export function buildTelemetryGrid(meta, live, { compact = false } = {}) {
+  const grid = el("div", { class: "tm-grid" });
+  if (!meta) return grid;
+  const tm = meta.timings || {};
+  const r = live?.resolution || meta.resolution || {};
+  const addRow = (k, v) => grid.append(el("span", {}, k), el("b", {}, v));
+  const dt = Math.round(r.dt || 0);
+  const bt = Math.round((r.dt || 0) * (r.df || 0));
+  const dfDen = Math.round(1 / (r.df || 1 / 128));
+  addRow("Device", meta.device || "cpu");
+  addRow(compact ? "Block N" : "Block N", compact ? `${meta.n} (n₀=${meta.n0})` : `${meta.n} samples (n₀ = ${meta.n0})`);
+  addRow(compact ? "Δf" : "Resolution Δf", `1/${dfDen}`);
+  addRow(compact ? "Δt · Δf" : "Integration Δt", compact ? `${bt} (Δt ${dt})` : `${dt} samples (Δt·Δf = ${bt})`);
+  addRow(compact ? "Averages K" : "Effective averages K", `${(r.K || 0).toFixed(1)}`);
+  if (tm.render != null) addRow("Render", `${tm.render} ms`);
+  if (tm.plane_nc != null) addRow(compact ? "Plane" : "Plane (NC + Conj)", `${((tm.plane_nc || 0) + (tm.plane_c || 0)).toFixed(1)} ms`);
+  if (tm.theory_nc != null || tm.theory_c != null) addRow(compact ? "Theory" : "Exact theory", `${((tm.theory_nc || 0) + (tm.theory_c || 0)).toFixed(1)} ms`);
+  if (tm.search_nc != null) addRow(compact ? "SSCA" : "Blind SSCA search", `${((tm.search_nc || 0) + (tm.search_c || 0)).toFixed(1)} ms`);
+  if (tm.moments != null) addRow(compact ? "Moments" : "Cyclic moments", `${tm.moments} ms`);
+  if (tm.total != null) addRow(compact ? "Total" : "Total snapshot", `${tm.total} ms`);
+  if (live?.compute_ms != null) addRow(compact ? "Live tick" : "Last live tick", `${live.compute_ms} ms`);
+  return grid;
+}
+
+export function updateTelemetryPopover(meta, live) {
+  if (!_telemetryOpen || !meta) return;
+  const pop = $("#popover");
+  const old = pop?.querySelector(".tm-grid");
+  if (!pop?.classList.contains("on") || !old) return;
+  old.replaceWith(buildTelemetryGrid(meta, live));
 }
 
 export function showTelemetryPopover(anchor, meta, live) {
   const pop = $("#popover");
   if (!pop || !meta) return;
   if (pop.classList.contains("on") && _activeAnchor === anchor) { closePopover(); return; }
-  const tm = meta.timings || {};
-  const r = live?.resolution || meta.resolution || {};
-  const grid = el("div", { class: "tm-grid" });
-  const addRow = (k, v) => grid.append(el("span", {}, k), el("b", {}, v));
-  addRow("Device", meta.device || "cpu");
-  addRow("Block N", `${meta.n} samples (n₀ = ${meta.n0})`);
-  addRow("Resolution Δf", `1/${Math.round(1 / (r.df || 1 / 128))}`);
-  addRow("Integration Δt", `${Math.round(r.dt || 0)} samples (Δt·Δf = ${Math.round((r.dt || 0) * (r.df || 0))})`);
-  addRow("Effective averages K", `${(r.K || 0).toFixed(1)}`);
-  if (tm.render != null) addRow("Render", `${tm.render} ms`);
-  if (tm.plane_nc != null) addRow("Plane (NC + Conj)", `${((tm.plane_nc || 0) + (tm.plane_c || 0)).toFixed(1)} ms`);
-  if (tm.theory_nc != null || tm.theory_c != null) addRow("Exact theory", `${((tm.theory_nc || 0) + (tm.theory_c || 0)).toFixed(1)} ms`);
-  if (tm.search_nc != null) addRow("Blind SSCA search", `${((tm.search_nc || 0) + (tm.search_c || 0)).toFixed(1)} ms`);
-  if (tm.moments != null) addRow("Cyclic moments", `${tm.moments} ms`);
-  if (tm.total != null) addRow("Total snapshot", `${tm.total} ms`);
-  if (live?.compute_ms != null) addRow("Last live tick", `${live.compute_ms} ms`);
-
+  _telemetryOpen = true;
   pop.replaceChildren(
     el("div", { class: "popover-head" },
       el("h4", {}, "Compute & resolution telemetry"),
       el("button", { type: "button", class: "cmd-close", "aria-label": "Close", onclick: closePopover }, "×"),
     ),
-    grid,
+    buildTelemetryGrid(meta, live),
   );
   positionPopover(pop, anchor);
 }
@@ -156,6 +193,7 @@ export function initPopovers() {
     if (key === "slice" && document.querySelector("#side2 .tabsel .on")?.dataset.v === "hos") key = "hos";
     const info = INFO[key];
     if (!info) return;
+    _telemetryOpen = false;
     const eq = el("div", { class: "disp" });
     pop.replaceChildren(
       el("div", { class: "popover-head" },
@@ -224,7 +262,7 @@ const PRIMER = [
   {
     n: "07", id: "p-resolution", short: "Resolution & Δt·Δf",
     title: "Resolution and reliability",
-    body: "Spectral resolution Δf trades against integration time Δt. Reliable estimation requires Δt·Δf ≫ 1, with cycle-frequency resolution Δα ≈ 1/Δt. Press Space in the visualizer to watch features emerge from noise as Δt grows.",
+    body: "Spectral resolution Δf trades against integration time Δt. Reliable estimation requires Δt·Δf ≫ 1, with cycle-frequency resolution Δα ≈ 1/Δt. Press Live (or Space) in the visualizer to watch features emerge from noise as Δt grows.",
     eq: String.raw`\Delta t\,\Delta f\gg1,\qquad \Delta\alpha\approx 1/\Delta t`,
     try: { preset: "bpsk", play: true, label: "Stream live" },
   },
@@ -350,6 +388,7 @@ export function initPrimerPage(root, { onLaunch, onJumpSection }) {
   );
 
   root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
+  bindScrollFade(tocNav);
 
   // Scroll-spy active chapter highlight (works across desktop container & mobile window scrolling)
   const setActive = (id) => {

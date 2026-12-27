@@ -3,11 +3,11 @@
 import { context, floatTexture, lutCss, lutTexture, mat4, program, QUAD_VS, quad, upload } from "./gl.js";
 import { MONO, SANS } from "./plot.js";
 import { hexVec3, rgba, T } from "./theme.js";
-import { clamp, fitCanvas, fmtA, fmtF, haloText, ticks } from "./util.js";
+import { clamp, fitCanvas, fmtA, fmtF, haloText, placeTip, ticks } from "./util.js";
 
 const GX = 192, GZ = 256;          // surface mesh resolution (data is sampled with linear filtering)
 const H = 0.85;                    // height of v = 1
-const MARGIN = { l: 46, r: 14, t: 10, b: 30 };
+const MARGIN = { l: 50, r: 14, t: 10, b: 30 };
 
 const SURF_VS = `#version 300 es
 in vec2 a_uv;
@@ -194,6 +194,11 @@ export class Hero {
   setSelection(sel) { this.sel = sel; }
   setMode(m) { this.mode = m; this.hover = null; this.tip.style.opacity = 0; this._syncTouchAction(); this.lastTouch = performance.now(); }
   clearHover() { this.hover = null; this.tip.style.opacity = 0; }
+  resetCamera() {
+    this.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 };
+    this.swayBase = null;
+    this.lastTouch = performance.now();
+  }
   _syncTouchAction() {
     if (!this.ovl) return;
     this.ovl.style.touchAction = this.mode === "3d" ? "none" : "pan-y";
@@ -231,7 +236,7 @@ export class Hero {
 
   _mapRect() {
     const r = this.ovl.getBoundingClientRect();
-    const left = this.view && (Math.abs(this.view.hi) < 0.1 || this.view.conj) ? 54 : MARGIN.l;
+    const left = this.view && (Math.abs(this.view.hi) < 0.1 || this.view.conj) ? 58 : MARGIN.l;
     return { x: left, y: MARGIN.t, w: Math.max(40, r.width - left - 54), h: Math.max(40, r.height - MARGIN.t - MARGIN.b) };
   }
 
@@ -303,6 +308,7 @@ export class Hero {
         drag = { id: remId, isTouch: e.pointerType === "touch", x: rem.x, y: rem.y, yaw: this.cam.yaw, pitch: this.cam.pitch, moved: true, split: false };
       } else if (ptrs.size === 0) {
         hadPinch = false;
+        c.style.cursor = this.mode === "3d" ? "grab" : "crosshair";
         if (e.pointerType === "touch") { this.hover = null; this.tip.style.opacity = 0; }
       }
     };
@@ -340,10 +346,12 @@ export class Hero {
         const slop = drag.isTouch ? 9 : 3;
         if (Math.hypot(dx, dy) > slop) drag.moved = true;
         if (drag.split) {
+          c.style.cursor = "ew-resize";
           const R = this._mapRect();
           this.split = clamp((e.clientX - r.left - R.x) / R.w, 0, 1);
           this.root.dispatchEvent(new CustomEvent("split", { detail: this.split }));
         } else if (this.mode === "3d" && drag.moved) {
+          c.style.cursor = "grabbing";
           this.cam.yaw = drag.yaw - dx * 0.006;
           this.cam.pitch = clamp(drag.pitch + dy * 0.005, 0.08, 1.45);
         }
@@ -353,7 +361,7 @@ export class Hero {
       if (e.pointerType === "touch") return;
       this.hover = this.pick(e.clientX - r.left, e.clientY - r.top);
       this.hoverPx = [e.clientX - r.left, e.clientY - r.top];
-      c.style.cursor = this.mode === "map" && this._nearSplit(e, 8) ? "ew-resize" : this.mode === "3d" ? (drag ? "grabbing" : "grab") : "crosshair";
+      c.style.cursor = this.mode === "map" && this._nearSplit(e, 8) ? "ew-resize" : this.mode === "3d" ? "grab" : "crosshair";
     });
     c.addEventListener("pointerup", (e) => endPtr(e, true));
     c.addEventListener("pointercancel", (e) => endPtr(e, false));
@@ -365,7 +373,7 @@ export class Hero {
       this.cam.dist = clamp(this.cam.dist * Math.exp(e.deltaY * 0.0012), 1.6, 8);
       this.lastTouch = performance.now();
     }, { passive: false });
-    c.addEventListener("dblclick", () => { this.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 }; });
+    c.addEventListener("dblclick", () => this.resetCamera());
   }
 
   _nearSplit(e, tol = 8) {
@@ -531,9 +539,14 @@ export class Hero {
         ? (r.width < 460 ? "α (conj)" : "α  (conjugate)")
         : (r.width < 460 ? "α (cycle freq)" : "α  (cycle frequency)");
       const hw = ctx.measureText(label).width / 2 + 8;
-      const ax = clamp(sA[0], hw, Math.max(hw, r.width - 66 - hw));
+      let ax = clamp(sA[0], hw, Math.max(hw, r.width - 66 - hw));
       const desiredY = isFinite(topAlphaY) ? Math.min(sA[1] - 12, topAlphaY - 18) : sA[1];
-      const ay = clamp(desiredY, 46, r.height - 16);
+      let ay = clamp(desiredY, 16, r.height - 16);
+      // Avoid overlapping .hero-hud (top-left Orbit/Reset pill) without crushing down onto topAlphaY
+      if (ax - hw < 130 && ay < 46) {
+        if (isFinite(topAlphaY) && topAlphaY >= 64) ay = 46;
+        else ax = clamp(134 + hw, hw, Math.max(hw, r.width - 66 - hw));
+      }
       haloText(ctx, label, ax, ay, v.conj ? T.conj : T.nc);
     }
     if (this.sel && this.sel.conj === v.conj) {
@@ -585,7 +598,7 @@ export class Hero {
     }
     ctx.fillStyle = T.ink2; ctx.textBaseline = "bottom"; ctx.fillText("f", R.x + R.w - 6, r.height - 1);
     ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillStyle = T.ink3;
-    for (const a of ticks(v.lo, v.hi, Math.max(4, Math.min(6, Math.round(R.h / 42))))) ctx.fillText(fmtTick(a), R.x - 6, Y(a));
+    for (const a of ticks(v.lo, v.hi, Math.max(4, Math.min(6, Math.round(R.h / 42))))) ctx.fillText(fmtTick(a), R.x - 9, Y(a));
     ctx.save(); ctx.translate(10, R.y + R.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
     ctx.fillStyle = v.conj ? T.conj : T.nc; ctx.fillText(v.conj ? "α (conj)" : "α", 0, 0); ctx.restore();
     // theory and detection ticks along the edges
@@ -608,11 +621,19 @@ export class Hero {
       ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = 1;
     }
     if (v.th && this.split > 0.001 && this.split < 0.999) {
-      const sx = R.x + this.split * R.w;
+      const sx = R.x + this.split * R.w, sy = R.y + R.h / 2;
       ctx.font = `600 10px ${SANS}`; ctx.textBaseline = "top";
       ctx.textAlign = "right"; haloText(ctx, "ESTIMATE", sx - 8, R.y + 6, T.ink);
       ctx.textAlign = "left"; haloText(ctx, "THEORY", sx + 8, R.y + 6, T.theory);
-      ctx.fillStyle = T.theory; ctx.beginPath(); ctx.arc(sx, R.y + R.h / 2, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.fillStyle = T.halo; ctx.beginPath(); ctx.arc(sx, sy, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = T.theory; ctx.beginPath(); ctx.arc(sx, sy, 8.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = T.isLight ? "#fff" : "#090b11"; ctx.lineWidth = 1.45; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(sx - 2.2, sy - 2.6); ctx.lineTo(sx - 4.4, sy); ctx.lineTo(sx - 2.2, sy + 2.6);
+      ctx.moveTo(sx + 2.2, sy - 2.6); ctx.lineTo(sx + 4.4, sy); ctx.lineTo(sx + 2.2, sy + 2.6);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -644,9 +665,7 @@ export class Hero {
       ${near && Math.abs(near.alpha - h.alpha) < tol ? `<div class="th">theory: ${near.label}</div>` : ""}`;
     const [px, py] = this.hoverPx;
     const rect = this.ovl.getBoundingClientRect();
-    const tw = t.offsetWidth || 190, th = t.offsetHeight || 60;
-    t.style.left = `${px + 14 + tw > rect.width - 8 ? Math.max(8, px - tw - 14) : px + 14}px`;
-    t.style.top = `${py + 14 + th > rect.height - 8 ? Math.max(8, py - th - 14) : py + 14}px`;
+    placeTip(t, px, py, rect.width, rect.height, 14);
     t.style.opacity = 1;
   }
 }

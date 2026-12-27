@@ -3,15 +3,15 @@
 import { AgentBrief, toPythonSnippet } from "./agent.js";
 import { Channelizer } from "./channelizer.js";
 import { CommandPalette } from "./command.js";
-import { Composer, sourceTitle } from "./composer.js";
+import { Composer, closeFloatMenus, sourceTitle } from "./composer.js";
 import { DataPage } from "./data.js";
 import { initErrataPage } from "./errata.js";
-import { closePopover, initPopovers, initPrimerPage, showTelemetryPopover } from "./explain.js";
+import { closePopover, initPopovers, initPrimerPage, showTelemetryPopover, updateTelemetryPopover } from "./explain.js";
 import { Hero } from "./hero.js";
 import { Moments } from "./moments.js";
 import { CycleProfile, Probe, SidePanel, hz } from "./panels.js";
 import { applyTheme, loadSavedTheme, T, THEME_LIST } from "./theme.js";
-import { $, $$, cmags, debounce, isContainerScrollable, observeSize, scrollContainerTo } from "./util.js";
+import { $, $$, bindScrollFade, cmags, debounce, isContainerScrollable, observeSize, scrollContainerTo } from "./util.js";
 import { decode } from "./wire.js";
 
 const ENGINE_PREF_KEYS = new Set(["estimator", "n", "nchan", "pfa", "live_chunk", "live_frames"]);
@@ -126,6 +126,8 @@ function syncEngineOverrideUI() {
   composer?.setEngineOverrideCount(count);
   const dot = $("#controls-dot");
   if (dot) dot.hidden = count === 0;
+  const sdot = $("#sidebar-dot");
+  if (sdot) sdot.hidden = count === 0;
 }
 
 function recordUserAnalysis(partial) {
@@ -154,7 +156,7 @@ function resetAnalysisDefaults() {
   composer?.load(S.spec, S.analysis, S.preset);
   syncEngineOverrideUI();
   configure({ analysis: S.analysis, keep_selection: true });
-  toast("Engine settings reset to defaults");
+  toast("Backend settings reset to defaults");
 }
 
 function currentSceneTitle() {
@@ -361,7 +363,11 @@ async function boot() {
   hero = new Hero($("#hero"), { onSelect: (s) => select(snapSel(s)) });
   chan = new Channelizer($("#wf"), { onPair: (s) => select(snapSel(s, true)), hint: $("#wf-hint"), cancelBtn: $("#wf-cancel") });
   cdp = new CycleProfile($("#cdp"), { onPick: ({ alpha, conj, f }) => select({ alpha, conj, f: f != null ? f : peakF(alpha, conj) }) });
-  side = new SidePanel($("#side2"));
+  side = new SidePanel($("#side2"), {
+    onPickF: (f) => {
+      if (S.sel) select({ alpha: S.sel.alpha, f, conj: S.sel.conj });
+    },
+  });
   probe = new Probe($("#probe"));
   moments = new Moments($("#moments"));
 
@@ -573,7 +579,7 @@ async function boot() {
 
   const syncComposerInert = () => {
     const comp = $("#composer");
-    if (comp) comp.inert = mqMobile.matches && !S.drawerOpen;
+    if (comp) comp.inert = mqMobile.matches ? !S.drawerOpen : !S.sidebarOpen;
   };
   syncComposerInert();
   mqMobile.addEventListener?.("change", () => {
@@ -1087,6 +1093,9 @@ function setLayout(layout) {
   syncNavState();
 }
 
+const SVG_EXPAND = '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5 6.8 9.2"/>';
+const SVG_RESTORE = '<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 13.5 2.5M6.5 9.5 2.5 13.5"/>';
+
 function setExpanded(panelId) {
   const prev = S.expanded;
   const next = panelId === S.expanded ? null : panelId;
@@ -1094,7 +1103,17 @@ function setExpanded(panelId) {
   S.expanded = next;
   const stage = $("#stage");
   stage.classList.toggle("has-expanded", !!S.expanded);
-  $$(".panel").forEach((p) => p.classList.toggle("expanded", p.id === S.expanded));
+  $$(".panel").forEach((p) => {
+    const isExp = p.id === S.expanded;
+    p.classList.toggle("expanded", isExp);
+    const btn = p.querySelector(".expand-btn");
+    if (btn) {
+      btn.setAttribute("aria-pressed", isExp ? "true" : "false");
+      btn.title = isExp ? "Restore layout (Esc)" : "Expand panel";
+      const svg = btn.querySelector("svg");
+      if (svg) svg.innerHTML = isExp ? SVG_RESTORE : SVG_EXPAND;
+    }
+  });
   if (mqMobile.matches) {
     if (next) {
       requestAnimationFrame(() => scrollContainerTo(null, document.getElementById(next), { smooth: false, offset: 8 }));
@@ -1107,7 +1126,7 @@ function setExpanded(panelId) {
 function applyPageDom(rawPage) {
   const page = normalizePage(rawPage) || "visualizer";
   closePopover();
-  document.querySelectorAll(".float-menu").forEach((m) => m.remove());
+  closeFloatMenus();
   if (page !== "visualizer") {
     if (S.drawerOpen) setDrawer(false);
     if (S.playing) togglePlay();
@@ -1265,21 +1284,29 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
 }
 
 function setDrawer(open) {
+  const wasOpen = S.drawerOpen;
   S.drawerOpen = Boolean(open);
+  const comp = $("#composer");
+  const hadFocus = Boolean(comp && comp.contains(document.activeElement));
   if (!S.drawerOpen) {
     S.drawerTall = false;
     $("#body").classList.remove("drawer-tall");
-    document.querySelectorAll(".float-menu, .inline-picker").forEach((m) => m.remove());
+    closeFloatMenus();
   }
   $("#body").classList.toggle("drawer-open", S.drawerOpen);
-  const comp = $("#composer");
-  if (comp) comp.inert = mqMobile.matches && !S.drawerOpen;
+  if (comp) comp.inert = mqMobile.matches ? !S.drawerOpen : !S.sidebarOpen;
   const bd = $("#drawer-backdrop");
   if (bd) bd.hidden = !S.drawerOpen;
   const btn = $("#controls-toggle");
   if (btn) {
     btn.classList.toggle("on", S.drawerOpen);
     btn.setAttribute("aria-expanded", S.drawerOpen ? "true" : "false");
+  }
+  if (!wasOpen && S.drawerOpen) {
+    requestAnimationFrame(() => { try { comp?.focus({ preventScroll: true }); } catch { /* ignore */ } });
+  } else if (wasOpen && !S.drawerOpen && hadFocus) {
+    const dest = mqMobile.matches ? btn : (S.sidebarOpen ? $("#sidebar-toggle") : $("#sidebar-expand"));
+    try { dest?.focus({ preventScroll: true }); } catch { /* ignore */ }
   }
 }
 
@@ -1294,9 +1321,18 @@ function toggleSidebar() {
     setDrawer(!S.drawerOpen);
     return;
   }
+  const comp = $("#composer");
+  const focusInComp = Boolean(comp && comp.contains(document.activeElement));
+  const focusOnExpand = document.activeElement === $("#sidebar-expand");
   S.sidebarOpen = !S.sidebarOpen;
   $("#body").classList.toggle("collapsed", !S.sidebarOpen);
+  if (comp) comp.inert = !S.sidebarOpen;
   $("#sidebar-toggle")?.classList.toggle("on", !S.sidebarOpen);
+  if (!S.sidebarOpen && focusInComp) {
+    try { $("#sidebar-expand")?.focus({ preventScroll: true }); } catch { /* ignore */ }
+  } else if (S.sidebarOpen && focusOnExpand) {
+    try { $("#sidebar-toggle")?.focus({ preventScroll: true }); } catch { /* ignore */ }
+  }
 }
 
 function setColormap(cm, silent = false) {
@@ -1430,28 +1466,22 @@ function wireTools(api) {
   $("#play").onclick = togglePlay;
   $("#stats").onclick = () => showTelemetryPopover($("#stats"), S.snap?.meta, S.liveMeta);
 
+  const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+  const cmdKbd = $("#cmd-trigger kbd");
+  if (cmdKbd && !isMac) cmdKbd.textContent = "Ctrl K";
+  bindScrollFade($("#page-nav"));
+
   $("#cam-orbit").onclick = () => {
     hero.autoRotate = !hero.autoRotate;
     $("#cam-orbit").classList.toggle("on", hero.autoRotate);
   };
-  $("#cam-reset").onclick = () => {
-    hero.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 };
-    hero.lastTouch = performance.now();
-  };
+  $("#cam-reset").onclick = () => hero.resetCamera();
 
   window.addEventListener("keydown", (e) => {
     if (cmd.open) return;
-    if (e.target.closest("input, select, textarea")) {
+    const isTextEditable = Boolean(e.target.closest('textarea, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])'));
+    if (isTextEditable) {
       if (e.key === "Escape") e.target.blur();
-      return;
-    }
-    if (e.key === "Escape") {
-      const floats = document.querySelectorAll(".float-menu");
-      if (floats.length) { floats.forEach((m) => m.remove()); return; }
-      if ($("#popover")?.classList.contains("on")) { closePopover(); return; }
-      if (S.drawerOpen) { setDrawer(false); return; }
-      if (S.page !== "visualizer") { setPage("visualizer"); return; }
-      if (S.expanded) { setExpanded(null); return; }
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -1460,11 +1490,28 @@ function wireTools(api) {
       e.shiftKey ? redo() : undo();
       return;
     }
+    if (e.target.closest("select")) {
+      if (e.key === "Escape") e.target.blur();
+      return;
+    }
+    if (e.key === "Escape") {
+      if (chan?.pending != null) { chan.cancelPending(); return; }
+      if (document.querySelector(".float-menu, .inline-picker")) { closeFloatMenus(); return; }
+      if ($("#popover")?.classList.contains("on")) { closePopover(); return; }
+      if (S.drawerOpen) { setDrawer(false); return; }
+      if (S.page !== "visualizer") { setPage("visualizer"); return; }
+      if (S.expanded) { setExpanded(null); return; }
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "?") { setPage(S.page === "overview" ? "visualizer" : "overview"); return; }
     if (e.key === "/" && S.page === "errata") { e.preventDefault(); errataApi?.focusSearch(); return; }
     if (S.page !== "visualizer") return;
-    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    if (e.code === "Space") {
+      if (e.target.closest('button, summary, a[href], input[type="checkbox"], input[type="radio"]')) return;
+      e.preventDefault();
+      togglePlay();
+    }
     else if (e.key === "m" || e.key === "M") api.setMode(S.view.mode === "3d" ? "map" : "3d");
     else if (e.key === "c" || e.key === "C") setKind(!S.view.conj);
     else if (e.key === "[") toggleSidebar();
@@ -1555,6 +1602,8 @@ function stats(meta, live) {
   const nStr = meta.n >= 1024 ? `${meta.n / 1024}k` : `${meta.n}`;
   const btStr = `${Math.round(dt * df)}`;
   $("#stats").innerHTML = `<span class="st-n"><b>${nStr}</b></span><span class="st-bt">ΔtΔf <b>${btStr}</b></span><span class="st-ms"><b>${tStr}</b></span>`;
+  composer?.setTelemetry(meta, live);
+  updateTelemetryPopover(meta, live);
 }
 
 let toastT;

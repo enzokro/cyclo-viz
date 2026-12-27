@@ -1,5 +1,5 @@
 // Errata appendix — rendered from /api/errata (docs/errata.md) in a 3-column publication layout.
-import { $, bindDocScrollSpy, centerTocChip, el, isContainerScrollable, scrollContainerTo } from "./util.js";
+import { $, bindDocScrollSpy, bindScrollFade, centerTocChip, el, isContainerScrollable, scrollContainerTo } from "./util.js";
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -72,10 +72,27 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     type: "search", id: "errata-search", class: "errata-search",
     placeholder: "Filter by ID, source, or test…", "aria-label": "Filter errata",
   });
+  const searchKbd = el("kbd", {}, "/");
+  const clearBtn = el("button", {
+    type: "button", class: "errata-clear", "aria-label": "Clear filter", title: "Clear filter", hidden: true,
+    onclick: () => {
+      state.query = "";
+      searchInput.value = "";
+      syncSearchChrome();
+      renderSections();
+      if (!window.matchMedia?.("(pointer: coarse)").matches) searchInput.focus();
+    },
+  }, "×");
+  const syncSearchChrome = () => {
+    const hasQ = Boolean(searchInput.value.trim());
+    clearBtn.hidden = !hasQ;
+    searchKbd.hidden = hasQ;
+  };
   const searchWrap = el("div", { class: "errata-search-wrap" },
     el("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", html: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>' }),
     searchInput,
-    el("kbd", {}, "/"),
+    clearBtn,
+    searchKbd,
   );
 
   const tocNav = el("nav", { class: "doc-toc-list", "aria-label": "References" });
@@ -91,7 +108,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
         if (!document.getElementById(targetId) && (state.filter !== "all" || state.query)) {
           state.filter = "all";
           state.query = "";
-          if (searchInput) searchInput.value = "";
+          if (searchInput) { searchInput.value = ""; syncSearchChrome(); }
           syncFilters();
           renderSections();
         }
@@ -277,7 +294,20 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     }
 
     if (!shownSecs) {
-      frag.append(el("div", { class: "doc-empty" }, "No entries match the current filter."));
+      frag.append(el("div", { class: "doc-empty" },
+        el("div", {}, "No entries match the current filter."),
+        el("button", {
+          type: "button", class: "primer-try subtle", style: { marginTop: "10px" },
+          onclick: () => {
+            state.filter = "all";
+            state.query = "";
+            searchInput.value = "";
+            syncSearchChrome();
+            syncFilters();
+            renderSections();
+          },
+        }, "Reset filters"),
+      ));
     }
     listWrap.replaceChildren(frag);
     matchCount.textContent = state.filter === "all" && !state.query.trim()
@@ -298,6 +328,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
   if (searchInput) {
     searchInput.addEventListener("input", () => {
       state.query = searchInput.value;
+      syncSearchChrome();
       renderSections();
     });
   }
@@ -320,6 +351,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
   );
 
   root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
+  bindScrollFade(tocNav);
   renderSections();
   return {
     focusSearch: () => {

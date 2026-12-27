@@ -51,9 +51,10 @@ export class Channelizer {
       c.addEventListener("click", (e) => this._click(e, c));
     }
     if (this.cancelBtn) this.cancelBtn.onclick = () => this._setPending(null);
-    this._mqCompact = window.matchMedia?.("(pointer: coarse), (max-width: 1180px)");
-    this._mqCompact?.addEventListener?.("change", () => this._setPending(this.pending));
-    window.addEventListener("keydown", (e) => { if (e.key === "Escape") this._setPending(null); });
+    this._setPending(null);
+  }
+
+  cancelPending() {
     this._setPending(null);
   }
 
@@ -71,15 +72,13 @@ export class Channelizer {
   _setPending(f) {
     this.pending = f;
     if (this.cancelBtn) this.cancelBtn.hidden = f == null;
-    const compact = Boolean(this._mqCompact?.matches);
-    const isCoarse = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
-    const verb = isCoarse ? "tap" : "click";
     if (f == null) {
-      this.hint.textContent = compact
-        ? `${verb} 2 bands${this.pairConj ? " (conj)" : ""}`
-        : "click 2 bands · ⌥ conj";
+      this.hint.textContent = "2 bands";
+      this.hint.title = "Pick two sub-bands to correlate · hold Alt to invert NC/Conj";
     } else {
-      this.hint.textContent = `f₁=${fmtF(f)} → ${verb} f₂${this.pairConj ? " (conj)" : ""}`;
+      const fShort = (f >= 0 ? "+" : "−") + Math.abs(f).toFixed(3);
+      this.hint.textContent = `f₁ ${fShort}→f₂`;
+      this.hint.title = `Selected f₁ = ${fmtF(f)} · pick second band (${this.pairConj ? "conjugate" : "non-conjugate"})`;
     }
   }
 
@@ -89,7 +88,7 @@ export class Channelizer {
     if (this.pending == null) return this._setPending(f);
     const f1 = this.pending, f2 = f;
     this._setPending(null);
-    const conj = e.altKey || this.pairConj;
+    const conj = e.altKey ? !this.pairConj : this.pairConj;
     if (conj) this.onPair({ f: (f1 - f2) / 2, alpha: f1 + f2, conj: true });
     else this.onPair({ f: (f1 + f2) / 2, alpha: Math.abs(f1 - f2), conj: false, fsign: Math.sign(f1 - f2) });
   }
@@ -209,7 +208,12 @@ export class Channelizer {
     if (this.hoverF != null && d.f.length) {
       const idx = Math.max(0, Math.min(d.f.length - 1, Math.round((this.hoverF + 0.5) * d.f.length)));
       ctx.textAlign = "right";
-      haloText(ctx, `f ${fmtF(this.hoverF)} · ${d.est[idx].toFixed(1)} dB`, ax.R.x + ax.R.w - 4, ax.R.y + 1, T.ink);
+      let txt = `f ${fmtF(this.hoverF)} · ${d.est[idx].toFixed(1)} dB`;
+      if (this.pending != null) {
+        const candA = this.pairConj ? this.pending + this.hoverF : Math.abs(this.hoverF - this.pending);
+        txt = `f₂ ${fmtF(this.hoverF)} · α ${fmtA(candA)}`;
+      }
+      haloText(ctx, txt, ax.R.x + ax.R.w - 4, ax.R.y + 1, this.pending != null ? (this.pairConj ? T.conj : T.nc) : T.ink);
     }
     const X = (f) => ax.X(f);
     this._markers(ctx, X, ax.R.y, ax.R.y + ax.R.h);

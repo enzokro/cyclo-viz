@@ -122,6 +122,56 @@ export function scrollIntoList(list, item, pad = 6) {
   else if (ir.bottom > lr.bottom - pad) list.scrollTop += ir.bottom - (lr.bottom - pad);
 }
 
+// Position an absolute canvas tooltip safely within [6, W-6] × [6, H-6] without shrink-wrap lag.
+export function placeTip(tip, px, py, W, H, pad = 12) {
+  tip.style.left = "0px";
+  tip.style.top = "0px";
+  const tw = tip.offsetWidth || 180, th = tip.offsetHeight || 48;
+  const x = px + pad + tw > W - 6 ? Math.max(6, px - tw - pad) : Math.max(6, px + pad);
+  const y = py - th - 8 < 6 ? Math.min(Math.max(6, H - th - 6), py + pad) : Math.max(6, py - th - 8);
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+}
+
+// Dynamic edge-fade cue for horizontally scrollable strips (only fades edges that actually overflow).
+export function bindScrollFade(node, { wheelX = false } = {}) {
+  if (!node) return { update() {}, disconnect() {} };
+  node.classList.add("scroll-fade");
+  const update = () => {
+    const maxScroll = node.scrollWidth - node.clientWidth;
+    if (maxScroll <= 3) {
+      node.classList.remove("fade-l", "fade-r");
+      return;
+    }
+    node.classList.toggle("fade-l", node.scrollLeft > 4);
+    node.classList.toggle("fade-r", node.scrollLeft < maxScroll - 4);
+  };
+  const onWheel = (e) => {
+    if (!wheelX || node.scrollWidth <= node.clientWidth + 2) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      node.scrollLeft += e.deltaY;
+    }
+  };
+  node.addEventListener("scroll", update, { passive: true });
+  if (wheelX) node.addEventListener("wheel", onWheel, { passive: false });
+  const ro = new ResizeObserver(update);
+  ro.observe(node);
+  const mo = new MutationObserver(update);
+  mo.observe(node, { childList: true, subtree: true, characterData: true });
+  document.fonts?.ready?.then(update);
+  requestAnimationFrame(update);
+  return {
+    update: () => requestAnimationFrame(update),
+    disconnect: () => {
+      ro.disconnect();
+      mo.disconnect();
+      node.removeEventListener("scroll", update);
+      if (wheelX) node.removeEventListener("wheel", onWheel);
+    },
+  };
+}
+
 // Center an active horizontal TOC pill inside its scrollable nav rail (never scrolls the viewport).
 export function centerTocChip(link) {
   const nav = link?.closest(".doc-toc-list");

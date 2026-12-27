@@ -4,7 +4,7 @@
 import { lutRGB } from "./gl.js";
 import { MONO, SANS } from "./plot.js";
 import { onThemeChange, rgba, T } from "./theme.js";
-import { clamp, el, fitCanvas, fmtA, haloText, TAU } from "./util.js";
+import { bindScrollFade, clamp, el, fitCanvas, fmtA, haloText, TAU } from "./util.js";
 
 const NT = 360;
 
@@ -24,7 +24,74 @@ export class Moments {
     this.labels = { 0: {}, 1: {} };
     this._synTimers = [];
     this._synthesizing = false;
+    this._plotBox = null;
+    this._scrubbing = false;
+    this._hoverT = null;
+    this._pinnedT = null;
+    this._chipsFade = bindScrollFade(this.chips, { wheelX: true });
+    this._bindScrub();
     onThemeChange(() => { this.dirty = true; });
+  }
+
+  _bindScrub() {
+    const c = this.canvas;
+    c.style.touchAction = "pan-y";
+    let touchTap = null;
+    const tFromEvent = (e) => {
+      const b = this._plotBox;
+      if (!b) return null;
+      const r = c.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      if (px < b.L - 6 || px > b.L + b.W + 6 || py < b.top - 4 || py > b.top + b.Hh + 4) return null;
+      return clamp((px - b.L) / b.W, 0, 1) * b.spanT;
+    };
+    c.addEventListener("pointerdown", (e) => {
+      const t = tFromEvent(e);
+      if (t == null) return;
+      if (e.pointerType === "touch") {
+        touchTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t, moved: false };
+        return;
+      }
+      this._scrubbing = true;
+      this._pinnedT = null;
+      this.t0 = t;
+      this._hoverT = t;
+      try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      c.style.cursor = "ew-resize";
+    });
+    c.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") {
+        if (touchTap && touchTap.id === e.pointerId && Math.hypot(e.clientX - touchTap.x, e.clientY - touchTap.y) > 10) {
+          touchTap.moved = true;
+        }
+        return;
+      }
+      const t = tFromEvent(e);
+      if (this._scrubbing) {
+        if (t != null) { this.t0 = t; this._hoverT = t; }
+        return;
+      }
+      this._hoverT = t;
+      c.style.cursor = t != null ? "ew-resize" : "default";
+    });
+    const endScrub = (e) => {
+      if (e.pointerType === "touch") {
+        if (touchTap && touchTap.id === e.pointerId && !touchTap.moved) {
+          const span = this._plotBox?.spanT || 1;
+          this._pinnedT = this._pinnedT != null && Math.abs(this._pinnedT - touchTap.t) < span * 0.05 ? null : touchTap.t;
+          if (this._pinnedT != null) this.t0 = this._pinnedT;
+        }
+        touchTap = null;
+        return;
+      }
+      this._scrubbing = false;
+      c.style.cursor = this._hoverT != null ? "ew-resize" : "default";
+    };
+    c.addEventListener("pointerup", endScrub);
+    c.addEventListener("pointercancel", () => { touchTap = null; this._scrubbing = false; this._hoverT = null; });
+    c.addEventListener("lostpointercapture", () => { this._scrubbing = false; c.style.cursor = this._hoverT != null ? "ew-resize" : "default"; });
+    c.addEventListener("pointerleave", () => { this._hoverT = null; if (!this._scrubbing) c.style.cursor = "default"; });
+    c.addEventListener("dblclick", () => { this._pinnedT = null; this._hoverT = null; });
   }
 
   _cancelSynthesize() {
@@ -40,8 +107,10 @@ export class Moments {
     this.data[k] = d;
     this.labels[k] = labels;
     const same = d && prevAlphas.length === d.alphas.length && prevAlphas.every((a, i) => Math.abs(a - d.alphas[i]) < 1e-9);
-    if (!same) this.on[k] = new Set(d ? d.alphas.map((a) => keyOf(a)) : []);
-    else this.on[k] = prevOn;
+    if (!same) {
+      this.on[k] = new Set(d ? d.alphas.map((a) => keyOf(a)) : []);
+      this._pinnedT = null;
+    } else this.on[k] = prevOn;
     if (k === (this.conj ? 1 : 0)) this._chips();
     this.dirty = true;
   }
@@ -54,7 +123,7 @@ export class Moments {
     if (k === (this.conj ? 1 : 0)) this.dirty = true;
   }
 
-  setKind(conj) { this._cancelSynthesize(); this.conj = conj; this._chips(); this.dirty = true; }
+  setKind(conj) { this._cancelSynthesize(); this._pinnedT = null; this.conj = conj; this._chips(); this.dirty = true; }
   setMode(m) { this.mode = m; this.dirty = true; }
 
   synthesize() {
@@ -111,6 +180,7 @@ export class Moments {
       };
       this.chips.append(b);
     }
+    this._chipsFade?.update();
   }
 
   _synthesize() {
@@ -208,6 +278,7 @@ export class Moments {
     ctx.drawImage(this.off, L, top, W, Hh);
     ctx.strokeStyle = T.axis; ctx.strokeRect(L + 0.5, top + 0.5, W - 1, Hh - 1);
     const { nT, spanT } = this.img;
+    this._plotBox = { L, top, W, Hh, spanT };
     const t2x = (t) => L + (t / spanT) * W, tau2y = (tau) => top + (1 - (tau - d.taus[0] + 0.5) / nT) * Hh;
     ctx.font = `500 10.5px ${MONO}`; ctx.fillStyle = T.ink2; ctx.textAlign = "right"; ctx.textBaseline = "middle";
     for (const tau of tauTicks(d.taus[1], Hh)) ctx.fillText(`${tau}`, L - 5, Math.round(tau2y(tau)));
@@ -216,8 +287,10 @@ export class Moments {
     ctx.strokeStyle = T.axis; ctx.setLineDash([2, 4]);
     for (let p = 1; p < 3; p++) { const x = t2x(p * d.period) + 0.5; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + Hh); ctx.stroke(); }
     ctx.setLineDash([]);
-    // smooth playhead (uses true dt in seconds!)
-    this.t0 = (this.t0 + dt * d.period * 0.45) % spanT;
+    // smooth playhead (pauses when scrubbing/hovering/pinned so user can inspect R(t0, τ))
+    if (this._pinnedT != null) this.t0 = this._pinnedT % spanT;
+    else if (this._hoverT != null && !this._scrubbing) this.t0 = this._hoverT % spanT;
+    else if (!this._scrubbing) this.t0 = (this.t0 + dt * d.period * 0.45) % spanT;
     const ti = clamp(Math.floor((this.t0 / spanT) * NT), 0, NT - 1), xp = t2x(this.t0);
     ctx.strokeStyle = T.detect;
     if (!T.isLight) { ctx.shadowColor = T.detect; ctx.shadowBlur = 7; }

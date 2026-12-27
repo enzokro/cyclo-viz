@@ -1,6 +1,7 @@
 // Command & Scene Palette (⌘K / Ctrl+K): instant fuzzy navigation across all 16 scenes,
 // live detected cycle frequencies, instrument controls, colormaps, layout presets, and
 // deterministic shorthand signal commands ("bpsk snr -5", "add multipath", "qpsk rolloff 0").
+import { closeFloatMenus } from "./composer.js";
 import { COLORMAP_LIST, THEME_LIST } from "./theme.js";
 import { $, el, fmtA, scrollIntoList } from "./util.js";
 
@@ -194,7 +195,7 @@ export class CommandPalette {
       if (this.open) {
         if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); this.idx = Math.min(this.items.length - 1, this.idx + 1); this._paintSelection(); return; }
         if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); this.idx = Math.max(0, this.idx - 1); this._paintSelection(); return; }
-        if (e.key === "Enter" && this.items[this.idx]) { e.preventDefault(); e.stopPropagation(); const it = this.items[this.idx]; this.hide(); it.run(); return; }
+        if (e.key === "Enter" && this.items[this.idx]) { e.preventDefault(); e.stopPropagation(); const it = this.items[this.idx]; this.hide({ restoreFocus: false }); it.run(); return; }
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.hide(); return; }
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -208,9 +209,10 @@ export class CommandPalette {
   }
 
   show(initial = "") {
-    document.querySelectorAll(".float-menu").forEach((m) => m.remove());
+    closeFloatMenus();
     this.api.closePopover?.();
     this.api.closeDrawer?.();
+    this._returnFocus = document.activeElement;
     this.open = true;
     this.idx = 0;
     this.input.value = initial;
@@ -220,6 +222,8 @@ export class CommandPalette {
       ? "Search scenes, features, or actions…"
       : 'Search scenes, features, or run ("bpsk snr -5", "add iq", "fast-sc")…';
     if (this.closeBtn) this.closeBtn.textContent = (isCoarse || isNarrow) ? "×" : "Esc";
+    const appEl = $("#app");
+    if (appEl) appEl.inert = true;
     this.modal.classList.add("on");
     this.modal.setAttribute("aria-hidden", "false");
     this._syncVV();
@@ -227,14 +231,26 @@ export class CommandPalette {
     this.list.scrollTop = 0;
     if (!isCoarse || initial) {
       requestAnimationFrame(() => { this.input.focus(); this.input.select(); });
+    } else {
+      requestAnimationFrame(() => { this.closeBtn?.focus({ preventScroll: true }); });
     }
   }
 
-  hide() {
+  hide({ restoreFocus = true } = {}) {
     if (!this.open) return;
     this.open = false;
+    if (!restoreFocus && this.modal.contains(document.activeElement)) {
+      try { document.activeElement.blur(); } catch { /* ignore */ }
+    }
     this.modal.classList.remove("on");
     this.modal.setAttribute("aria-hidden", "true");
+    const appEl = $("#app");
+    if (appEl) appEl.inert = false;
+    const target = this._returnFocus;
+    this._returnFocus = null;
+    if (restoreFocus && target?.isConnected && typeof target.focus === "function") {
+      try { target.focus(); } catch { /* ignore */ }
+    }
   }
 
   _catalog() {
@@ -287,10 +303,10 @@ export class CommandPalette {
       { title: "Layout: All Panels", meta: "Six-panel analyzer workbench", badge: "1", keywords: "layout workspace all overview panels", run: () => api.setLayout("overview") },
       { title: "Layout: Bifrequency Focus", meta: "Expanded 3D/Map + Profile + Slice", badge: "2", keywords: "layout workspace bifrequency focus", run: () => api.setLayout("bifreq") },
       { title: "Layout: Time & Probe Focus", meta: "Expanded Channelizer + Probe + Moments", badge: "3", keywords: "layout workspace time probe moments", run: () => api.setLayout("time") },
-      { title: "Plane Estimator: FAM", meta: "FFT Accumulation Method", badge: "FAM", keywords: "estimator fam", run: () => api.setAnalysis({ estimator: "fam" }) },
-      { title: "Plane Estimator: Fast-SC", meta: "Antoni's Fast Spectral Correlation", badge: "Fast-SC", keywords: "estimator fast-sc antoni", run: () => api.setAnalysis({ estimator: "fast-sc" }) },
-      ...(api.hasCustomEngine?.() ? [{ title: "Reset Engine settings to defaults", meta: "Clear sticky estimator, N, channels & live preferences", badge: "Reset", keywords: "reset engine defaults analysis clear", run: () => api.resetAnalysisDefaults() }] : []),
-      { title: "Toggle Signal & Engine Controls", meta: "Open or hide composer controls", badge: "[", keywords: "sidebar composer controls drawer hide collapse", run: () => api.toggleSidebar() },
+      { title: "Plane Estimator: FAM", meta: "FFT Accumulation Method", badge: "FAM", keywords: "estimator fam backend engine", run: () => api.setAnalysis({ estimator: "fam" }) },
+      { title: "Plane Estimator: Fast-SC", meta: "Antoni's Fast Spectral Correlation", badge: "Fast-SC", keywords: "estimator fast-sc antoni backend engine", run: () => api.setAnalysis({ estimator: "fast-sc" }) },
+      ...(api.hasCustomEngine?.() ? [{ title: "Reset Backend settings to defaults", meta: "Clear sticky estimator, N, channels & live preferences", badge: "Reset", keywords: "reset backend engine defaults analysis clear", run: () => api.resetAnalysisDefaults() }] : []),
+      { title: "Toggle Signal & Backend Controls", meta: "Open or hide composer controls", badge: "[", keywords: "sidebar composer controls drawer hide collapse backend engine", run: () => api.toggleSidebar() },
       { title: "Compute & resolution telemetry", meta: "Device, block N, Δt·Δf, and stage timings", badge: "Stats", keywords: "telemetry stats timing latency fps device mps cpu", run: () => api.showTelemetry?.() },
       { title: "Copy Python snippet", meta: "cyclo.build(...) script", badge: "Python", keywords: "export copy python code snippet", run: () => api.copyPython() },
       { title: "Copy scene JSON", meta: "Scene parameters", badge: "JSON", keywords: "export copy json spec", run: () => api.copyJson() },
@@ -368,7 +384,7 @@ export class CommandPalette {
         "aria-selected": i === this.idx ? "true" : "false",
         "data-idx": `${i}`,
         onmouseenter: () => { if (!window.matchMedia?.("(pointer: coarse)").matches) { this.idx = i; this._paintSelection(false); } },
-        onclick: (e) => { e.stopPropagation(); this.hide(); it.run(); },
+        onclick: (e) => { e.stopPropagation(); this.hide({ restoreFocus: false }); it.run(); },
       },
       el("div", { class: "cmd-main" },
         el("span", { class: "cmd-title" }, it.title),

@@ -2,7 +2,7 @@
 // higher-order fingerprint (with blind/candidate readouts & hover inspection), and sub-band probe.
 import { Axes, ease, MONO, SANS } from "./plot.js";
 import { rgba, T } from "./theme.js";
-import { clamp, cmags, el, fitCanvas, fmtA, fmtF, haloText } from "./util.js";
+import { clamp, cmags, el, fitCanvas, fmtA, fmtF, haloText, placeTip } from "./util.js";
 
 const kindColor = (conj) => (conj ? T.conj : T.nc);
 
@@ -108,17 +108,18 @@ export class CycleProfile {
       ctx.fillStyle = T.detect; ctx.beginPath(); ctx.arc(x, y, 2.7, 0, Math.PI * 2); ctx.fill();
       const fit = (text) => {
         const w = ctx.measureText(text).width + 8;
-        for (let ty = y - 9, tries = 0; tries < 4; tries++, ty -= 12) if (!hits(x, ty, w)) return { text, w, ty };
+        const cx = clamp(x, ax.R.x + w / 2, ax.R.x + ax.R.w - w / 2);
+        for (let ty = y - 9, tries = 0; tries < 4; tries++, ty -= 12) if (!hits(cx, ty, w)) return { text, w, cx, ty };
         return null;
       };
       const full = q.label ? (d.multi ? q.label : q.label.replace(/^[^·]*·/, "")) : fmtA(q.alpha);
       const side = full.match(/[+-]\d+\/P$/);
       const spot = fit(full) || (side && fit(side[0]));
       if (!spot || spot.ty < ax.R.y + 4 || placed.length > 9) continue;
-      const { text, w, ty } = spot;
-      placed.push({ x, y: ty, w });
+      const { text, w, cx, ty } = spot;
+      placed.push({ x: cx, y: ty, w });
       ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      haloText(ctx, text, clamp(x, ax.R.x + w / 2, ax.R.x + ax.R.w - w / 2), ty + 4, q.label ? T.detect : T.ink2);
+      haloText(ctx, text, cx, ty + 4, q.label ? T.detect : T.ink2);
     }
     if (this.sel && this.sel.conj === conj) ax.vline(this.sel.alpha, rgba(T.detect, 0.65));
     this._hover();
@@ -143,10 +144,11 @@ export class CycleProfile {
 
 // ---------------------------------------------------------------------------- α-slice and fingerprint
 export class SidePanel {
-  constructor(root) {
+  constructor(root, { onPickF = null } = {}) {
     this.canvas = root.querySelector("canvas");
     this.tip = root.querySelector(".tip");
     this.metaEl = root.querySelector("#side2-meta");
+    this.onPickF = onPickF;
     this.ax = new Axes(this.canvas, { l: 40, r: 12, t: 10, b: 28 });
     this.tab = "slice";
     this.q = "C";
@@ -162,13 +164,19 @@ export class SidePanel {
       this._touchPinned = false;
       const r = this.canvas.getBoundingClientRect();
       this.hover = [e.clientX - r.left, e.clientY - r.top];
+      this.canvas.style.cursor = this.tab === "slice" && this.onPickF && this.ax.inside(this.hover[0], this.hover[1]) ? "crosshair" : "default";
     });
     this.canvas.addEventListener("pointerleave", () => { if (!this._touchPinned) { this.hover = null; this.tip.style.opacity = 0; } });
     this.canvas.addEventListener("pointercancel", () => { this._touchPinned = false; this.hover = null; this.tip.style.opacity = 0; });
     this.canvas.addEventListener("click", (e) => {
-      if (!window.matchMedia?.("(pointer: coarse)").matches) return;
       const r = this.canvas.getBoundingClientRect();
       const px = e.clientX - r.left, py = e.clientY - r.top;
+      if (!window.matchMedia?.("(pointer: coarse)").matches) {
+        if (this.tab === "slice" && this.slice && this.onPickF && this.ax.inside(px, py)) {
+          this.onPickF(clamp(this.ax.invX(px), -0.5, 0.5));
+        }
+        return;
+      }
       if (this._touchPinned && this.hover && Math.hypot(this.hover[0] - px, this.hover[1] - py) < 22) {
         this._touchPinned = false;
         this.hover = null;
@@ -251,18 +259,19 @@ export class SidePanel {
     }
   }
 
-  frame() {
+  frame(now = performance.now()) {
     this._renderMeta();
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return;
     const ref = this.tab === "slice" ? this.slice : this.hos;
+    const animatingLoad = this.tab === "hos" && !this.hos && this.hosLoading;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const key = `${T.id}:${dpr}:${this.tab}:${this.q}:${Math.round(rect.width)}x${Math.round(rect.height)}:${this.hosLoading}:${this.hover ? this.hover[0].toFixed(0) + "," + this.hover[1].toFixed(0) : ""}`;
-    if (key === this._lastKey && ref === this._lastRef) return;
+    if (!animatingLoad && key === this._lastKey && ref === this._lastRef) return;
     this._lastKey = key;
     this._lastRef = ref;
     if (this.tab === "slice") this._slice();
-    else this._hos();
+    else this._hos(now);
   }
 
   _slice() {
@@ -338,7 +347,7 @@ export class SidePanel {
     }
   }
 
-  _hos() {
+  _hos(now = performance.now()) {
     const ax = this.ax, ctx = ax.begin(), h = this.hos;
     if (!h) {
       this.tip.style.opacity = 0;
@@ -347,8 +356,10 @@ export class SidePanel {
         ? "Estimating carrier, symbol rate & higher-order cumulants…"
         : "No single-carrier blind fingerprint (stationary, OFDM, or non-PAM).";
       const maxW = Math.max(120, ax.W - 28);
+      let bottomY = ax.H / 2 + 8;
       if (ctx.measureText(msg).width <= maxW) {
-        ctx.fillText(msg, ax.W / 2, ax.H / 2);
+        ctx.fillText(msg, ax.W / 2, ax.H / 2 - (this.hosLoading ? 8 : 0));
+        bottomY = ax.H / 2 + 8;
       } else {
         const words = msg.split(" ");
         const lines = [];
@@ -359,8 +370,26 @@ export class SidePanel {
           else cur = test;
         }
         if (cur) lines.push(cur);
-        const lh = 17, y0 = ax.H / 2 - ((lines.length - 1) * lh) / 2;
+        const lh = 17, y0 = ax.H / 2 - ((lines.length - 1) * lh) / 2 - (this.hosLoading ? 8 : 0);
         lines.forEach((ln, i) => ctx.fillText(ln, ax.W / 2, y0 + i * lh));
+        bottomY = y0 + (lines.length - 1) * lh + 16;
+      }
+      if (this.hosLoading) {
+        const bw = Math.min(110, ax.W * 0.36), bx = (ax.W - bw) / 2, by = bottomY + 4;
+        ctx.fillStyle = T.subtle;
+        ctx.fillRect(bx, by, bw, 2.5);
+        const phase = (now * 0.0014) % 1;
+        const segW = bw * 0.36;
+        const sx = bx + phase * (bw + segW) - segW;
+        const g = ctx.createLinearGradient(sx, 0, sx + segW, 0);
+        g.addColorStop(0, "transparent");
+        g.addColorStop(0.5, T.theory);
+        g.addColorStop(1, "transparent");
+        ctx.save();
+        ctx.beginPath(); ctx.rect(bx, by, bw, 2.5); ctx.clip();
+        ctx.fillStyle = g;
+        ctx.fillRect(sx, by, segW, 2.5);
+        ctx.restore();
       }
       return;
     }
@@ -539,16 +568,6 @@ export class Probe {
       );
     }
   }
-}
-
-function placeTip(tip, px, py, W, H) {
-  tip.style.left = "0px";
-  tip.style.top = "0px";
-  const tw = tip.offsetWidth || 180, th = tip.offsetHeight || 48;
-  const x = px + 12 + tw > W - 6 ? Math.max(6, px - tw - 12) : Math.max(6, px + 12);
-  const y = py - th - 8 < 6 ? Math.min(H - th - 6, py + 12) : Math.max(6, py - th - 8);
-  tip.style.left = `${x}px`;
-  tip.style.top = `${y}px`;
 }
 
 function fmtCompactF(f) {

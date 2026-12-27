@@ -61,7 +61,7 @@
       </div>
 
       <div class="top-actions">
-        <button type="button" class="controls-pill viz-only" id="controls-toggle" title="Open Signal &amp; Engine controls" aria-label="Signal and Engine controls" aria-expanded="false">
+        <button type="button" class="controls-pill viz-only" id="controls-toggle" title="Open Signal &amp; Backend controls" aria-label="Signal and Backend controls" aria-expanded="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="6.5" cy="11.5" r="1.5"/></svg>
           <span class="controls-lbl">Controls</span>
           <span class="eng-dot controls-dot" id="controls-dot" hidden aria-hidden="true"></span>
@@ -86,9 +86,10 @@
 
   <div class="body page-inst" id="body">
     <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
-    <aside class="composer" id="composer" aria-label="Signal and engine controls"></aside>
+    <aside class="composer" id="composer" tabindex="-1" aria-label="Signal and Backend controls"></aside>
     <button type="button" class="sidebar-expand" id="sidebar-expand" title="Expand controls rail ([)" aria-label="Expand controls rail">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
+      <span class="eng-dot rail-dot" id="sidebar-dot" hidden aria-hidden="true"></span>
     </button>
 
     <div class="workspace">
@@ -183,8 +184,8 @@
             <header>
               <div class="ttl"><h2>Channelizer</h2></div>
               <div class="tools">
-                <span class="hint" id="wf-hint">click 2 bands · ⌥ conj</span>
-                <button type="button" class="wf-cancel" id="wf-cancel" title="Cancel pending band selection" hidden>Cancel</button>
+                <span class="hint" id="wf-hint">2 bands</span>
+                <button type="button" class="wf-cancel" id="wf-cancel" title="Cancel pending band selection (Esc)" aria-label="Cancel pending band selection" hidden>×</button>
                 <div class="seg wf-pair-seg" data-key="wfconj" title="Channelizer two-band pairing mode">
                   <button type="button" data-v="0" class="on nc">NC</button>
                   <button type="button" data-v="1" class="cj">Conj</button>

@@ -1,7 +1,7 @@
 // Signals and export page: discrete-time signal conventions, SigMF / binary downloads,
 // editable scene JSON & Python, benchmark scenes, and literature references.
 import { toPythonSnippet } from "./agent.js";
-import { bindDocScrollSpy, centerTocChip, el, scrollContainerTo } from "./util.js";
+import { bindDocScrollSpy, bindScrollFade, centerTocChip, debounce, el, scrollContainerTo } from "./util.js";
 
 const EXPORT_NS = [
   [16384, "16k"],
@@ -247,6 +247,7 @@ export class DataPage {
     );
 
     this.root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
+    bindScrollFade(tocNav);
     this._built = true;
     this._renderPresets();
 
@@ -350,16 +351,82 @@ export class DataPage {
       el("button", { type: "button", class: this.codeTab === "python" ? "on" : "", onclick: () => { this.codeTab = "python"; this._renderCodeArea(); } }, "Python"),
     );
 
+    const flashCopied = (btn) => {
+      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      btn.textContent = "Copied ✓";
+      clearTimeout(btn._copyT);
+      btn._copyT = setTimeout(() => { btn.textContent = btn.dataset.origLabel; }, 1400);
+    };
+
+    const baseline = JSON.stringify({ spec: S.spec, analysis: S.analysis }, null, 2);
+    if (this._draftBaseline !== baseline) {
+      this._draftBaseline = baseline;
+      this._draftJson = null;
+    }
+
     if (this.codeTab === "json") {
-      const jsonText = JSON.stringify({ spec: S.spec, analysis: S.analysis }, null, 2);
       const ta = el("textarea", { class: "data-editor", spellcheck: "false", "aria-label": "Scene JSON" });
-      ta.value = jsonText;
+      ta.value = this._draftJson != null ? this._draftJson : baseline;
+      const statusEl = el("span", { class: "data-edit-status synced" }, "Synced");
+      const applyBtn = el("button", { type: "button", class: "primer-try", disabled: true, title: "Apply JSON to visualizer (⌘↵)", onclick: () => { this._draftJson = null; this._applyJsonText(ta.value); } }, "Apply →");
+      const revertBtn = el("button", {
+        type: "button", class: "primer-try subtle", hidden: true,
+        onclick: () => { ta.value = baseline; this._draftJson = null; validate(); },
+      }, "Revert");
+      const copyBtn = el("button", {
+        type: "button", class: "primer-try subtle",
+        onclick: () => {
+          this.api.copyText ? this.api.copyText(ta.value, "scene JSON") : this.api.copyJson();
+          flashCopied(copyBtn);
+        },
+      }, "Copy");
+      const validate = () => {
+        const dirty = ta.value !== baseline;
+        this._draftJson = dirty ? ta.value : null;
+        revertBtn.hidden = !dirty;
+        if (!dirty) {
+          statusEl.className = "data-edit-status synced";
+          statusEl.textContent = "Synced";
+          statusEl.title = "";
+          applyBtn.disabled = true;
+          return;
+        }
+        try {
+          const parsed = JSON.parse(ta.value);
+          const spec = parsed?.spec || parsed;
+          if (!spec || typeof spec !== "object" || !Array.isArray(spec.sources)) {
+            throw new Error('Missing "sources" array');
+          }
+          statusEl.className = "data-edit-status dirty";
+          statusEl.textContent = "Unsaved";
+          statusEl.title = "";
+          applyBtn.disabled = false;
+        } catch (err) {
+          statusEl.className = "data-edit-status err";
+          statusEl.textContent = "Invalid JSON";
+          statusEl.title = err.message;
+          applyBtn.disabled = true;
+        }
+      };
+      validate();
+      ta.addEventListener("input", debounce(validate, 120));
+      ta.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          validate();
+          if (!applyBtn.disabled) {
+            e.preventDefault();
+            this._draftJson = null;
+            this._applyJsonText(ta.value);
+          }
+        }
+      });
       this._specArea.replaceChildren(
         el("div", { class: "data-code-bar" },
-          codeTabs,
+          el("div", { class: "data-code-left" }, codeTabs, statusEl),
           el("div", { class: "data-code-acts" },
-            el("button", { type: "button", class: "primer-try", onclick: () => this._applyJsonText(ta.value) }, "Apply →"),
-            el("button", { type: "button", class: "primer-try subtle", onclick: () => this.api.copyText ? this.api.copyText(ta.value, "scene JSON") : this.api.copyJson() }, "Copy"),
+            applyBtn,
+            revertBtn,
+            copyBtn,
             el("button", { type: "button", class: "primer-try subtle", onclick: () => triggerDownload(new Blob([ta.value + "\n"], { type: "application/json" }), `${stem}_scene.json`) }, "↓ .json"),
           ),
         ),
@@ -367,11 +434,15 @@ export class DataPage {
       );
     } else {
       const py = toPythonSnippet(S.spec, S.analysis);
+      const copyBtn = el("button", {
+        type: "button", class: "primer-try",
+        onclick: () => { this.api.copyPython(); flashCopied(copyBtn); },
+      }, "Copy");
       this._specArea.replaceChildren(
         el("div", { class: "data-code-bar" },
           codeTabs,
           el("div", { class: "data-code-acts" },
-            el("button", { type: "button", class: "primer-try", onclick: () => this.api.copyPython() }, "Copy"),
+            copyBtn,
             el("button", { type: "button", class: "primer-try subtle", onclick: () => triggerDownload(new Blob([py + "\n"], { type: "text/x-python" }), `${stem}_reproduce.py`) }, "↓ .py"),
           ),
         ),

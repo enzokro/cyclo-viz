@@ -1,5 +1,6 @@
-// The composer: two focused tabs — Signal (sources → channel → noise) and Engine (estimator,
-// resolution, perceptual colormap swatches, recordings, and reproducible Python/JSON export).
+// The composer: two focused tabs — Signal (sources → channel → noise) and Backend (estimator,
+// resolution, telemetry, perceptual colormap swatches, and reproducible Python/JSON export).
+import { buildTelemetryGrid } from "./explain.js";
 import { lutCss } from "./gl.js";
 import { onThemeChange, T, THEME_LIST } from "./theme.js";
 import { el, scrollIntoList } from "./util.js";
@@ -109,9 +110,17 @@ function control(p, value, { input, commit, accent = null }) {
     else if (p.step && !p.log) v = Math.round(v / p.step) * p.step;
     return +v.toPrecision(10);
   };
-  const val = el("span", { class: "val editable", title: "Click to type exact value · Double-click slider to reset" },
-    fmtVal(p, value), su ? el("small", {}, su) : null);
-  const show = (v) => val.replaceChildren(fmtVal(p, v), su ? el("small", {}, su) : "");
+  const valBtn = el("button", {
+    type: "button",
+    class: "val editable",
+    title: "Click or tap to enter exact value · Double-click slider to reset",
+    "aria-label": `${p.label} value`,
+  }, fmtVal(p, value), su ? el("small", {}, su) : null);
+  const valSlot = el("span", { class: "val-slot" }, valBtn);
+  const show = (v) => {
+    valBtn.replaceChildren(fmtVal(p, v), su ? el("small", {}, su) : "");
+    if (!valSlot.contains(valBtn)) valSlot.replaceChildren(valBtn);
+  };
   const r = el("input", { type: "range", min: 0, max: 1000, step: 1, "aria-label": p.label });
   if (accent) r.style.setProperty("--fill", accent);
   r.value = Math.max(0, Math.min(1000, toPos(value)));
@@ -138,33 +147,55 @@ function control(p, value, { input, commit, accent = null }) {
     r.value = Math.max(0, Math.min(1000, toPos(p.default)));
     paint(); show(p.default); commit(p.default);
   };
-  val.onclick = () => {
-    if (val.querySelector("input")) return;
+  let ignoreKeyClickUntil = 0;
+  valBtn.onclick = (e) => {
+    if (valSlot.querySelector("input")) return;
+    if (e.detail === 0 && performance.now() < ignoreKeyClickUntil) return;
     const cur = fromPos(+r.value);
-    const box = el("input", { type: "text", inputmode: lo < 0 ? "text" : "decimal", class: "val-edit", value: `${cur}` });
-    val.replaceChildren(box); box.focus(); box.select();
+    const inputmode = lo < 0 ? "text" : (p.kind === "int" ? "numeric" : "decimal");
+    const box = el("input", { type: "text", inputmode, class: "val-edit", value: `${cur}`, "aria-label": `Edit ${p.label}` });
+    const canReset = p.default != null && Math.abs(cur - p.default) > 1e-9;
     let settled = false;
-    const done = (cancel = false) => {
+    const done = (cancel = false, explicitVal = null, restoreFocus = false) => {
       if (settled) return;
       settled = true;
-      const v = cancel ? NaN : parseFloat(box.value);
+      const v = explicitVal != null ? explicitVal : (cancel ? NaN : parseFloat(box.value));
       if (isFinite(v)) {
         let clamped = Math.min(hi, Math.max(lo, v));
         if (p.kind === "int") clamped = Math.round(clamped);
         r.value = Math.max(0, Math.min(1000, toPos(clamped)));
         paint(); show(clamped); commit(clamped);
       } else show(cur);
+      if (restoreFocus) {
+        ignoreKeyClickUntil = performance.now() + 250;
+        requestAnimationFrame(() => { try { valBtn.focus({ preventScroll: true }); } catch { /* ignore */ } });
+      }
     };
+    const resetBtn = canReset ? el("button", {
+      type: "button",
+      class: "val-reset",
+      title: `Reset to default (${fmtVal(p, p.default)}${su ? ` ${su}` : ""})`,
+      "aria-label": `Reset ${p.label} to default`,
+      onmousedown: (e) => e.preventDefault(),
+      ontouchstart: (e) => { e.preventDefault(); e.stopPropagation(); done(false, p.default, true); },
+      onclick: (e) => { e.stopPropagation(); done(false, p.default, true); },
+      onblur: (e) => { if (e.relatedTarget !== box) done(false, null, false); },
+    }, "↺") : null;
+    valSlot.replaceChildren(el("span", { class: "val-edit-wrap" }, box, resetBtn));
+    box.focus(); box.select();
     box.onkeydown = (e) => {
-      if (e.key === "Enter") { e.stopPropagation(); done(false); }
-      if (e.key === "Escape") { e.stopPropagation(); done(true); }
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(false, null, true); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(true, null, true); }
     };
-    box.onblur = () => done(false);
+    box.onblur = (e) => {
+      if (resetBtn && e.relatedTarget === resetBtn) return;
+      done(false, null, false);
+    };
   };
-  return el("div", { class: "row", title: p.doc || "" }, el("label", {}, p.label), val, r);
+  return el("div", { class: "row", title: p.doc || "" }, el("label", {}, p.label), valSlot, r);
 }
 
-function closeFloatMenus() {
+export function closeFloatMenus() {
   document.querySelectorAll(".float-menu, .inline-picker").forEach((m) => m.remove());
   document.querySelectorAll('.add[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
 }
@@ -194,6 +225,9 @@ export class Composer {
     this._canUndo = false;
     this._canRedo = false;
     this.customEngineCount = 0;
+    this._openFine = new Set();
+    this._telemetry = null;
+    this._telemetryOpen = false;
     onThemeChange((th) => { this.themeId = th.id; this.render(); });
     document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".float-menu, .inline-picker, .add")) closeFloatMenus(); });
     let lastW = window.innerWidth;
@@ -220,11 +254,28 @@ export class Composer {
 
   load(spec, analysis, preset) {
     this.recording = null;
+    const nextPresetId = preset?.id || null;
+    if (nextPresetId !== this._lastPresetId || !nextPresetId) {
+      for (const k of [...this._openFine]) if (k !== "backend") this._openFine.delete(k);
+    }
+    this._lastPresetId = nextPresetId;
     this.spec = structuredClone(spec);
     this.spec.noise = this.spec.noise ?? true;
     this.analysis = { ...analysis };
     this.preset = preset;
     this.render();
+  }
+
+  _shiftFineOnDelete(prefix, removedIdx) {
+    const next = new Set();
+    for (const k of this._openFine) {
+      if (!k.startsWith(`${prefix}:`)) { next.add(k); continue; }
+      const parts = k.split(":");
+      const idx = parseInt(parts[1], 10);
+      if (!isFinite(idx) || idx === removedIdx) continue;
+      next.add(idx > removedIdx ? `${prefix}:${idx - 1}:${parts.slice(2).join(":")}` : k);
+    }
+    this._openFine = next;
   }
 
   setColormap(cmap) {
@@ -235,6 +286,41 @@ export class Composer {
   setAnalysisValues(analysis) {
     this.analysis = { ...analysis };
     if (this.tab === "engine") this.render();
+  }
+
+  setTelemetry(meta, live = null) {
+    this._telemetry = meta ? { meta, live } : null;
+    this._patchTelemetry();
+  }
+
+  _patchTelemetry() {
+    const host = this.root.querySelector(".eng-telemetry");
+    if (!host) return;
+    const sumEl = host.querySelector(".eng-tm-summary");
+    const bodyEl = host.querySelector(".eng-tm-body");
+    if (!this._telemetry?.meta) {
+      if (sumEl) sumEl.textContent = "Waiting for compute stats…";
+      if (bodyEl) bodyEl.replaceChildren();
+      return;
+    }
+    const { meta, live } = this._telemetry;
+    const r = live?.resolution || meta.resolution || {};
+    const nStr = meta.n >= 1024 ? `${meta.n / 1024}k` : `${meta.n}`;
+    const btStr = Math.round((r.dt || 0) * (r.df || 0));
+    const ms = live ? live.compute_ms : meta.timings?.total;
+    const tStr = ms == null ? "—" : (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`);
+    const dev = meta.device || "cpu";
+    if (sumEl) sumEl.innerHTML = `<b>${nStr}</b> · ΔtΔf <b>${btStr}</b> · <b>${tStr}</b> · ${dev}`;
+    if (bodyEl) bodyEl.replaceChildren(buildTelemetryGrid(meta, live, { compact: true }));
+  }
+
+  _makeFine(key) {
+    const fine = el("details", { class: "fine", open: this._openFine.has(key) }, el("summary", {}, "fine-tune"));
+    fine.addEventListener("toggle", () => {
+      if (fine.open) this._openFine.add(key);
+      else this._openFine.delete(key);
+    });
+    return fine;
   }
 
   emit(draft, { reselect = false, structural = false } = {}) {
@@ -248,12 +334,14 @@ export class Composer {
     const bEng = el("button", {
       type: "button",
       class: this.tab === "engine" ? "on" : "",
-      title: this.customEngineCount ? "Engine settings customized (persist across scenes)" : "Analysis engine, theme & colormap",
+      title: this.customEngineCount ? "Backend settings customized (persist across scenes)" : "Analysis backend, theme & colormap",
       onclick: () => { this.tab = "engine"; this.render(); },
-    }, "Engine", this.customEngineCount ? el("span", { class: "eng-dot", "aria-hidden": "true" }) : null);
-    const uBtn = el("button", { type: "button", id: "undo-btn", class: "rail-btn", title: "Undo scene change (⌘Z)", "aria-label": "Undo", html: SVG_UNDO, onclick: () => this.onUndo?.() });
+    }, "Backend", this.customEngineCount ? el("span", { class: "eng-dot", "aria-hidden": "true" }) : null);
+    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+    const mod = isMac ? "⌘" : "Ctrl+";
+    const uBtn = el("button", { type: "button", id: "undo-btn", class: "rail-btn", title: `Undo scene change (${mod}Z)`, "aria-label": "Undo", html: SVG_UNDO, onclick: () => this.onUndo?.() });
     uBtn.disabled = !this._canUndo;
-    const rBtn = el("button", { type: "button", id: "redo-btn", class: "rail-btn", title: "Redo scene change (⇧⌘Z)", "aria-label": "Redo", html: SVG_REDO, onclick: () => this.onRedo?.() });
+    const rBtn = el("button", { type: "button", id: "redo-btn", class: "rail-btn", title: `Redo scene change (${isMac ? "⇧⌘Z" : "Ctrl+Shift+Z"})`, "aria-label": "Redo", html: SVG_REDO, onclick: () => this.onRedo?.() });
     rBtn.disabled = !this._canRedo;
     const cBtn = el("button", { type: "button", id: "sidebar-toggle", class: "rail-btn rail-only", title: "Collapse controls rail ([)", "aria-label": "Collapse controls", html: SVG_COLLAPSE, onclick: () => this.onCollapse?.() });
     const szBtn = el("button", { type: "button", class: "rail-btn sheet-size-btn", title: "Expand or shrink controls sheet", "aria-label": "Toggle sheet height", html: SVG_RESIZE_SHEET, onclick: () => this.onToggleSheetSize?.() });
@@ -268,13 +356,13 @@ export class Composer {
     const resetBtn = this.customEngineCount
       ? el("button", {
         type: "button", class: "eng-reset",
-        title: "Reset persistent Engine settings to defaults",
+        title: "Reset persistent Backend settings to defaults",
         onclick: () => this.onResetAnalysis?.(),
       }, "Reset defaults")
       : null;
-    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis engine", resetBtn));
+    const an = el("div", { class: "sec" }, el("h3", {}, "Analysis backend", resetBtn));
     const anCard = el("div", { class: "card" });
-    const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
+    const fine = this._makeFine("backend");
     for (const p of this.analysisParams) {
       const c = control(p, this.analysis[p.name], {
         input: () => {},
@@ -284,6 +372,12 @@ export class Composer {
       (p.advanced ? fine : anCard).append(c);
     }
     anCard.append(fine);
+    const tmDet = el("details", { class: "eng-telemetry", open: this._telemetryOpen },
+      el("summary", { title: "Compute & resolution telemetry" }, el("span", { class: "eng-tm-summary" }, "Waiting for compute stats…")),
+      el("div", { class: "eng-tm-body" }),
+    );
+    tmDet.addEventListener("toggle", () => { this._telemetryOpen = tmDet.open; });
+    anCard.append(tmDet);
     an.append(anCard);
 
     const thSec = el("div", { class: "sec" }, el("h3", {}, "Appearance"));
@@ -338,9 +432,10 @@ export class Composer {
     }
     s.sources.forEach((src, i) => srcSec.append(this._card(src, this.recipes[src.type], T.sources[i % T.sources.length], () => {
       s.sources.splice(i, 1);
+      this._shiftFineOnDelete("src", i);
       this.render();
       this.emit(false, { reselect: true, structural: true });
-    }, true)));
+    }, true, `src:${i}:${src.type}`)));
     srcSec.append(this._adder("+ Add source", this.recipes, (name) => {
       s.sources.push(defaults(this.recipes[name]));
       this.render();
@@ -350,9 +445,10 @@ export class Composer {
     const chSec = el("div", { class: "sec" }, el("h3", {}, "Channel", el("span", {}, `${(s.channel || []).length}`)));
     (s.channel || []).forEach((op, i) => chSec.append(this._card(op, this.ops[op.type], T.theory, () => {
       s.channel.splice(i, 1);
+      this._shiftFineOnDelete("ch", i);
       this.render();
       this.emit(false, { reselect: true, structural: true });
-    }, false)));
+    }, false, `ch:${i}:${op.type}`)));
     chSec.append(this._adder("+ Add channel effect", this.ops, (name) => {
       (s.channel = s.channel || []).push(defaults(this.ops[name]));
       this.render();
@@ -418,11 +514,19 @@ export class Composer {
     closeFloatMenus();
     const prevScroll = this.root.querySelector(".comp-scroll")?.scrollTop || 0;
     const scroll = el("div", { class: "comp-scroll" }, ...(this.tab === "engine" ? this._engineTab() : this._signalTab()));
+    scroll.addEventListener("scroll", () => {
+      const floats = document.querySelectorAll(".float-menu");
+      if (floats.length) {
+        floats.forEach((m) => m.remove());
+        this.root.querySelectorAll('.add[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+      }
+    }, { passive: true });
     this.root.replaceChildren(this._sheetHandle(), this._tabs(), scroll);
     scroll.scrollTop = prevScroll;
+    if (this.tab === "engine") this._patchTelemetry();
   }
 
-  _card(obj, entry, dot, remove, isSource) {
+  _card(obj, entry, dot, remove, isSource, fineKey = "") {
     if (!entry) {
       const rmBtn = el("button", { type: "button", class: "x", title: "Remove", "aria-label": "Remove unknown item", html: SVG_CLOSE });
       rmBtn.onclick = remove;
@@ -443,7 +547,7 @@ export class Composer {
       nameEl, subEl,
       el("label", { class: "switch", title: "Enable / bypass" }, en, el("span")),
       rmBtn));
-    const fine = el("details", { class: "fine" }, el("summary", {}, "fine-tune"));
+    const fine = this._makeFine(fineKey || `${isSource ? "src" : "ch"}:${obj?.type}`);
     const refreshHeader = () => {
       if (!isSource) return;
       const upd = sourceTitle(obj, entry);

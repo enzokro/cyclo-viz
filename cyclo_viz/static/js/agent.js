@@ -2,7 +2,7 @@
 // Synthesizes a serene, single-row diagnostic bar with clickable detected features,
 // contextual physics-grounded actions, and an expandable formatted scene note.
 import { hz } from "./panels.js";
-import { el, fmtA } from "./util.js";
+import { bindScrollFade, el, fmtA } from "./util.js";
 
 export function toPythonSnippet(spec, analysis) {
   if (!spec || spec.recording) {
@@ -177,7 +177,7 @@ export class AgentBrief {
       parts.push(`+${blind.candidates.length} cand`);
     }
 
-    // Top 4 unique clickable detected features
+    // Top 8 unique clickable detected features (horizontally scrollable with edge-fade cues)
     const allDets = [
       ...dN.map((d) => ({ ...d, conj: false })),
       ...dC.map((d) => ({ ...d, conj: true })),
@@ -189,7 +189,7 @@ export class AgentBrief {
       if (seen.has(k)) continue;
       seen.add(k);
       topDets.push(d);
-      if (topDets.length >= 4) break;
+      if (topDets.length >= 8) break;
     }
 
     const detStrip = el("div", { class: "brief-dets" });
@@ -219,6 +219,7 @@ export class AgentBrief {
       type: "button",
       class: `brief-more${this.collapsed ? "" : " on"}`,
       title: this.collapsed ? "Show scene note (N)" : "Hide scene note (N)",
+      "aria-expanded": this.collapsed ? "false" : "true",
       onclick: () => this.toggleNote(S),
     }, this.collapsed ? "Note ▾" : "Note ▴") : null;
 
@@ -235,6 +236,8 @@ export class AgentBrief {
       const lead = S.preset && !S.custom && S.preset.tagline ? `<strong>${formatInline(S.preset.tagline)}.</strong> ` : "";
       children.push(el("div", { class: "brief-story", html: lead + formatInline(storyDetail) }));
     }
+    this._detFade?.disconnect();
     this.root.replaceChildren(...children);
+    if (topDets.length) this._detFade = bindScrollFade(detStrip, { wheelX: true });
   }
 }
