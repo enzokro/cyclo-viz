@@ -1,13 +1,13 @@
 # `cyclo-viz` (Rust)
 
-Calibrated, multi-core cyclostationary signal processing estimators in pure Rust (`rustfft` + `rayon`, zero `unsafe` code, zero Python or C/C++ runtime dependencies).
+Calibrated, multithreaded cyclostationary signal processing estimators in Rust (`rustfft` and `rayon`, `#![forbid(unsafe_code)]`, with zero Python or C runtime dependencies).
 
-Every estimator follows the discrete-time conventions and calibration verified in `cyclo_learn`:
+Every estimator matches the sampled signal conventions and calibration verified in `cyclo_learn`:
 
-- Time in samples, frequency in cycles/sample (`fs = 1`), symmetric convention `x(t + τ/2) x*(t − τ/2)` referenced to absolute sample time `n0`.
-- Full-record `smooth_len` (2·3·5-smooth) frame lengths and configurable α zero-padding (`pad = 2` default) so off-grid cycle frequencies are not scalloped or truncated.
-- Strip-offset window equalisation `R_w(δ)` in FAM, Fast-SC, and CMS, paired with periodic Catmull–Rom PSD interpolation for bounded coherence.
-- Calibrated Gaussian + improper Isserlis `H₀` variance models (`null_variance`, bounded Beta quantiles `fam_guide` / `fast_sc_guide`, and 8-segment `F(2, 14)` time-coherence confirmation in `search`).
+- Time in samples, frequency in cycles per sample (`fs = 1`), and symmetric lag products `x(t + τ/2) x*(t − τ/2)` referenced to absolute sample time `n0`.
+- Full record `smooth_len` (2·3·5 smooth) frame lengths and configurable $\alpha$ zero padding (`pad = 2` default) so features between grid bins are not scalloped or truncated.
+- Strip offset window equalization `R_w(δ)` in FAM, Fast-SC, and CMS, paired with periodic Catmull–Rom PSD interpolation for bounded coherence.
+- Calibrated Gaussian and improper Isserlis `H₀` variance models (`null_variance`, bounded Beta quantiles `fam_guide` and `fast_sc_guide`, and eight segment `F(2, 14)` consistency confirmation in `search`).
 
 ## Quickstart
 
@@ -28,7 +28,7 @@ let res = search(&x, 64, false, 1e-3, 2).unwrap();
 println!("{} detections (H0 guide = {:.3})", res.detections.len(), guide);
 ```
 
-## Run tests and benchmarks
+## Tests and benchmarks
 
 ```bash
 cargo test -p cyclo-viz --release
@@ -37,4 +37,4 @@ cargo run -p cyclo-viz --release --example benchmark
 
 ## License
 
-MIT — see `LICENSE` and `CITATION.cff` in the repository root.
+MIT. See `LICENSE` and `CITATION.cff` in the repository root.
