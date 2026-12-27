@@ -131,10 +131,22 @@ export class AgentBrief {
     const dC = meta?.c_detections || [];
     const totalDets = dN.length + dC.length;
 
-    let statusText = "Ready";
-    let statusClass = "ok";
-    if (busy) {
-      statusText = `Computing ${S.analysis?.n ? (S.analysis.n >= 1024 ? `${S.analysis.n / 1024}k` : S.analysis.n) : ""}…`;
+    let statusText = "Computing…";
+    let statusClass = "busy";
+    if (S.bootError && !meta) {
+      statusText = "Backend error";
+      statusClass = "warn";
+    } else if (S.connState === "reconnecting") {
+      statusText = "Reconnecting…";
+      statusClass = "warn";
+    } else if (S.connState === "idle") {
+      statusText = "Paused";
+      statusClass = "null";
+    } else if (!meta && S.connState === "connecting") {
+      statusText = "Connecting…";
+      statusClass = "busy";
+    } else if (busy || !meta) {
+      statusText = "Computing…";
       statusClass = "busy";
     } else if (S.playing) {
       statusText = "Live";
@@ -155,6 +167,13 @@ export class AgentBrief {
 
     // Compact, non-redundant telemetry summary (omits scene title already shown in topbar)
     const parts = [];
+    if (!meta) {
+      const n = S.analysis?.n;
+      const nStr = n >= 1024 ? `${n / 1024}k` : `${n || ""}`;
+      const nchan = S.analysis?.nchan;
+      if (nStr) parts.push(`${nStr} samples`);
+      if (nchan) parts.push(`Δf = 1/${nchan}`);
+    }
     if (meta?.recording && S.fs) parts.push(`fs ${hz(S.fs)}`);
     if (meta) {
       if (totalDets === 0) parts.push("0 features");
@@ -237,6 +256,7 @@ export class AgentBrief {
       children.push(el("div", { class: "brief-story", html: lead + formatInline(storyDetail) }));
     }
     this._detFade?.disconnect();
+    this.root.classList.toggle("is-busy", Boolean(busy || !meta));
     this.root.replaceChildren(...children);
     if (topDets.length) this._detFade = bindScrollFade(detStrip, { wheelX: true });
   }

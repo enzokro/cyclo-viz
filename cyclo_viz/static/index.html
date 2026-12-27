@@ -95,8 +95,8 @@
     <div class="workspace">
       <section class="brief" id="brief" aria-label="Live signal brief"></section>
 
-      <main class="stage" id="stage">
-        <section class="panel hero" id="hero">
+      <main class="stage is-booting" id="stage">
+        <section class="panel hero" id="hero" data-mode="3d">
           <header>
             <div class="ttl">
               <h2 id="hero-title">Spectral coherence</h2>
@@ -130,11 +130,22 @@
             <canvas class="gl"></canvas>
             <canvas class="ovl"></canvas>
             <div class="tip"></div>
+            <div class="hero-progress" id="hero-progress" aria-hidden="true"></div>
+            <div class="hero-boot" id="hero-boot" role="status" aria-live="polite">
+              <svg class="boot-mark" viewBox="0 0 24 24" aria-hidden="true">
+                <circle class="boot-track" cx="12" cy="12" r="8.25"/>
+                <path class="boot-arc" d="M18.13 6.48A8.25 8.25 0 1 0 18.13 17.52"/>
+                <circle class="boot-dot" cx="20.25" cy="12" r="2.1"/>
+              </svg>
+              <div class="boot-title" id="boot-title">Bearing fault</div>
+              <div class="boot-sub" id="boot-sub">Connecting to backend…</div>
+              <div class="boot-bar" aria-hidden="true"><span></span></div>
+            </div>
             <div class="hero-hud" id="hero-hud">
               <button type="button" id="cam-orbit" class="hud-btn on" title="Toggle gentle 3D sway">Orbit</button>
               <button type="button" id="cam-reset" class="hud-btn" title="Reset 3D camera (double-click canvas)">Reset</button>
             </div>
-            <div class="busy" id="busy"><span></span><b id="busy-lbl">Computing…</b></div>
+            <div class="hero-busy" id="busy" role="status" aria-live="polite"><span class="busy-dot" aria-hidden="true"></span><b id="busy-lbl">Computing…</b></div>
           </div>
         </section>
 

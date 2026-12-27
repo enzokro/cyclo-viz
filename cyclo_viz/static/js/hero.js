@@ -129,6 +129,7 @@ export class Hero {
     gl.bindVertexArray(null);
     this.setColormap(T.heroCmap);
     this.mode = "3d";
+    this.root.dataset.mode = "3d";
     this.split = 1;
     this.showTheory = true;
     this.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 };
@@ -192,7 +193,7 @@ export class Hero {
 
   setFeatures(theoryFeats, detections) { this.feats = theoryFeats || []; this.dets = detections || []; this._ver = (this._ver || 0) + 1; }
   setSelection(sel) { this.sel = sel; }
-  setMode(m) { this.mode = m; this.hover = null; this.tip.style.opacity = 0; this._syncTouchAction(); this.lastTouch = performance.now(); }
+  setMode(m) { this.mode = m; this.root.dataset.mode = m; this.hover = null; this.tip.style.opacity = 0; this._syncTouchAction(); this.lastTouch = performance.now(); }
   clearHover() { this.hover = null; this.tip.style.opacity = 0; }
   resetCamera() {
     this.cam = { yaw: -0.62, pitch: 0.6, dist: 3.0 };

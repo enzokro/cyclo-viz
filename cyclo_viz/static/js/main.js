@@ -21,7 +21,7 @@ const S = {
   page: "visualizer",
   view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "paper", cmap: "obsidian" },
   snap: null, snapVersion: 0, live: null, liveMeta: null, liveRes: null, sel: null, blind: null, fs: null,
-  playing: false, busy: false, ws: null, gain: null, floor: null, wantPlayOnConnect: false, wantPlayAfterSnap: false,
+  playing: false, busy: false, busyLabel: "", latestFullReqId: 0, bootError: null, connState: "connecting", ws: null, gain: null, floor: null, wantPlayOnConnect: false, wantPlayAfterSnap: false,
   preset: null, originPreset: null, custom: false, expanded: null, sidebarOpen: true, drawerOpen: false, drawerTall: false,
   docSection: null,
   userAnalysis: {},
@@ -357,7 +357,9 @@ async function boot() {
   S.view.theme = initTheme.id;
   S.view.cmap = initTheme.heroCmap;
   updateThemeSwatch(initTheme);
-  schema = await (await fetch("/api/schema")).json();
+  const schemaResp = await fetch("/api/schema");
+  if (!schemaResp.ok) throw new Error(`Backend schema unavailable (HTTP ${schemaResp.status})`);
+  schema = await schemaResp.json();
   S.userAnalysis = loadSavedEnginePrefs(schema.analysis);
   initPopovers();
   hero = new Hero($("#hero"), { onSelect: (s) => select(snapSel(s)) });
@@ -645,11 +647,17 @@ function waitForReturn() {
 }
 
 function connect() {
+  if (S.connState !== "reconnecting") S.connState = "connecting";
+  S.bootError = null;
+  updateBootStatus();
+  brief?.render(S, { busy: S.busy });
   const ws = (S.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
   ws.binaryType = "arraybuffer";
   ws.onopen = () => {
     reconnectMs = 1200;
     idlePaused = false;
+    S.connState = "open";
+    S.bootError = null;
     S.snapVersion = 0;
     configure({ spec: S.spec, analysis: S.analysis, keep_selection: false, prefer_conj: S.view.conj });
     if (S.wantPlayOnConnect) {
@@ -660,8 +668,19 @@ function connect() {
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
       const m = JSON.parse(e.data);
-      if (m.type === "error") { setBusy(false); side.hosLoading = false; toast(m.message, true); }
-      else if (m.type === "idle") { setBusy(false); toast(m.message); }
+      if (m.type === "error") {
+        setBusy(false);
+        side.hosLoading = false;
+        if (!S.snap) { S.bootError = m.message; updateBootStatus(); }
+        brief?.render(S, { busy: false });
+        toast(m.message, true);
+      } else if (m.type === "idle") {
+        setBusy(false);
+        S.connState = "idle";
+        updateBootStatus();
+        brief?.render(S, { busy: false });
+        toast(m.message);
+      }
       return;
     }
     const m = decode(e.data);
@@ -678,13 +697,20 @@ function connect() {
       S.playing = false;
       $("#play").classList.remove("on");
       $("#play .play-lbl").textContent = "Live";
-      brief?.render(S, { busy: false });
     }
     if (ev.code === 4000) {
       idlePaused = true;
+      S.connState = "idle";
+      setBusy(false);
+      updateBootStatus();
+      brief?.render(S, { busy: false });
       waitForReturn();
       return;
     }
+    S.connState = "reconnecting";
+    setBusy(false);
+    updateBootStatus();
+    brief?.render(S, { busy: false });
     const wait = ev.code === 1013 ? 6000 + Math.round(Math.random() * 3000) : reconnectMs;
     if (ev.code !== 1013) {
       toast("Connection lost — reconnecting…", true);
@@ -697,24 +723,94 @@ function connect() {
 const send = (op, payload = {}) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ op, ...payload }));
 const sendDraft = debounce((msg) => msg && send("configure", msg), 70);
 
-let busyTimer = null;
+let busyRailTimer = null;
+let busyPillTimer = null;
+let busyTickTimer = null;
+let busyStartedAt = 0;
+
+function formatComputeTag() {
+  const est = (S.analysis?.estimator || "fam") === "fast-sc" ? "Fast-SC" : "FAM";
+  const n = S.analysis?.n;
+  const nStr = n >= 1024 ? `${n / 1024}k` : `${n || ""}`;
+  return nStr ? `${est} · ${nStr}` : est;
+}
+
+function updateBootStatus(detail = null) {
+  const bootEl = $("#hero-boot");
+  const titleEl = $("#boot-title");
+  const subEl = $("#boot-sub");
+  if (titleEl && S.spec) titleEl.textContent = currentSceneTitle();
+  const isErr = Boolean(S.bootError);
+  const isIdle = S.connState === "idle";
+  bootEl?.classList.toggle("is-error", isErr || isIdle);
+  if (!subEl) return;
+  if (isErr) {
+    subEl.textContent = S.bootError;
+  } else if (S.connState === "reconnecting") {
+    subEl.textContent = "Reconnecting to compute backend…";
+  } else if (isIdle) {
+    subEl.textContent = "Session paused · click or tap anywhere to resume";
+  } else if (S.connState === "connecting") {
+    subEl.textContent = "Connecting to backend…";
+  } else if (detail) {
+    subEl.textContent = detail;
+  } else {
+    subEl.textContent = `Computing spectral coherence · ${formatComputeTag()}…`;
+  }
+}
+
 function setBusy(on, label = null, { immediate = false } = {}) {
   S.busy = on;
-  clearTimeout(busyTimer);
+  clearTimeout(busyRailTimer);
+  clearTimeout(busyPillTimer);
+  clearInterval(busyTickTimer);
   const b = $("#busy");
+  const stage = $("#stage");
+  const statsBtn = $("#stats");
   if (!on) {
-    b.classList.remove("on");
-    $("#stage").classList.remove("loading");
+    S.busyLabel = "";
+    b?.classList.remove("on");
+    stage?.classList.remove("is-computing");
+    statsBtn?.classList.remove("is-busy");
     return;
   }
-  const show = () => {
+  const tag = label || formatComputeTag();
+  S.busyLabel = tag;
+  busyStartedAt = performance.now();
+  updateBootStatus(`Computing spectral coherence · ${tag}…`);
+
+  // Cold boot uses the dedicated Hero boot veil (no competing corner pill or dim)
+  if (!S.snap) {
+    statsBtn?.classList.add("is-busy");
+    brief?.render(S, { busy: true });
+    return;
+  }
+
+  const showRail = () => {
     if (!S.busy) return;
-    if (label) $("#busy-lbl").textContent = label;
-    b.classList.add("on");
-    $("#stage").classList.add("loading");
+    stage?.classList.add("is-computing");
+    statsBtn?.classList.add("is-busy");
+    brief?.render(S, { busy: true });
   };
-  if (immediate) show();
-  else busyTimer = setTimeout(show, 220);
+  const showPill = () => {
+    if (!S.busy || !S.snap) return;
+    const lbl = $("#busy-lbl");
+    if (lbl) lbl.textContent = `Computing · ${tag}`;
+    b?.classList.add("on");
+    busyTickTimer = setInterval(() => {
+      if (!S.busy || !lbl) { clearInterval(busyTickTimer); return; }
+      const sec = (performance.now() - busyStartedAt) / 1000;
+      if (sec >= 1.0) lbl.textContent = `Computing · ${tag} · ${sec.toFixed(1)}s`;
+    }, 200);
+  };
+
+  if (immediate) {
+    showRail();
+    busyPillTimer = setTimeout(showPill, 380);
+  } else {
+    busyRailTimer = setTimeout(showRail, 130);
+    busyPillTimer = setTimeout(showPill, 460);
+  }
 }
 
 function configure({ spec, analysis, draft = false, keep_selection = true, prefer_conj = undefined }) {
@@ -724,11 +820,17 @@ function configure({ spec, analysis, draft = false, keep_selection = true, prefe
     side.hos = null;
     side.hosLoading = true;
     S.blind = null;
+    S.bootError = null;
   }
   const msg = { spec: S.spec, analysis: S.analysis, draft, keep_selection };
   if (prefer_conj !== undefined && prefer_conj !== null) msg.prefer_conj = Boolean(prefer_conj);
-  const nLabel = S.analysis?.n >= 1024 ? `${S.analysis.n / 1024}k` : `${S.analysis?.n || ""}`;
-  if (!draft) setBusy(true, `Computing ${nLabel}…`);
+  const wsOpen = S.ws?.readyState === 1;
+  if (!draft) {
+    S.latestFullReqId += 1;
+    msg.req_id = S.latestFullReqId;
+    if (wsOpen) setBusy(true, formatComputeTag(), { immediate: !keep_selection });
+    else updateBootStatus();
+  }
   if (draft) sendDraft(msg);
   else { sendDraft(null); send("configure", msg); }
   if (!draft) syncNavState();
@@ -861,7 +963,10 @@ function onSnapshot(meta, A) {
     S.snap = { meta, arrays: A };
     S.snapVersion = meta.version ?? S.snapVersion;
   }
-  setBusy(false);
+  S.bootError = null;
+  $("#stage")?.classList.remove("is-booting");
+  const isLatestFull = !meta.draft && (meta.req_id == null || meta.req_id >= S.latestFullReqId);
+  if (isLatestFull) setBusy(false);
   if (!S.playing || isNewVersion) {
     S.live = null;
     S.liveMeta = null;
@@ -1589,7 +1694,8 @@ function loadPreset(p, send_ = false, conjOverride = undefined) {
   composer.load(S.spec, S.analysis, p);
   syncEngineOverrideUI();
   updateSceneTrigger();
-  brief.render(S, { busy: send_ });
+  updateBootStatus();
+  brief.render(S, { busy: send_ || !S.snap });
   if (send_) configure({ spec: S.spec, analysis: S.analysis, keep_selection: false, prefer_conj: wantConj });
 }
 
@@ -1616,4 +1722,9 @@ function toast(msg, isErr = false) {
   toastT = setTimeout(() => t.classList.remove("on"), isErr ? 4500 : 2200);
 }
 
-boot().catch((e) => { console.error(e); toast(String(e), true); });
+boot().catch((e) => {
+  console.error(e);
+  S.bootError = "Unable to reach backend — reload to retry";
+  updateBootStatus();
+  toast(String(e), true);
+});

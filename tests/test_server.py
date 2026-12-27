@@ -121,6 +121,21 @@ def test_a_scene_change_survives_a_later_message_without_one(url):
     assert asyncio.run(talk())
 
 
+def test_configure_echoes_req_id_in_snapshot_meta(url):
+    "Snapshot frames echo the client's req_id so rapid configure/draft races settle deterministically."
+    async def talk():
+        async with websockets.connect(url, max_size=None) as ws:
+            await ws.send(json.dumps({"op": "configure", "spec": BPSK, "analysis": SMALL, "req_id": 7}))
+            for _ in range(6):
+                frame = await asyncio.wait_for(ws.recv(), 120)
+                if isinstance(frame, bytes):
+                    head = json.loads(frame[4:4 + int.from_bytes(frame[:4], "little")])
+                    if head["type"] == "snapshot":
+                        return head["meta"].get("req_id")
+            return None
+    assert asyncio.run(talk()) == 7
+
+
 def test_disk_backed_store_shares_across_workers_and_evicts(tmp_path):
     """Two Store instances pointed at the same directory share uploads (multi-worker safe),
     strip traversal paths, evict by TTL, and enforce byte budgets."""

@@ -230,10 +230,12 @@ async def ws(sock: WebSocket):
         async with lock:
             return await asyncio.get_running_loop().run_in_executor(TORCH, lambda: fn(*args))
 
-    async def compute(kind, fn, *args):
+    async def compute(kind, fn, *args, extra_meta=None):
         "Run fn on the torch thread and serialise its (meta, arrays) there too."
         def job():
             meta, arrays = fn(*args)
+            if extra_meta:
+                meta = {**meta, **extra_meta}
             return meta, pack(kind, meta, arrays)
         return await run(job)
 
@@ -291,7 +293,13 @@ async def ws(sock: WebSocket):
                             await run(sess.configure, msg.get("spec"), _clamp_analysis(msg.get("analysis")),
                                       msg.get("keep_selection", True), msg.get("prefer_conj"))
                         draft = bool(msg.get("draft"))
-                        meta, frame = await compute("snapshot", sess.snapshot, state["playing"] or msg.get("from_stream", False), draft)
+                        req_id = msg.get("req_id")
+                        extra = {"req_id": req_id} if req_id is not None else None
+                        meta, frame = await compute(
+                            "snapshot", sess.snapshot,
+                            state["playing"] or msg.get("from_stream", False), draft,
+                            extra_meta=extra,
+                        )
                         await send_bytes(frame)
                         if "select" not in pending:
                             await select(meta["selection"])

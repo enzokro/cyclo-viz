@@ -351,6 +351,7 @@ export class SidePanel {
     const ax = this.ax, ctx = ax.begin(), h = this.hos;
     if (!h) {
       this.tip.style.opacity = 0;
+      if (document.getElementById("stage")?.classList.contains("is-booting")) return;
       ctx.fillStyle = T.ink3; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       const msg = this.hosLoading
         ? "Estimating carrier, symbol rate & higher-order cumulants…"
@@ -375,20 +376,21 @@ export class SidePanel {
         bottomY = y0 + (lines.length - 1) * lh + 16;
       }
       if (this.hosLoading) {
-        const bw = Math.min(110, ax.W * 0.36), bx = (ax.W - bw) / 2, by = bottomY + 4;
+        const bw = Math.min(120, ax.W * 0.36), bx = (ax.W - bw) / 2, by = bottomY + 5;
         ctx.fillStyle = T.subtle;
-        ctx.fillRect(bx, by, bw, 2.5);
-        const phase = (now * 0.0014) % 1;
-        const segW = bw * 0.36;
+        ctx.fillRect(bx, by, bw, 2);
+        const phase = (now * 0.0012) % 1;
+        const segW = bw * 0.42;
         const sx = bx + phase * (bw + segW) - segW;
         const g = ctx.createLinearGradient(sx, 0, sx + segW, 0);
         g.addColorStop(0, "transparent");
-        g.addColorStop(0.5, T.theory);
+        g.addColorStop(0.45, T.nc);
+        g.addColorStop(0.7, T.theory);
         g.addColorStop(1, "transparent");
         ctx.save();
-        ctx.beginPath(); ctx.rect(bx, by, bw, 2.5); ctx.clip();
+        ctx.beginPath(); ctx.rect(bx, by, bw, 2); ctx.clip();
         ctx.fillStyle = g;
-        ctx.fillRect(sx, by, segW, 2.5);
+        ctx.fillRect(sx, by, segW, 2);
         ctx.restore();
       }
       return;

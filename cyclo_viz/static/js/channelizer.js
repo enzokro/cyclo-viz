@@ -128,6 +128,7 @@ export class Channelizer {
   }
 
   frame() {
+    if (!this.psd) return;
     this._drawPSD();
     const r = this.ovl.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return;

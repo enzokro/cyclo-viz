@@ -298,6 +298,11 @@ kbd {
   transition: border-color 0.14s, color 0.14s, background 0.14s;
 }
 .telemetry:hover { border-color: var(--line-2); color: var(--text-2); background: var(--hover-bg); }
+.telemetry.is-busy {
+  border-color: color-mix(in srgb, var(--theory) 38%, var(--line));
+  color: var(--text-2);
+}
+.telemetry.is-busy .st-ms b { color: var(--theory); }
 .telemetry b { color: var(--text-2); font-weight: 500; }
 .telemetry .st-n { min-width: 4ch; text-align: left; }
 .telemetry .st-bt { min-width: 8.5ch; text-align: right; }
@@ -330,12 +335,22 @@ kbd {
 
 /* ---------------------------------------------------------------- serene single-row signal brief */
 .brief {
+  position: relative; overflow: hidden; min-height: 36px;
   flex: none; border-radius: 10px; border: 1px solid var(--line);
   background: linear-gradient(180deg, var(--brief-a), var(--brief-b));
   padding: 5px 10px; display: flex; flex-direction: column; gap: 6px;
 }
+.brief::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; pointer-events: none;
+  opacity: 0; transition: opacity 0.16s ease;
+  background: linear-gradient(90deg, transparent, var(--nc) 45%, var(--theory) 75%, transparent);
+  background-size: 200% 100%; animation: skel-shimmer 1.2s ease-in-out infinite;
+}
+.brief.is-busy::after { opacity: 0.72; }
 [data-theme="paper"] .brief { box-shadow: 0 1px 2px rgba(20, 24, 36, 0.04); }
 .brief-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
+.brief.is-busy .brief-dets,
+.brief.is-busy .brief-acts { opacity: 0.5; transition: opacity 0.16s ease; }
 .status-pill {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
   padding: 3.5px 9px; border-radius: 99px; font: 600 11px/1 var(--mono); letter-spacing: 0.01em;
@@ -424,8 +439,27 @@ kbd {
   grid-template-rows: minmax(0, 1.15fr) minmax(0, 0.95fr);
   grid-template-areas: "hero side" "bottom bottom";
 }
-.stage.loading .panel .viz { opacity: 0.62; transition: opacity 0.18s ease; }
-.stage.loading .panel#hero .viz { opacity: 0.82; }
+.stage.is-computing .panel .viz { opacity: 0.88; transition: opacity 0.2s ease; }
+.stage.is-computing .panel#hero .viz { opacity: 0.96; }
+
+/* Cold-boot architectural shimmer placeholders on secondary panels (disappear smoothly on first snapshot) */
+.stage.is-booting .hero-hud { opacity: 0; pointer-events: none; }
+.stage.is-booting .panel:not(#hero) .viz::after {
+  content: ""; position: absolute; inset: 14px; border-radius: 8px; pointer-events: none;
+  background: linear-gradient(108deg, transparent 25%, var(--elev-bg) 48%, color-mix(in srgb, var(--line-2) 55%, transparent) 52%, transparent 75%);
+  background-size: 240% 100%;
+  animation: skel-shimmer 1.7s ease-in-out infinite;
+}
+.stage.is-booting #probe .viz::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: min(118px, 60%); aspect-ratio: 1;
+  transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none;
+  border: 1px dashed var(--line-2);
+}
+.stage.is-booting #moments .chips:empty { border-top-color: transparent; padding: 0; min-height: 0; }
+@keyframes skel-shimmer {
+  0% { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
 
 .hero { grid-area: hero; }
 .side { grid-area: side; display: grid; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; min-height: 0; }
@@ -556,6 +590,7 @@ kbd {
 .hero-hud {
   position: absolute; left: 10px; top: 10px; z-index: 4; display: flex; gap: 3px;
   padding: 2px; border-radius: 8px; background: var(--hud-bg); border: 1px solid var(--line);
+  transition: opacity 0.2s ease;
 }
 .hud-btn {
   border: 0; background: transparent; color: var(--text-3); font: 500 10.5px var(--mono);
@@ -614,20 +649,110 @@ kbd {
 .tip .dim { color: var(--text-2); }
 .tip .th { color: var(--theory); }
 
-.busy {
-  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); opacity: 0; visibility: hidden; pointer-events: none;
-  transition: opacity 0.1s, visibility 0.1s; z-index: 8; display: flex; align-items: center; gap: 8px;
-  padding: 5px 12px; border-radius: 99px; background: var(--overlay-bg);
-  border: 1px solid color-mix(in srgb, var(--theory) 38%, transparent); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+/* Flush top-edge 2px hairline progress sweep inside #hero .viz during recomputation */
+.hero-progress {
+  position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 9;
+  pointer-events: none; opacity: 0; overflow: hidden;
+  transition: opacity 0.16s ease;
+  background: color-mix(in srgb, var(--theory) 12%, transparent);
 }
-.busy.on { opacity: 1; visibility: visible; }
-.busy span {
-  display: block; width: 40px; height: 2.5px; border-radius: 3px;
-  background: linear-gradient(90deg, transparent, var(--nc), var(--conj), transparent);
-  background-size: 200% 100%; animation: sweep 0.9s linear infinite;
+.hero-progress::after {
+  content: ""; position: absolute; inset: 0; width: 42%;
+  background: linear-gradient(90deg, transparent, var(--nc) 45%, var(--theory) 75%, transparent);
+  transform: translateX(-110%);
+  animation: rail-sweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
-.busy b { font: 500 10.5px var(--mono); color: var(--text); white-space: nowrap; }
-@keyframes sweep { to { background-position: -200% 0; } }
+.stage.is-computing .hero-progress { opacity: 1; }
+@keyframes rail-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+/* Cold-start Hero boot veil (paints at t=0 before first snapshot arrives, then fades away) */
+.hero-boot {
+  position: absolute; inset: 0; z-index: 7;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 20px; text-align: center; pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.24s ease, visibility 0s linear 0.24s;
+}
+.stage.is-booting .hero-boot {
+  opacity: 1; visibility: visible;
+  transition: opacity 0.16s ease, visibility 0s;
+}
+.boot-mark { width: 32px; height: 32px; overflow: visible; margin-bottom: 2px; }
+.boot-track { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
+.boot-arc {
+  fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round;
+  transform-box: view-box; transform-origin: 12px 12px;
+  animation: boot-orbit 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+.boot-dot {
+  fill: var(--nc); transform-box: view-box; transform-origin: 12px 12px;
+  animation: boot-orbit 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+.hero-boot.is-error .boot-arc,
+.hero-boot.is-error .boot-dot,
+.hero-boot.is-error .boot-bar span { animation: none; }
+.hero-boot.is-error .boot-bar { opacity: 0; }
+.hero-boot.is-error .boot-sub { color: var(--text-2); }
+@keyframes boot-orbit {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.boot-title {
+  font: 600 14px/1.2 var(--font); letter-spacing: -0.012em; color: var(--text);
+}
+.boot-sub {
+  font: 500 11.5px/1.3 var(--mono); color: var(--text-3);
+  font-variant-numeric: tabular-nums; max-width: 320px;
+}
+.boot-bar {
+  position: relative; width: 128px; height: 2px; border-radius: 99px; margin-top: 4px;
+  background: var(--line); overflow: hidden;
+}
+.boot-bar span {
+  position: absolute; inset: 0; width: 46%; border-radius: 99px;
+  background: linear-gradient(90deg, transparent, var(--nc) 45%, var(--theory) 75%, transparent);
+  animation: rail-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Heavy-compute pill (>380ms): anchored in the open bottom-left corner of 3D Hero (clear of HUD & colorbar) */
+.hero-busy {
+  position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
+  z-index: 8; display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 10px; border-radius: 8px;
+  background: color-mix(in srgb, var(--overlay-bg) 90%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+#hero[data-mode="map"] .hero-busy { left: 62px; bottom: 36px; max-width: calc(100% - 120px); }
+.hero-busy.on {
+  opacity: 1; visibility: visible; transform: translateY(0);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s;
+}
+.busy-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--nc); box-shadow: 0 0 8px color-mix(in srgb, var(--nc) 55%, transparent);
+  animation: pulse 0.9s ease-in-out infinite;
+}
+.hero-busy b {
+  font: 500 11px/1 var(--mono); color: var(--text-2); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage.is-booting .panel:not(#hero) .viz::after,
+  .brief::after,
+  .hero-progress::after,
+  .boot-arc, .boot-dot, .boot-bar span, .busy-dot { animation: none; }
+  .hero-progress::after, .boot-bar span { width: 100%; transform: none; opacity: 0.45; }
+}
 
 .stack { display: flex; flex-direction: column; }
 .stack canvas.psd { position: relative; height: 35%; flex: none; }
@@ -1663,7 +1788,6 @@ select option { background: var(--option-bg); color: var(--text); }
   #wf:not(.expanded) { height: 330px; }
   #probe:not(.expanded) { height: 320px; }
   #moments:not(.expanded) { height: 340px; }
-  .busy { top: auto; bottom: 10px; }
 
   /* Panel headers: only #hero, #wf, #moments need full-width wrapped tools; #side2/#cdp/#probe stay compact */
   #hero > header .tools, #wf > header .tools, #moments > header .tools {

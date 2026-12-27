@@ -268,8 +268,10 @@ export class Moments {
     ctx.clearRect(0, 0, r.width, r.height);
     const k = this.conj ? 1 : 0, d = this.data[k];
     if (!d || !this.img) {
-      ctx.fillStyle = T.ink3; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(this.conj ? "No conjugate cycle frequencies detected." : "Waiting for data…", Math.round(r.width / 2), Math.round(r.height / 2));
+      if (this.conj && this.data[0]) {
+        ctx.fillStyle = T.ink3; ctx.font = `12px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("No conjugate cycle frequencies detected.", Math.round(r.width / 2), Math.round(r.height / 2));
+      }
       return;
     }
     const L = d.taus[1] >= 100 ? 44 : 38, Rr = Math.max(76, Math.min(110, r.width * 0.21)), top = 8, bot = 58;
