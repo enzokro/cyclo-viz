@@ -21,7 +21,7 @@ const S = {
   page: "visualizer",
   view: { mode: "3d", quantity: "C", conj: false, tab: "slice", sliceq: "C", mkind: false, mshow: "abs", floor: true, layout: "overview", theme: "paper", cmap: "obsidian" },
   snap: null, snapVersion: 0, live: null, liveMeta: null, liveRes: null, sel: null, blind: null, fs: null,
-  playing: false, busy: false, busyLabel: "", latestFullReqId: 0, bootError: null, connState: "connecting", ws: null, gain: null, floor: null, wantPlayOnConnect: false, wantPlayAfterSnap: false,
+  playing: false, busy: false, busyLabel: "", progress: 0, progressTarget: 0, progressStage: "", latestFullReqId: 0, bootError: null, connState: "connecting", ws: null, gain: null, floor: null, wantPlayOnConnect: false, wantPlayAfterSnap: false,
   preset: null, originPreset: null, custom: false, expanded: null, sidebarOpen: true, drawerOpen: false, drawerTall: false,
   docSection: null,
   userAnalysis: {},
@@ -750,14 +750,16 @@ function connect() {
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
       const m = JSON.parse(e.data);
-      if (m.type === "error") {
-        setBusy(false);
+      if (m.type === "progress") {
+        onProgress(m);
+      } else if (m.type === "error") {
+        setBusy(false, null, { complete: false });
         side.hosLoading = false;
         if (!S.snap) { S.bootError = m.message; updateBootStatus(); }
         brief?.render(S, { busy: false });
         toast(m.message, true);
       } else if (m.type === "idle") {
-        setBusy(false);
+        setBusy(false, null, { complete: false });
         S.connState = "idle";
         updateBootStatus();
         brief?.render(S, { busy: false });
@@ -783,14 +785,14 @@ function connect() {
     if (ev.code === 4000) {
       idlePaused = true;
       S.connState = "idle";
-      setBusy(false);
+      setBusy(false, null, { complete: false });
       updateBootStatus();
       brief?.render(S, { busy: false });
       waitForReturn();
       return;
     }
     S.connState = "reconnecting";
-    setBusy(false);
+    setBusy(false, null, { complete: false });
     updateBootStatus();
     brief?.render(S, { busy: false });
     const wait = ev.code === 1013 ? 6000 + Math.round(Math.random() * 3000) : reconnectMs;
@@ -805,9 +807,10 @@ function connect() {
 const send = (op, payload = {}) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ op, ...payload }));
 const sendDraft = debounce((msg) => msg && send("configure", msg), 70);
 
-let busyRailTimer = null;
 let busyPillTimer = null;
 let busyTickTimer = null;
+let progressFadeTimer = null;
+let progressResetTimer = null;
 let busyStartedAt = 0;
 
 function formatComputeTag() {
@@ -817,6 +820,59 @@ function formatComputeTag() {
   return nStr ? `${est} · ${nStr}` : est;
 }
 
+function paintProgress(pct, stageText = null) {
+  const clamped = Math.max(0, Math.min(1, Number(pct) || 0));
+  S.progress = clamped;
+  if (stageText != null) S.progressStage = stageText;
+  const pctInt = Math.round(clamped * 100);
+  const scale = `scaleX(${clamped.toFixed(4)})`;
+
+  const topRail = $("#topbar-progress");
+  const topFill = $("#topbar-progress-fill");
+  if (topRail) topRail.setAttribute("aria-valuenow", `${pctInt}`);
+  if (topFill) topFill.style.transform = scale;
+
+  const heroFill = $("#hero-progress-fill");
+  if (heroFill) heroFill.style.transform = scale;
+
+  const bootFill = $("#boot-bar-fill");
+  if (bootFill) bootFill.style.transform = scale;
+
+  const busyFill = $("#busy-fill");
+  if (busyFill) busyFill.style.transform = scale;
+
+  const briefEl = $("#brief");
+  if (briefEl) {
+    briefEl.style.setProperty("--progress", clamped.toFixed(4));
+    const statusLbl = briefEl.querySelector(".status-pill.busy .status-lbl");
+    if (statusLbl && S.busy && pctInt > 5 && pctInt < 100) {
+      statusLbl.textContent = `Computing · ${pctInt}%`;
+    }
+  }
+
+  const busyLbl = $("#busy-lbl");
+  const busyPct = $("#busy-pct");
+  const stage = S.progressStage || `Computing · ${S.busyLabel || formatComputeTag()}`;
+  const elapsed = busyStartedAt ? (performance.now() - busyStartedAt) / 1000 : 0;
+  if (busyLbl) {
+    const suffix = elapsed >= 1.2 && clamped < 1 ? ` · ${elapsed.toFixed(1)}s` : "";
+    busyLbl.textContent = `${stage}${suffix}`;
+  }
+  if (busyPct) busyPct.textContent = `${pctInt}%`;
+  if (!S.snap && S.busy) {
+    updateBootStatus(`${stage} · ${pctInt}%`);
+  }
+}
+
+function onProgress(m) {
+  if (!S.busy) return;
+  if (m.req_id != null && S.latestFullReqId && m.req_id !== S.latestFullReqId) return;
+  const next = Math.max(S.progress, Math.min(0.96, Number(m.pct) || 0));
+  S.progressTarget = Math.min(0.96, next + 0.09);
+  $("#hero-boot")?.classList.remove("is-indeterminate");
+  paintProgress(next, m.stage || S.progressStage);
+}
+
 function updateBootStatus(detail = null) {
   const bootEl = $("#hero-boot");
   const titleEl = $("#boot-title");
@@ -824,7 +880,9 @@ function updateBootStatus(detail = null) {
   if (titleEl && S.spec) titleEl.textContent = currentSceneTitle();
   const isErr = Boolean(S.bootError);
   const isIdle = S.connState === "idle";
+  const isIndet = !isErr && !isIdle && (S.connState !== "open" || S.progress <= 0.06);
   bootEl?.classList.toggle("is-error", isErr || isIdle);
+  bootEl?.classList.toggle("is-indeterminate", isIndet);
   if (!subEl) return;
   if (isErr) {
     subEl.textContent = S.bootError;
@@ -841,58 +899,86 @@ function updateBootStatus(detail = null) {
   }
 }
 
-function setBusy(on, label = null, { immediate = false } = {}) {
+function setBusy(on, label = null, { immediate = false, complete = true } = {}) {
   S.busy = on;
-  clearTimeout(busyRailTimer);
   clearTimeout(busyPillTimer);
   clearInterval(busyTickTimer);
+  clearTimeout(progressFadeTimer);
+  clearTimeout(progressResetTimer);
+
   const b = $("#busy");
   const stage = $("#stage");
   const statsBtn = $("#stats");
+  const topRail = $("#topbar-progress");
+  const heroRail = $("#hero-progress");
+
   if (!on) {
     S.busyLabel = "";
-    b?.classList.remove("on");
-    stage?.classList.remove("is-computing");
+    S.progressTarget = 0;
     statsBtn?.classList.remove("is-busy");
+    if (complete && S.progress > 0) {
+      topRail?.classList.add("done");
+      heroRail?.classList.add("done");
+      paintProgress(1, S.progressStage || "Done");
+      progressFadeTimer = setTimeout(() => {
+        b?.classList.remove("on");
+        stage?.classList.remove("is-computing");
+        topRail?.classList.remove("on");
+        heroRail?.classList.remove("on");
+        progressResetTimer = setTimeout(() => {
+          if (S.busy) return;
+          topRail?.classList.remove("done");
+          heroRail?.classList.remove("done");
+          paintProgress(0, "");
+        }, 230);
+      }, 160);
+    } else {
+      b?.classList.remove("on");
+      stage?.classList.remove("is-computing");
+      topRail?.classList.remove("on", "done");
+      heroRail?.classList.remove("on", "done");
+      paintProgress(0, "");
+    }
     return;
   }
+
   const tag = label || formatComputeTag();
   S.busyLabel = tag;
   busyStartedAt = performance.now();
-  updateBootStatus(`Computing spectral coherence · ${tag}…`);
+  S.progress = 0.06;
+  S.progressTarget = 0.18;
+  S.progressStage = `Computing · ${tag}`;
 
-  // Cold boot uses the dedicated Hero boot veil (no competing corner pill or dim)
+  topRail?.classList.remove("done");
+  heroRail?.classList.remove("done");
+  topRail?.classList.add("on");
+  statsBtn?.classList.add("is-busy");
+  paintProgress(S.progress, S.progressStage);
+
+  // Smooth trickle within each server stage so heavy FFTs never appear frozen
+  busyTickTimer = setInterval(() => {
+    if (!S.busy) { clearInterval(busyTickTimer); return; }
+    const cap = Math.min(0.95, Math.max(S.progressTarget, S.progress));
+    const step = (cap - S.progress) * 0.14;
+    paintProgress(step > 0.0015 ? S.progress + step : S.progress);
+  }, 120);
+
+  // Cold boot uses the dedicated Hero boot veil + topbar rail (no competing corner pill)
   if (!S.snap) {
-    statsBtn?.classList.add("is-busy");
+    updateBootStatus(`Computing spectral coherence · ${tag}…`);
     brief?.render(S, { busy: true });
     return;
   }
 
-  const showRail = () => {
-    if (!S.busy) return;
-    stage?.classList.add("is-computing");
-    statsBtn?.classList.add("is-busy");
-    brief?.render(S, { busy: true });
-  };
-  const showPill = () => {
-    if (!S.busy || !S.snap) return;
-    const lbl = $("#busy-lbl");
-    if (lbl) lbl.textContent = `Computing · ${tag}`;
-    b?.classList.add("on");
-    busyTickTimer = setInterval(() => {
-      if (!S.busy || !lbl) { clearInterval(busyTickTimer); return; }
-      const sec = (performance.now() - busyStartedAt) / 1000;
-      if (sec >= 1.0) lbl.textContent = `Computing · ${tag} · ${sec.toFixed(1)}s`;
-    }, 200);
-  };
+  stage?.classList.add("is-computing");
+  heroRail?.classList.add("on");
+  brief?.render(S, { busy: true });
 
-  if (immediate) {
-    showRail();
-    busyPillTimer = setTimeout(showPill, 380);
-  } else {
-    busyRailTimer = setTimeout(showRail, 130);
-    busyPillTimer = setTimeout(showPill, 460);
-  }
+  busyPillTimer = setTimeout(() => {
+    if (!S.busy || !S.snap) return;
+    paintProgress(S.progress);
+    b?.classList.add("on");
+  }, immediate ? 160 : 220);
 }
 
 function configure({ spec, analysis, draft = false, keep_selection = true, prefer_conj = undefined }) {
@@ -910,6 +996,7 @@ function configure({ spec, analysis, draft = false, keep_selection = true, prefe
   if (!draft) {
     S.latestFullReqId += 1;
     msg.req_id = S.latestFullReqId;
+    msg.progress = true;
     if (wsOpen) setBusy(true, formatComputeTag(), { immediate: !keep_selection });
     else updateBootStatus();
   }
@@ -1747,13 +1834,16 @@ function togglePlay() {
   $("#play .play-lbl").textContent = S.playing ? "Pause" : "Live";
   if (S.playing) {
     probe.resetLive();
+    send("play");
   } else {
     S.live = null;
     S.liveMeta = null;
     S.liveRes = null;
     stats(S.snap?.meta);
+    S.latestFullReqId += 1;
+    setBusy(true, formatComputeTag(), { immediate: true });
+    send("pause", { progress: true, req_id: S.latestFullReqId });
   }
-  send(S.playing ? "play" : "pause");
   brief.render(S, { busy: S.busy });
 }
 

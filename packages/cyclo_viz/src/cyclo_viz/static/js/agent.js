@@ -153,7 +153,7 @@ export class AgentBrief {
       statusText = "Connecting…";
       statusClass = "busy";
     } else if (busy || !meta) {
-      statusText = "Computing…";
+      statusText = S.progress > 0.05 && S.progress < 1 ? `Computing · ${Math.round(S.progress * 100)}%` : "Computing…";
       statusClass = "busy";
     } else if (S.playing) {
       statusText = "Live";
@@ -251,7 +251,7 @@ export class AgentBrief {
     }, this.collapsed ? "Note ▾" : "Note ▴") : null;
 
     const row = el("div", { class: "brief-row" },
-      el("span", { class: `status-pill ${statusClass}` }, el("i"), statusText),
+      el("span", { class: `status-pill ${statusClass}` }, el("i"), el("span", { class: "status-lbl" }, statusText)),
       parts.length ? el("span", { class: "brief-summary", title: parts.join(" · ") }, parts.join(" · ")) : null,
       topDets.length ? el("span", { class: "brief-sep", "aria-hidden": "true" }) : null,
       topDets.length ? detStrip : null,

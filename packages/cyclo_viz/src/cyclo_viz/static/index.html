@@ -100,6 +100,9 @@
         </a>
       </div>
     </div>
+    <div class="topbar-progress viz-only" id="topbar-progress" role="progressbar" aria-label="Computing spectral coherence" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <span class="topbar-progress-fill" id="topbar-progress-fill"></span>
+    </div>
   </header>
 
   <div class="body page-inst" id="body">
@@ -148,7 +151,7 @@
             <canvas class="gl"></canvas>
             <canvas class="ovl"></canvas>
             <div class="tip"></div>
-            <div class="hero-progress" id="hero-progress" aria-hidden="true"></div>
+            <div class="hero-progress" id="hero-progress" aria-hidden="true"><span class="hero-progress-fill" id="hero-progress-fill"></span></div>
             <div class="hero-boot" id="hero-boot" role="status" aria-live="polite">
               <svg class="boot-mark" viewBox="0 0 24 24" aria-hidden="true">
                 <circle class="boot-track" cx="12" cy="12" r="8.25"/>
@@ -157,13 +160,20 @@
               </svg>
               <div class="boot-title" id="boot-title">Bearing fault</div>
               <div class="boot-sub" id="boot-sub">Connecting to backend…</div>
-              <div class="boot-bar" aria-hidden="true"><span></span></div>
+              <div class="boot-bar" aria-hidden="true"><span id="boot-bar-fill"></span></div>
             </div>
             <div class="hero-hud" id="hero-hud">
               <button type="button" id="cam-orbit" class="hud-btn on" title="Toggle gentle 3D sway">Orbit</button>
               <button type="button" id="cam-reset" class="hud-btn" title="Reset 3D camera (double-click canvas)">Reset</button>
             </div>
-            <div class="hero-busy" id="busy" role="status" aria-live="polite"><span class="busy-dot" aria-hidden="true"></span><b id="busy-lbl">Computing…</b></div>
+            <div class="hero-busy" id="busy" role="status" aria-live="polite">
+              <div class="busy-top">
+                <span class="busy-dot" aria-hidden="true"></span>
+                <b id="busy-lbl">Computing…</b>
+                <span class="busy-pct" id="busy-pct"></span>
+              </div>
+              <div class="busy-track" aria-hidden="true"><span id="busy-fill"></span></div>
+            </div>
           </div>
         </section>
 

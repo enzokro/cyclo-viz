@@ -248,6 +248,14 @@ async def ws(sock: WebSocket):
         async with send_lock:
             await sock.send_text(text)
 
+    async def send_progress(text: str):
+        if not state["alive"]:
+            return
+        try:
+            await send_text(text)
+        except Exception:  # noqa: BLE001
+            pass
+
     async def run(fn, *args):
         async with lock:
             return await asyncio.get_running_loop().run_in_executor(TORCH, lambda: fn(*args))
@@ -302,6 +310,7 @@ async def ws(sock: WebSocket):
                     await fail(e)
 
     async def worker():
+        loop = asyncio.get_running_loop()
         while state["alive"]:
             await wake.wait()
             wake.clear()
@@ -317,9 +326,21 @@ async def ws(sock: WebSocket):
                         draft = bool(msg.get("draft"))
                         req_id = msg.get("req_id")
                         extra = {"req_id": req_id} if req_id is not None else None
+                        want_progress = bool(msg.get("progress")) and not draft
+
+                        def emit_progress(pct: float, stage: str, rid=req_id):
+                            if not state["alive"]:
+                                return
+                            payload = json.dumps({"type": "progress", "req_id": rid, "pct": round(pct, 3), "stage": stage})
+                            try:
+                                loop.call_soon_threadsafe(lambda p=payload: asyncio.create_task(send_progress(p)))
+                            except RuntimeError:
+                                pass
+
                         meta, frame = await compute(
                             "snapshot", sess.snapshot,
                             state["playing"] or msg.get("from_stream", False), draft,
+                            emit_progress if want_progress else None,
                             extra_meta=extra,
                         )
                         await send_bytes(frame)
@@ -375,7 +396,11 @@ async def ws(sock: WebSocket):
                 state["playing"] = True
             elif op == "pause":
                 state["playing"] = False
-                pending["snapshot"] = {"from_stream": True}
+                pending["snapshot"] = {
+                    "from_stream": True,
+                    "progress": bool(msg.get("progress")),
+                    "req_id": msg.get("req_id"),
+                }
                 wake.set()
             elif op in ("configure", "snapshot", "select"):
                 # latest wins, key by key: a later message without a spec must not drop an earlier one's,
@@ -387,6 +412,8 @@ async def ws(sock: WebSocket):
                         merged["draft"] = False
                     if prev.get("keep_selection") is False:
                         merged["keep_selection"] = False
+                    if prev.get("progress") and "progress" not in msg:
+                        merged["progress"] = True
                     pending["configure"] = merged
                     pending.pop("snapshot", None)
                     if merged.get("keep_selection") is False or "spec" in msg:

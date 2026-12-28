@@ -90,6 +90,30 @@ kbd {
 [data-theme="paper"] .topbar {
   box-shadow: 0 1px 3px rgba(18, 22, 34, 0.05);
 }
+
+/* Full-width precision stage-driven loading bar along the bottom edge of the topbar */
+.topbar-progress {
+  position: absolute; left: 0; right: 0; bottom: -1px; height: 2.5px; z-index: 4;
+  pointer-events: none; opacity: 0; overflow: hidden;
+  background: color-mix(in srgb, var(--nc) 12%, transparent);
+  transition: opacity 0.22s ease;
+}
+.topbar-progress.on { opacity: 1; transition: opacity 0.08s ease; }
+.topbar-progress-fill {
+  display: block; height: 100%; width: 100%;
+  transform-origin: left center; transform: scaleX(0);
+  background: linear-gradient(90deg, var(--nc) 0%, color-mix(in srgb, var(--nc) 45%, var(--theory)) 68%, var(--theory) 100%);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.topbar-progress.on .topbar-progress-fill {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--nc) 55%, transparent);
+}
+[data-theme="paper"] .topbar-progress.on .topbar-progress-fill {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--nc) 38%, transparent);
+}
+.topbar-progress.done .topbar-progress-fill {
+  transition: transform 0.14s ease-out;
+}
 .top-left { display: flex; align-items: center; gap: 10px; min-width: 0; height: 100%; }
 .top-right { display: flex; align-items: center; justify-content: flex-end; gap: 7px; min-width: 0; }
 .top-viz-bar, .top-actions { display: contents; }
@@ -344,12 +368,12 @@ kbd {
   padding: 5px 10px; display: flex; flex-direction: column; gap: 6px;
 }
 .brief::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; pointer-events: none;
-  opacity: 0; transition: opacity 0.16s ease;
-  background: linear-gradient(90deg, transparent, var(--nc) 45%, var(--theory) 75%, transparent);
-  background-size: 200% 100%; animation: skel-shimmer 1.2s ease-in-out infinite;
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none;
+  opacity: 0; transform-origin: left center; transform: scaleX(var(--progress, 0));
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(90deg, var(--nc) 0%, var(--theory) 100%);
 }
-.brief.is-busy::after { opacity: 0.72; }
+.brief.is-busy::after { opacity: 0.88; }
 [data-theme="paper"] .brief { box-shadow: 0 1px 2px rgba(20, 24, 36, 0.04); }
 .brief-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
 .brief.is-busy .brief-dets,
@@ -666,20 +690,21 @@ kbd {
 .tip .dim { color: var(--text-2); }
 .tip .th { color: var(--theory); }
 
-/* Flush top-edge 2px hairline progress sweep inside #hero .viz during recomputation */
+/* Flush top-edge 3px determinate progress bar inside #hero .viz during recomputation */
 .hero-progress {
-  position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 9;
+  position: absolute; top: 0; left: 0; right: 0; height: 3px; z-index: 9;
   pointer-events: none; opacity: 0; overflow: hidden;
-  transition: opacity 0.16s ease;
-  background: color-mix(in srgb, var(--theory) 12%, transparent);
+  transition: opacity 0.22s ease;
+  background: color-mix(in srgb, var(--nc) 13%, transparent);
 }
-.hero-progress::after {
-  content: ""; position: absolute; inset: 0; width: 42%;
-  background: linear-gradient(90deg, transparent, var(--nc) 45%, var(--theory) 75%, transparent);
-  transform: translateX(-110%);
-  animation: rail-sweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+.hero-progress-fill {
+  display: block; height: 100%; width: 100%;
+  transform-origin: left center; transform: scaleX(0);
+  background: linear-gradient(90deg, var(--nc) 0%, color-mix(in srgb, var(--nc) 40%, var(--theory)) 65%, var(--theory) 100%);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.stage.is-computing .hero-progress { opacity: 1; }
+.hero-progress.on { opacity: 1; transition: opacity 0.08s ease; }
+.hero-progress.done .hero-progress-fill { transition: transform 0.14s ease-out; }
 @keyframes rail-sweep {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(260%); }
@@ -722,35 +747,47 @@ kbd {
 }
 .boot-sub {
   font: 500 11.5px/1.3 var(--mono); color: var(--text-3);
-  font-variant-numeric: tabular-nums; max-width: 320px;
+  font-variant-numeric: tabular-nums; max-width: 340px;
 }
 .boot-bar {
-  position: relative; width: 128px; height: 2px; border-radius: 99px; margin-top: 4px;
-  background: var(--line); overflow: hidden;
+  position: relative; width: 196px; height: 4px; border-radius: 99px; margin-top: 5px;
+  background: color-mix(in srgb, var(--line-2) 85%, transparent); overflow: hidden;
 }
 .boot-bar span {
-  position: absolute; inset: 0; width: 46%; border-radius: 99px;
+  display: block; height: 100%; width: 100%; border-radius: 99px;
+  transform-origin: left center; transform: scaleX(0.08);
+  background: linear-gradient(90deg, var(--nc) 0%, var(--theory) 100%);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hero-boot.is-indeterminate .boot-bar span {
+  position: absolute; inset: 0; width: 42%; transform: none; transition: none;
   background: linear-gradient(90deg, transparent, var(--nc) 45%, var(--theory) 75%, transparent);
   animation: rail-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* Heavy-compute pill (>380ms): anchored in the open bottom-left corner of 3D Hero (clear of HUD & colorbar) */
+/* Compute progress pill (>180ms): anchored in bottom-left corner of Hero with live stage & bar */
 .hero-busy {
-  position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px);
+  position: absolute; left: 10px; bottom: 10px; min-width: 210px; max-width: calc(100% - 20px);
   opacity: 0; visibility: hidden; pointer-events: none;
   transform: translateY(4px);
   transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
-  z-index: 8; display: inline-flex; align-items: center; gap: 7px;
-  padding: 5px 10px; border-radius: 8px;
-  background: color-mix(in srgb, var(--overlay-bg) 90%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  z-index: 8; display: flex; flex-direction: column; gap: 6px;
+  padding: 7px 11px 8px; border-radius: 9px;
+  background: color-mix(in srgb, var(--overlay-bg) 94%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--line-2);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+[data-theme="paper"] .hero-busy {
+  box-shadow: 0 4px 16px rgba(20, 24, 36, 0.11);
 }
 #hero[data-mode="map"] .hero-busy { left: 62px; bottom: 36px; max-width: calc(100% - 120px); }
 .hero-busy.on {
   opacity: 1; visibility: visible; transform: translateY(0);
-  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s;
+}
+.busy-top {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
 }
 .busy-dot {
   width: 6px; height: 6px; border-radius: 50%; flex: none;
@@ -758,17 +795,30 @@ kbd {
   animation: pulse 0.9s ease-in-out infinite;
 }
 .hero-busy b {
-  font: 500 11px/1 var(--mono); color: var(--text-2); white-space: nowrap;
+  flex: 1 1 auto; min-width: 0;
+  font: 500 11px/1.15 var(--mono); color: var(--text); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+.busy-pct {
+  flex: none; font: 600 10.5px/1 var(--mono); color: var(--nc);
+  font-variant-numeric: tabular-nums; min-width: 3.4ch; text-align: right;
+}
+.busy-track {
+  position: relative; width: 100%; height: 3px; border-radius: 99px;
+  background: color-mix(in srgb, var(--line-2) 85%, transparent); overflow: hidden;
+}
+.busy-track span {
+  display: block; width: 100%; height: 100%; border-radius: 99px;
+  transform-origin: left center; transform: scaleX(0);
+  background: linear-gradient(90deg, var(--nc) 0%, var(--theory) 100%);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .stage.is-booting .panel:not(#hero) .viz::after,
-  .brief::after,
-  .hero-progress::after,
-  .boot-arc, .boot-dot, .boot-bar span, .busy-dot { animation: none; }
-  .hero-progress::after, .boot-bar span { width: 100%; transform: none; opacity: 0.45; }
+  .boot-arc, .boot-dot, .hero-boot.is-indeterminate .boot-bar span, .busy-dot { animation: none; }
+  .topbar-progress-fill, .hero-progress-fill, .boot-bar span, .busy-track span, .brief::after { transition: none; }
 }
 
 .stack { display: flex; flex-direction: column; }

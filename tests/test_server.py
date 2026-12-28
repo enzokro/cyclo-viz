@@ -136,6 +136,32 @@ def test_configure_echoes_req_id_in_snapshot_meta(url):
     assert asyncio.run(talk()) == 7
 
 
+def test_configure_streams_progress_when_requested(url):
+    "Opt-in progress=True emits ordered stage progress messages before the snapshot frame."
+    async def talk():
+        async with websockets.connect(url, max_size=None) as ws:
+            await ws.send(json.dumps({"op": "configure", "spec": BPSK, "analysis": SMALL, "req_id": 11, "progress": True}))
+            events = []
+            for _ in range(20):
+                frame = await asyncio.wait_for(ws.recv(), 120)
+                if isinstance(frame, str):
+                    msg = json.loads(frame)
+                    if msg.get("type") == "progress":
+                        events.append(msg)
+                else:
+                    head = json.loads(frame[4:4 + int.from_bytes(frame[:4], "little")])
+                    if head["type"] == "snapshot":
+                        return events, head["meta"].get("req_id")
+            return events, None
+
+    events, snap_rid = asyncio.run(talk())
+    assert snap_rid == 11
+    assert len(events) >= 5
+    pcts = [e["pct"] for e in events]
+    assert pcts == sorted(pcts) and 0.0 < pcts[0] < pcts[-1] < 1.0
+    assert all(e["req_id"] == 11 and isinstance(e["stage"], str) and e["stage"] for e in events)
+
+
 def test_disk_backed_store_shares_across_workers_and_evicts(tmp_path):
     """Two Store instances pointed at the same directory share uploads (multi-worker safe),
     strip traversal paths, evict by TTL, and enforce byte budgets."""

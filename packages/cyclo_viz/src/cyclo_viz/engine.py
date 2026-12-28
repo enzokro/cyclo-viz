@@ -109,7 +109,7 @@ class Session:
                          probe=None, caf={False: None, True: None}, psd=None, ticks=0, started=time.perf_counter())
 
     # ------------------------------------------------------------------ snapshot
-    def snapshot(self, from_stream=False, draft=False):
+    def snapshot(self, from_stream=False, draft=False, on_progress=None):
         "Everything for one block. A `draft` (while a slider is dragged) uses a quarter of the block."
         A, P = self.analysis, self.proc
         N, nchan, amax = A["n"], A["nchan"], A["alpha_max"]
@@ -117,6 +117,13 @@ class Session:
             N = min(N, 1 << (len(P.x).bit_length() - 1))       # invent cycle frequencies at k/len
         N //= 4 if draft else 1
         t_all, tm = time.perf_counter(), {}
+        est_lbl = "Fast-SC" if A["estimator"] == "fast-sc" else "FAM"
+
+        def emit(pct: float, stage: str) -> None:
+            if on_progress is not None and not draft:
+                on_progress(pct, stage)
+
+        emit(0.08, "Rendering signal & PSD")
         n0 = max(self.cursor - N, 0) if from_stream else 0
         t0 = time.perf_counter()
         x_ext = P.render(N + 2 * nchan, n0, self.device)       # a little extra so the SSCA spans all N
@@ -152,6 +159,7 @@ class Session:
         for conj in (False, True):
             t0 = time.perf_counter()
             key = "c" if conj else "nc"
+            emit(0.48 if conj else 0.20, f"{est_lbl} {'conjugate' if conj else 'non-conjugate'}")
             img, guide = backend.plane_image(
                 A["estimator"],
                 x,
@@ -174,6 +182,8 @@ class Session:
             lo, hi = ranges[conj]
             edges = torch.linspace(lo, hi, ROWS + 1, dtype=torch.float64)
             sub = (torch.arange(2 * nchan, dtype=torch.float64) + 0.5) / (2 * nchan) - 0.5
+            if self._exact():
+                emit(0.62 if conj else 0.36, "Conjugate theory" if conj else "Non-conjugate theory")
             th = self._theory(self._theory_plane, P, edges, sub, conj, (nchan, amax))
             if th is not None:
                 S_t, C_t, feats = th
@@ -214,6 +224,7 @@ class Session:
                 meta[f"{key}_detections"] = []
                 dets_all[conj] = []
                 continue
+            emit(0.84 if conj else 0.72, "Blind search (Conj)" if conj else "Blind search (NC)")
             dets, cd_alpha, cd, th = backend.search(x_ext, nchan_s, conj=conj, pfa=A["pfa"],
                                                     _stft=ssca_stft, _psd_cache=psd_cache)
             lo, hi = ranges[conj]
@@ -233,6 +244,7 @@ class Session:
             tm[f"search_{key}"] = _ms(t0)
 
         # --- time-varying moments: cyclic autocorrelations at the detected cycle frequencies
+        emit(0.94, "Cyclic moments")
         t0 = time.perf_counter()
         meta["moments"] = self._moments(x, n0, dets_all, arrays, S)
         tm["moments"] = _ms(t0)
