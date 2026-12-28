@@ -65,8 +65,14 @@ export function fmt(x, digits = 3) {
   return x.toFixed(Math.max(0, digits - Math.max(0, Math.floor(Math.log10(a || 1)) + 1) + 1)).replace(/\.?0+$/, (m) => (m.includes(".") ? "" : m)) || "0";
 }
 
-export const fmtF = (x) => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(4);
-export const fmtA = (x) => (x < 0 ? "−" : "") + Math.abs(x).toFixed(Math.abs(x) < 0.01 ? 5 : 4);
+export const fmtF = (x) => {
+  const v = Math.abs(x) < 1e-12 ? 0 : x;
+  return (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(4);
+};
+export const fmtA = (x) => {
+  const v = Math.abs(x) < 1e-12 ? 0 : x;
+  return (v < 0 ? "−" : "") + Math.abs(v).toFixed(Math.abs(v) < 0.01 ? 5 : 4);
+};
 
 // Draw text snapped to integer pixels with a crisp halo so it reads sharply over any data.
 export function haloText(ctx, text, x, y, color = T.ink, halo = T.halo) {

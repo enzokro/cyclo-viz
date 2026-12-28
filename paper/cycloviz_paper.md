@@ -169,7 +169,7 @@ Following Gardner and Spooner (1994), `cyclo_learn.blind` recovers symbol rate $
 
 ## 4. Calibration Audit Across Ten Public Implementations
 
-To verify our theory against external code and published measurements, we audited ten public implementations alongside our own library (`docs/errata.md`, live at `https://cycloviz.com/#errata`). `validation/fetch.py` downloads each external repository or archive on demand at a pinned commit or release and verifies every file by SHA-256 without redistributing third party code.
+To verify our theory against external code and published measurements, we audited ten public implementations alongside our own library (`docs/errata.md`, live at `https://cycloviz.com/errata`). `validation/fetch.py` downloads each external repository or archive on demand at a pinned commit or release and verifies every file by SHA-256 without redistributing third party code.
 
 Each of the **64 entries** (34 external, 30 internal to CycloViz) carries one of four verification statuses:
 

@@ -168,9 +168,39 @@ function defaultPreset() {
   return schema?.presets?.find((p) => p.id === schema.default_preset) || schema?.presets?.[0] || null;
 }
 
+function parseCurrentRoute() {
+  const rawHash = String(location.hash || "").replace(/^#/, "").trim();
+  if (rawHash) return rawHash;
+  const path = String(location.pathname || "").replace(/^\/+|\/+$/g, "");
+  if (!path) return "";
+  const seg0 = path.split("/")[0];
+  if (!normalizePage(seg0)) return "";
+  return `${path}${location.search || ""}`;
+}
+
+function syncDocumentTitle() {
+  if (S.page === "overview") {
+    document.title = "Cyclo Overview · CycloViz";
+  } else if (S.page === "errata") {
+    const tag = S.docSection && !S.docSection.startsWith("er-") ? `${S.docSection} · ` : "";
+    document.title = `${tag}Errata · CycloViz`;
+  } else if (S.page === "data") {
+    document.title = "Signals & Export · CycloViz";
+  } else {
+    document.title = "CycloViz · Cyclostationary Signal Visualizer";
+  }
+}
+
 function buildRouteUrl() {
+  const renderer = new URLSearchParams(location.search).get("renderer");
+  const withRenderer = (path, params = new URLSearchParams()) => {
+    if (renderer) params.set("renderer", renderer);
+    const qs = params.toString();
+    return qs ? `${path}?${qs}` : path;
+  };
   if (S.page !== "visualizer") {
-    return S.docSection ? `#${S.page}/${S.docSection}` : `#${S.page}`;
+    const base = S.docSection ? `/${S.page}/${encodeURIComponent(S.docSection)}` : `/${S.page}`;
+    return withRenderer(base);
   }
   const slug = S.custom || !S.preset ? "custom" : S.preset.id;
   const params = new URLSearchParams();
@@ -181,12 +211,11 @@ function buildRouteUrl() {
   if (S.view.mode !== "3d") params.set("mode", S.view.mode);
   const defQ = S.preset?.view?.quantity || "C";
   if (S.view.quantity !== defQ) params.set("q", S.view.quantity);
-  const qs = params.toString();
   const defId = defaultPreset()?.id;
-  if (!S.custom && slug === defId && !qs) {
-    return location.pathname || "/";
+  if (!S.custom && slug === defId && !params.toString()) {
+    return withRenderer("/");
   }
-  return `#visualizer/${slug}${qs ? `?${qs}` : ""}`;
+  return withRenderer(`/visualizer/${slug}`, params);
 }
 
 function captureBrowserState(scrollOverride = null) {
@@ -343,12 +372,21 @@ function syncNavState() {
 }
 
 function jumpDocSection(page, sectionId) {
-  const target = document.getElementById(sectionId);
-  if (!target) return;
   saveOutgoingScroll();
-  S.docSection = sectionId;
-  const sc = activeScrollEl(page);
-  const destTop = scrollContainerTo(sc, target, { smooth: true });
+  let destTop = 0;
+  if (page === "errata" && errataApi) {
+    const hit = errataApi.focusTarget(sectionId, { smooth: true });
+    if (!hit) return;
+    S.docSection = hit.id;
+    destTop = hit.top ?? readDocScroll(page);
+  } else {
+    const target = document.getElementById(sectionId);
+    if (!target) return;
+    S.docSection = sectionId;
+    const sc = activeScrollEl(page);
+    destTop = scrollContainerTo(sc, target, { smooth: true });
+  }
+  syncDocumentTitle();
   pushNavState(destTop);
 }
 
@@ -387,14 +425,25 @@ async function boot() {
   }).then((r) => {
     errataApi = r;
     if (S.page === "errata" && S.docSection) {
-      requestAnimationFrame(() => scrollContainerTo(activeScrollEl("errata"), document.getElementById(S.docSection), { smooth: false }));
+      requestAnimationFrame(() => {
+        const hit = errataApi?.focusTarget(S.docSection, { smooth: false });
+        if (hit && hit.id !== S.docSection) {
+          S.docSection = hit.id;
+          syncDocumentTitle();
+          syncNavState();
+        }
+      });
     }
   });
 
-  // Honour initial hash page (e.g. #overview or #errata) immediately before backend schema resolves
-  const initSeg0 = String(location.hash || "").replace(/^#/, "").split("?")[0].split("/").filter(Boolean)[0];
-  const initPage = normalizePage(initSeg0);
-  if (initPage && initPage !== "visualizer") applyPageDom(initPage);
+  // Honour initial path or hash page (e.g. /overview, /errata/DC-1, #errata) immediately before schema resolves
+  const initRoute = parseCurrentRoute();
+  const initSegs = initRoute.split("?")[0].split("/").filter(Boolean);
+  const initPage = normalizePage(initSegs[0]);
+  if (initPage && initPage !== "visualizer") {
+    S.docSection = initSegs[1] || null;
+    applyPageDom(initPage);
+  }
 
   const schemaResp = await fetch("/api/schema");
   if (!schemaResp.ok) throw new Error(`Backend schema unavailable (HTTP ${schemaResp.status})`);
@@ -627,7 +676,7 @@ async function boot() {
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   const initPreset = defaultPreset();
   loadPreset(initPreset, false);
-  applyHashRoute(location.hash, { initial: true });
+  applyRoute(parseCurrentRoute(), { initial: true });
   syncNavState();
   // Repaint cached canvases once fonts finish loading so canvas labels never stick in fallback
   document.fonts?.ready.then(() => {
@@ -642,7 +691,7 @@ async function boot() {
     if (e.state && e.state.page) {
       restoreBrowserState(e.state);
     } else {
-      applyHashRoute(location.hash, { initial: false });
+      applyRoute(parseCurrentRoute(), { initial: false });
       syncNavState();
     }
   });
@@ -1281,6 +1330,7 @@ function applyPageDom(rawPage) {
     b.setAttribute("aria-selected", on ? "true" : "false");
   }
   if (page === "data") dataPage?.refresh();
+  syncDocumentTitle();
 }
 
 function setPage(rawPage, push = true) {
@@ -1288,6 +1338,7 @@ function setPage(rawPage, push = true) {
   if (!page || page === S.page) return;
   if (push && !_restoringNav) saveOutgoingScroll();
   S.docSection = null;
+  if (page === "errata") errataApi?.focusTarget(null, { scroll: false });
   applyPageDom(page);
   if (push && !_restoringNav) writeDocScroll(page, 0);
   if (push && !_restoringNav) pushNavState(0);
@@ -1356,14 +1407,15 @@ function restoreBrowserState(st) {
     }
     const targetPage = normalizePage(st.page) || "visualizer";
     applyPageDom(targetPage);
+    if (targetPage === "errata") errataApi?.focusTarget(S.docSection, { scroll: false });
     requestAnimationFrame(() => writeDocScroll(targetPage, st.scrollTop ?? 0));
   } finally {
     _restoringNav = false;
   }
 }
 
-function applyHashRoute(rawHash, { initial = false } = {}) {
-  const clean = String(rawHash || "").replace(/^#/, "");
+function applyRoute(rawRoute, { initial = false } = {}) {
+  const clean = String(rawRoute || "").replace(/^#/, "").replace(/^\/+/, "");
   if (!clean) {
     if (initial) return;
     _restoringNav = true;
@@ -1415,8 +1467,21 @@ function applyHashRoute(rawHash, { initial = false } = {}) {
     } else {
       S.docSection = segs[1] || null;
       applyPageDom(page);
-      if (S.docSection) {
+      if (page === "errata") {
+        requestAnimationFrame(() => {
+          const hit = errataApi?.focusTarget(S.docSection, { smooth: false });
+          if (hit && hit.id !== S.docSection) {
+            S.docSection = hit.id;
+            syncDocumentTitle();
+            syncNavState();
+          } else if (!S.docSection && !initial) {
+            writeDocScroll(page, 0);
+          }
+        });
+      } else if (S.docSection) {
         requestAnimationFrame(() => scrollContainerTo(activeScrollEl(page), document.getElementById(S.docSection), { smooth: false }));
+      } else if (!initial) {
+        writeDocScroll(page, 0);
       }
     }
   } finally {

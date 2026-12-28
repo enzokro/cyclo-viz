@@ -338,6 +338,7 @@ kbd {
 /* ---------------------------------------------------------------- serene single-row signal brief */
 .brief {
   position: relative; overflow: hidden; min-height: 36px;
+  container-type: inline-size;
   flex: none; border-radius: 10px; border: 1px solid var(--line);
   background: linear-gradient(180deg, var(--brief-a), var(--brief-b));
   padding: 5px 10px; display: flex; flex-direction: column; gap: 6px;
@@ -374,7 +375,7 @@ kbd {
 @keyframes pulse { 50% { opacity: 0.3; transform: scale(0.75); } }
 
 .brief-summary {
-  flex: 0 0 auto; min-width: 0; font: 500 11.5px/1.25 var(--mono); letter-spacing: 0.01em; color: var(--text-2);
+  flex: 0 1 auto; min-width: 0; font: 500 11.5px/1.25 var(--mono); letter-spacing: 0.01em; color: var(--text-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .brief-sep { width: 1px; height: 14px; background: var(--line-2); flex: none; }
@@ -427,6 +428,18 @@ kbd {
   cursor: pointer; padding: 2px 5px; border-radius: 5px; transition: color 0.12s, background 0.12s;
 }
 .brief-more:hover, .brief-more.on { color: var(--text); background: var(--hover-bg); }
+@container (max-width: 1060px) {
+  .brief-row { gap: 4.5px; }
+  .status-pill { padding: 2.5px 6px; font-size: 10px; gap: 3.5px; }
+  .brief-summary { font-size: 10px; flex-shrink: 0; }
+  .brief-dets { gap: 2.5px; }
+  .det-pill { padding: 2px 5px; font-size: 10px; gap: 3px; }
+  .det-pill i { width: 4.5px; height: 4.5px; }
+  .brief-right { gap: 4px; }
+  .brief-acts { gap: 3px; }
+  .sug-pill { padding: 2px 6px; font-size: 10px; }
+  .brief-more { font-size: 10px; padding: 2px 3.5px; }
+}
 .brief-story {
   font-size: 11.5px; line-height: 1.5; color: var(--text-2); padding: 6px 2px 2px;
   border-top: 1px solid var(--line);
@@ -759,7 +772,7 @@ kbd {
 }
 
 .stack { display: flex; flex-direction: column; }
-.stack canvas.psd { position: relative; height: 35%; flex: none; }
+.stack canvas.psd { position: relative; height: 38%; flex: none; }
 .wfwrap { position: relative; flex: 1; min-height: 0; }
 
 .mviz { display: flex; flex-direction: column; }
@@ -1284,6 +1297,10 @@ select option { background: var(--option-bg); color: var(--text); }
 [data-theme="paper"] .errata-sec { box-shadow: 0 1px 4px rgba(20, 24, 36, 0.04); }
 .errata-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .errata-sec h2 { margin: 0; font-size: 17.5px; letter-spacing: -0.015em; color: var(--text); }
+.errata-sec h2 code {
+  font-size: 0.84em; font-weight: 500; padding: 1px 5.5px; border-radius: 5px;
+  background: var(--elev-bg); border: 1px solid var(--line); color: var(--text);
+}
 .sec-pill {
   font: 600 10.5px/1 var(--mono); padding: 4px 9px; border-radius: 99px;
   color: var(--nc); background: color-mix(in srgb, var(--nc) 12%, transparent);
@@ -1323,6 +1340,23 @@ select option { background: var(--option-bg); color: var(--text); }
 .id-badge {
   display: inline-block; font: 600 11px/1.1 var(--mono); padding: 3.5px 6.5px; border-radius: 6px;
   color: var(--text); background: var(--elev-bg); border: 1px solid var(--line-2);
+}
+.id-badge.id-anchor {
+  text-decoration: none; transition: color 0.14s, border-color 0.14s, background 0.14s;
+}
+.id-badge.id-anchor:hover {
+  color: var(--nc); border-color: color-mix(in srgb, var(--nc) 45%, transparent);
+  background: color-mix(in srgb, var(--nc) 10%, transparent);
+}
+.er-row.is-targeted td {
+  background: color-mix(in srgb, var(--nc) 9%, transparent);
+}
+.er-row.is-targeted td:first-child {
+  box-shadow: inset 3px 0 0 var(--nc);
+}
+.er-row.is-targeted .id-badge {
+  color: var(--nc); border-color: color-mix(in srgb, var(--nc) 55%, transparent);
+  background: color-mix(in srgb, var(--nc) 14%, transparent);
 }
 .er-subtag {
   display: block; width: fit-content; margin-top: 5px;
@@ -1377,10 +1411,28 @@ select option { background: var(--option-bg); color: var(--text); }
 .cite-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px;
 }
+.cite-grid .pillar-card {
+  display: flex; flex-direction: column;
+}
+.cite-grid .pillar-card p {
+  margin-bottom: 10px;
+}
+.cite-cmd-wrap {
+  margin-top: auto; display: flex; align-items: stretch;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--bg); overflow: hidden;
+}
 .cite-cmd {
-  margin: 10px 0 0; padding: 8px 10px; border-radius: 7px; font: 500 11px/1.45 var(--mono);
-  background: var(--bg); border: 1px solid var(--line); color: var(--text-2);
+  flex: 1 1 auto; min-width: 0; margin: 0; padding: 7px 9px; border: 0; border-radius: 0;
+  font: 500 11px/1.45 var(--mono); background: transparent; color: var(--text-2);
   overflow-x: auto; white-space: pre;
+}
+.cite-cmd-copy {
+  flex: none; padding: 0 9px; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+  background: var(--elev-bg); color: var(--text-2); font: 500 10.5px/1 var(--mono);
+  cursor: pointer; transition: color 0.14s, background 0.14s;
+}
+.cite-cmd-copy:hover {
+  color: var(--nc); background: var(--hover-bg);
 }
 .doc-footer {
   margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line);

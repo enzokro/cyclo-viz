@@ -66,7 +66,7 @@ function buildSuggestions(S, meta, blind) {
     out.push({ label: "Compare QPSK", run: (api) => api.mutateSpec((sp) => { sp.sources[0].constellation = "qpsk"; }) });
   }
   if (src0?.type === "linear" && src0.constellation === "qpsk" && !hasCh("iq")) {
-    out.push({ label: "Add I/Q imbalance", run: (api) => api.addChannel("iq", { gain_db: 1.5, phase_deg: 8 }) });
+    out.push({ label: "Add I/Q", run: (api) => api.addChannel("iq", { gain_db: 1.5, phase_deg: 8 }) });
   }
   if (src0?.type === "linear" && (src0.pulse || "rrc") === "rrc" && (src0.rolloff ?? 0.35) > 0.05) {
     out.push({ label: "Set β → 0", run: (api) => api.mutateSpec((sp) => { sp.sources[0].rolloff = 0.0; }) });
@@ -78,7 +78,7 @@ function buildSuggestions(S, meta, blind) {
     if ((S.analysis?.estimator || "fam") !== "fast-sc") {
       out.push({ label: "Try Fast-SC", run: (api) => api.setAnalysis({ estimator: "fast-sc" }) });
     }
-    out.push({ label: "Synthesize R(t, τ)", run: (api) => api.synthesizeMoments() });
+    out.push({ label: "Synthesize", run: (api) => api.synthesizeMoments() });
   }
   if (hasCh("phase_noise")) {
     const pn = ch.find((c) => c.type === "phase_noise" && c.enabled !== false);
@@ -86,7 +86,7 @@ function buildSuggestions(S, meta, blind) {
       out.push({ label: "Drop β → 10⁻⁶", run: (api) => api.mutateSpec((sp) => { const op = sp.channel.find((c) => c.type === "phase_noise"); if (op) op.linewidth = 1e-6; }) });
     }
     if (!hasCh("multipath")) {
-      out.push({ label: "Add post-noise echo", run: (api) => api.addChannel("multipath", { delay: 12, level_db: -4 }) });
+      out.push({ label: "Add echo", run: (api) => api.addChannel("multipath", { delay: 12, level_db: -4 }) });
     }
   }
   if (hasCh("wobble") && !S.playing) {
@@ -96,7 +96,7 @@ function buildSuggestions(S, meta, blind) {
     out.push({ label: `Inspect ${blind.candidates.length} candidate${blind.candidates.length > 1 ? "s" : ""}`, run: (api) => api.setTab("hos") });
   }
   if (meta?.exact && S.view.mode === "3d") {
-    out.push({ label: "50/50 Theory split", run: (api) => api.showSplit(0.5) });
+    out.push({ label: "50/50 split", run: (api) => api.showSplit(0.5) });
   }
   if (dN.length === 0 && dC.length === 0 && src0?.type === "noise_band") {
     out.push({ label: "Load BPSK", run: (api) => api.loadPresetById("bpsk") });
@@ -196,7 +196,7 @@ export class AgentBrief {
       parts.push(`1/T ${rStr}`);
     }
     if (blind?.f0 != null) {
-      const fStr = S.fs ? hz(blind.f0 * S.fs) : fmtA(blind.f0);
+      const fStr = S.fs ? hz(blind.f0 * S.fs) : (Math.abs(blind.f0) < 5e-5 ? "0" : fmtA(blind.f0));
       parts.push(`f₀ ${fStr}`);
     }
     if (blind?.candidates?.length) {

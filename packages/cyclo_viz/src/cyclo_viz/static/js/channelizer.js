@@ -55,7 +55,7 @@ export class Channelizer {
     });
     this.head = 0;
     this.range = [-20, 10];
-    this.ax = new Axes(this.psdCanvas, { l: M.l, r: M.r, t: 8, b: 3 });
+    this.ax = new Axes(this.psdCanvas, { l: M.l, r: M.r, t: 19, b: 3 });
     this.psd = null; this.lines = []; this.sel = null; this.pending = null; this.hoverF = null;
     for (const c of [this.ovl, this.psdCanvas]) {
       c.addEventListener("pointermove", (e) => {
@@ -233,7 +233,8 @@ export class Channelizer {
     this._lastPsd = key;
     const ax = this.ax, ctx = ax.begin();
     ax.x = [-0.5, 0.5];
-    ax.y = [d.floor - 6, d.mx + 9];
+    const span = Math.max(12, d.mx - d.floor);
+    ax.y = [d.floor - 5, d.mx + Math.max(9, span * 0.28)];
     ax.axes({ xt: [], yfmt: (v) => v.toFixed(0), grid: true });
     if (d.th) ax.line(d.f, d.th, { color: T.theory, width: 1.15, dash: [4, 3] });
     ax.line(d.f, d.est, { color: T.psdLine, width: 1.25, fill: T.psdFill });
@@ -243,31 +244,37 @@ export class Channelizer {
       const x = ax.X(l.f);
       if (drawnX.some((px) => Math.abs(px - x) < 9)) continue;
       drawnX.push(x);
-      ctx.fillStyle = T.theory; ctx.beginPath(); ctx.moveTo(x, ax.R.y + 2); ctx.lineTo(x + 3, ax.R.y + 5.5); ctx.lineTo(x, ax.R.y + 9); ctx.lineTo(x - 3, ax.R.y + 5.5); ctx.fill();
+      ctx.fillStyle = T.theory; ctx.beginPath(); ctx.moveTo(x, ax.R.y + 1); ctx.lineTo(x + 3, ax.R.y + 4.5); ctx.lineTo(x, ax.R.y + 8); ctx.lineTo(x - 3, ax.R.y + 4.5); ctx.fill();
     }
     ctx.font = `500 10.5px ${MONO}`; ctx.fillStyle = T.ink2; ctx.textAlign = "left"; ctx.textBaseline = "top";
-    ctx.fillText("PSD dB", Math.round(ax.R.x + 4), Math.round(ax.R.y + 1));
+    ctx.fillText("PSD dB", Math.round(ax.R.x + 2), 3);
+    const X = (f) => ax.X(f);
+    this._markers(ctx, X, ax.R.y, ax.R.y + ax.R.h);
+    const p = this._pair();
+    let alphaRight = ax.R.x + 48;
+    if (p) {
+      const c = p.conj ? T.conj : T.nc, xa = X(((p.a + 0.5) % 1 + 1) % 1 - 0.5), xb = X(((p.b + 0.5) % 1 + 1) % 1 - 0.5);
+      const top = ax.R.y + 1, base = ax.R.y + Math.min(22, ax.R.h * 0.34);
+      ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.setLineDash(p.conj ? [4, 3] : []);
+      ctx.beginPath(); ctx.moveTo(xa, base); ctx.bezierCurveTo(xa, top, xb, top, xb, base); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+      const lbl = `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`;
+      ctx.font = `600 10.5px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+      const hw = ctx.measureText(lbl).width / 2 + 4;
+      const midX = Math.max(ax.R.x + 48 + hw, Math.min(ax.R.x + ax.R.w - hw - 2, (xa + xb) / 2));
+      alphaRight = midX + hw;
+      haloText(ctx, lbl, midX, ax.R.y - 4, c);
+    }
     if (this.hoverF != null && d.f.length) {
       const idx = Math.max(0, Math.min(d.f.length - 1, Math.round((this.hoverF + 0.5) * d.f.length)));
-      ctx.textAlign = "right";
+      ctx.font = `500 10.5px ${MONO}`; ctx.textAlign = "right"; ctx.textBaseline = "top";
       let txt = `f ${fmtF(this.hoverF)} · ${d.est[idx].toFixed(1)} dB`;
       if (this.pending != null) {
         const candA = this.pairConj ? this.pending + this.hoverF : Math.abs(this.hoverF - this.pending);
         txt = `f₂ ${fmtF(this.hoverF)} · α ${fmtA(candA)}`;
       }
-      haloText(ctx, txt, ax.R.x + ax.R.w - 4, ax.R.y + 1, this.pending != null ? (this.pairConj ? T.conj : T.nc) : T.ink);
-    }
-    const X = (f) => ax.X(f);
-    this._markers(ctx, X, ax.R.y, ax.R.y + ax.R.h);
-    const p = this._pair();
-    if (p) {
-      const c = p.conj ? T.conj : T.nc, xa = X(((p.a + 0.5) % 1 + 1) % 1 - 0.5), xb = X(((p.b + 0.5) % 1 + 1) % 1 - 0.5);
-      const top = ax.R.y + 12, base = ax.R.y + ax.R.h * 0.44;
-      ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.setLineDash(p.conj ? [4, 3] : []);
-      ctx.beginPath(); ctx.moveTo(xa, base); ctx.bezierCurveTo(xa, top, xb, top, xb, base); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
-      ctx.font = `600 10.5px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      const midX = Math.max(ax.R.x + 62, Math.min(ax.R.x + ax.R.w - 44, (xa + xb) / 2));
-      haloText(ctx, `${p.conj ? "conj " : ""}α ${fmtA(this.sel.alpha)}`, midX, top + 7, c);
+      const tw = ctx.measureText(txt).width;
+      const hoverY = ax.R.x + ax.R.w - tw - 6 > alphaRight ? 3 : ax.R.y + 2;
+      haloText(ctx, txt, ax.R.x + ax.R.w - 2, hoverY, this.pending != null ? (this.pairConj ? T.conj : T.nc) : T.ink);
     }
   }
 }

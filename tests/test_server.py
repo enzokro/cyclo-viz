@@ -189,6 +189,14 @@ def test_healthz_security_headers_and_static_cache_control(url):
     finally:
         server.STATIC_MAX_AGE = prev
 
+    # Clean SPA routes return 200 HTML with description & OpenGraph tags, and og-card.png is served
+    for path in ("/", "/overview", "/errata", "/errata/DC-1", "/data", "/visualizer/qpsk"):
+        with urllib.request.urlopen(f"{base}{path}", timeout=10) as r:
+            html = r.read().decode("utf-8")
+            assert r.status == 200 and 'property="og:image"' in html and 'name="description"' in html
+    with urllib.request.urlopen(f"{base}/static/og-card.png", timeout=10) as r:
+        assert r.status == 200 and r.headers["Content-Type"].startswith("image/png") and r.read(8) == b"\x89PNG\r\n\x1a\n"
+
 
 def test_ws_capacity_cap_and_idle_timeout(url):
     "MAX_WS rejects excess connections cleanly with 1013; IDLE_TIMEOUT pauses abandoned tabs with 4000."

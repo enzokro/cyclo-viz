@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use CycloViz, cyclo_learn, or the Rust cyclo-viz crate in research or engineering work, please cite this software."
-title: "CycloViz: Discrete-Time Calibration, Analytical Theory, and High-Performance Visualization for Cyclostationary Signal Processing"
+title: "Calibrating Cyclostationary Signal Analysis: Exact Sampled Theory, Errata, and the CycloViz Suite"
 type: software
 version: "0.2.0"
 date-released: "2026-12-27"

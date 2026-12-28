@@ -82,6 +82,18 @@ async def security_headers(request: Request, call_next):
 
 
 @app.get("/")
+@app.get("/visualizer", include_in_schema=False)
+@app.get("/visualizer/{rest:path}", include_in_schema=False)
+@app.get("/overview", include_in_schema=False)
+@app.get("/overview/{rest:path}", include_in_schema=False)
+@app.get("/errata", include_in_schema=False)
+@app.get("/errata/{rest:path}", include_in_schema=False)
+@app.get("/data", include_in_schema=False)
+@app.get("/data/{rest:path}", include_in_schema=False)
+@app.get("/primer", include_in_schema=False)
+@app.get("/primer/{rest:path}", include_in_schema=False)
+@app.get("/instrument", include_in_schema=False)
+@app.get("/instrument/{rest:path}", include_in_schema=False)
 async def index():
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 

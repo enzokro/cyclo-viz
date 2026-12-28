@@ -233,12 +233,12 @@ export class DataPage {
     const bibtex = [
       "@software{kroenke2026cycloviz,",
       "  author  = {Chris Kroenke},",
-      "  title   = {CycloViz: Discrete-Time Calibration, Theory, and High-Performance Visualization for Cyclostationary Signal Processing},",
+      "  title   = {Calibrating Cyclostationary Signal Analysis: Exact Sampled Theory, Errata, and the {CycloViz} Suite},",
       "  year    = {2026},",
       "  version = {0.2.0},",
       "  license = {MIT},",
       "  url     = {https://cycloviz.com},",
-      "  note    = {Packages: cyclo_learn (Python), cyclo_viz (Python and Rust). Source: https://github.com/enzokro/cyclo-viz}",
+      "  note    = {Packages: cyclo\\_learn (Python), cyclo\\_viz (Python), cyclo-viz (Rust). Source: https://github.com/enzokro/cyclo-viz}",
       "}",
     ].join("\n");
 
@@ -246,6 +246,22 @@ export class DataPage {
       type: "button", class: "primer-try subtle",
       onclick: () => this.api.copyText?.(bibtex, "BibTeX citation"),
     }, "Copy BibTeX");
+
+    const cmdBlock = (cmd, label) => {
+      const btn = el("button", {
+        type: "button", class: "cite-cmd-copy", title: `Copy ${label} command`, "aria-label": `Copy ${label} command`,
+        onclick: () => {
+          this.api.copyText?.(cmd, `${label} command`);
+          btn.textContent = "Copied";
+          clearTimeout(btn._t);
+          btn._t = setTimeout(() => { btn.textContent = "Copy"; }, 1400);
+        },
+      }, "Copy");
+      return el("div", { class: "cite-cmd-wrap" },
+        el("pre", { class: "cite-cmd" }, el("code", {}, cmd)),
+        btn,
+      );
+    };
 
     const secCite = el("article", { class: "errata-sec", id: "d-cite" },
       el("div", { class: "errata-sec-head" },
@@ -267,19 +283,19 @@ export class DataPage {
           el("div", { class: "pillar-num" }, "PYTHON · LEARN"),
           el("h3", {}, "cyclo_learn"),
           el("p", {}, "Exact discrete-time theory, compositional processes, calibrated estimators, blind detection, and HOS for notebooks and agents."),
-          el("pre", { class: "cite-cmd" }, el("code", {}, "pip install ./packages/cyclo_learn")),
+          cmdBlock('pip install "git+https://github.com/enzokro/cyclo-viz.git#subdirectory=packages/cyclo_learn"', "cyclo_learn install"),
         ),
         el("div", { class: "pillar-card" },
           el("div", { class: "pillar-num" }, "PYTHON · APP"),
           el("h3", {}, "cyclo_viz"),
           el("p", {}, "Production FastAPI + WebGL2/Canvas2D interactive visualizer with optional Rust native acceleration."),
-          el("pre", { class: "cite-cmd" }, el("code", {}, "pip install ./packages/cyclo_viz && python -m cyclo_viz")),
+          cmdBlock('pip install "cyclo-viz[viz] @ git+https://github.com/enzokro/cyclo-viz.git" && python -m cyclo_viz', "cyclo_viz install"),
         ),
         el("div", { class: "pillar-card" },
           el("div", { class: "pillar-num" }, "RUST · CRATE"),
           el("h3", {}, "cyclo-viz (Rust)"),
           el("p", {}, "Zero-Python multi-core Rayon + RustFFT production estimators (FAM, Fast-SC, SSCA, TSM, FSM, CMS, CAF, blind search)."),
-          el("pre", { class: "cite-cmd" }, el("code", {}, "cargo test --manifest-path crates/cyclo_viz/Cargo.toml")),
+          cmdBlock("git clone https://github.com/enzokro/cyclo-viz && cd cyclo-viz && cargo test -p cyclo-viz --release", "Rust crate test"),
         ),
       ),
       el("div", { class: "data-code-bar", style: { marginTop: "14px" } },

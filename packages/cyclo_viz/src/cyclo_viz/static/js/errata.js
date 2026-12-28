@@ -100,7 +100,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
   const countEl = $("#errata-count");
   if (countEl) countEl.textContent = `${sum.total_entries}`;
 
-  const state = { filter: "all", query: "" };
+  const state = { filter: "all", query: "", targeted: null };
   const searchInput = el("input", {
     type: "search", id: "errata-search", class: "errata-search",
     placeholder: "Filter ID, source, or test…", "aria-label": "Filter errata",
@@ -138,12 +138,15 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     const btn = el("button", {
       type: "button", class: "toc-link errata-toc-link", "data-target": targetId,
       onclick: () => {
+        state.targeted = null;
         if (!document.getElementById(targetId) && (state.filter !== "all" || state.query)) {
           state.filter = "all";
           state.query = "";
           if (searchInput) { searchInput.value = ""; syncSearchChrome(); }
           syncFilters();
           renderSections();
+        } else {
+          listWrap.querySelectorAll(".er-row.is-targeted").forEach((r) => r.classList.remove("is-targeted"));
         }
         if (onJumpSection) onJumpSection(targetId);
         else scrollContainerTo(root, document.getElementById(targetId));
@@ -206,10 +209,26 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
   function renderRow(sec, row) {
     const isOurs = sec.kind === "ours";
     const cols = sec.columns.map((c) => c.toLowerCase());
-    const tr = el("tr", { class: `er-row row-${row.status}` });
+    const isTargeted = state.targeted && state.targeted.toLowerCase() === row.id.toLowerCase();
+    const tr = el("tr", {
+      class: `er-row row-${row.status}${isTargeted ? " is-targeted" : ""}`,
+      id: `er-id-${row.id.toLowerCase()}`,
+      "data-entry-id": row.id,
+    });
 
-    // Column 1: ID + optional exception tag (only for "open" or "read" — never repeat "Verified")
-    const tdId = el("td", { class: "er-id-col" }, el("span", { class: "id-badge" }, row.id));
+    // Column 1: ID anchor + optional exception tag (only for "open", "inferred", or "read")
+    const idAnchor = el("a", {
+      class: "id-badge id-anchor",
+      href: `/errata/${encodeURIComponent(row.id)}`,
+      title: `Link to ${row.id}`,
+      onclick: (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        if (onJumpSection) onJumpSection(row.id);
+        else focusTarget(row.id, { smooth: true });
+      },
+    }, row.id);
+    const tdId = el("td", { class: "er-id-col" }, idAnchor);
     if (row.status === "open") {
       tdId.append(el("span", { class: "er-subtag open" }, "open"));
     } else if (row.status === "inferred") {
@@ -293,7 +312,7 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
 
       const art = el("article", { class: `errata-sec${sec.kind === "ours" ? " is-ours" : ""}`, id: `er-${sec.id}` },
         el("div", { class: "errata-sec-head" },
-          el("h2", {}, sec.title),
+          el("h2", { html: mdInline(sec.title) }),
           secBadge,
         ),
         ...sec.lead.map((p) => el("p", { class: "errata-lead", html: mdInline(p) })),
@@ -405,6 +424,67 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
     tocNav,
   );
 
+  function focusTarget(rawTarget, { smooth = false, scroll = true } = {}) {
+    listWrap.querySelectorAll(".er-row.is-targeted").forEach((r) => r.classList.remove("is-targeted"));
+    if (!rawTarget) {
+      state.targeted = null;
+      return null;
+    }
+    let clean = String(rawTarget).trim();
+    try { clean = decodeURIComponent(clean); } catch { /* ignore malformed escape */ }
+    const low = clean.toLowerCase();
+
+    // 1. Match individual errata entry ID (e.g. "DC-1", "dc-1", "er-id-dc-1", "CY-01")
+    const bareId = low.startsWith("er-id-") ? low.slice(6) : low;
+    for (const sec of data.sections) {
+      const matched = sec.rows.find((r) => r.id.toLowerCase() === bareId);
+      if (matched) {
+        const domId = `er-id-${matched.id.toLowerCase()}`;
+        state.targeted = matched.id;
+        let tr = document.getElementById(domId);
+        if (!tr && (state.filter !== "all" || state.query)) {
+          state.filter = "all";
+          state.query = "";
+          if (searchInput) { searchInput.value = ""; syncSearchChrome(); }
+          syncFilters();
+          renderSections();
+          tr = document.getElementById(domId);
+        }
+        if (tr) {
+          tr.classList.add("is-targeted");
+          const top = scroll ? scrollContainerTo(root, tr, { smooth, offset: 76 }) : null;
+          setActiveToc(`er-${sec.id}`);
+          return { kind: "entry", id: matched.id, sectionId: `er-${sec.id}`, top };
+        }
+      }
+    }
+
+    // 2. Match section ID (e.g. "er-da-costa-1996" or "da-costa-1996")
+    const bareSec = low.startsWith("er-") ? low.slice(3) : low;
+    const sec = data.sections.find((s) => s.id.toLowerCase() === bareSec);
+    if (sec) {
+      state.targeted = null;
+      const domId = `er-${sec.id}`;
+      let art = document.getElementById(domId);
+      if (!art && (state.filter !== "all" || state.query)) {
+        state.filter = "all";
+        state.query = "";
+        if (searchInput) { searchInput.value = ""; syncSearchChrome(); }
+        syncFilters();
+        renderSections();
+        art = document.getElementById(domId);
+      }
+      if (art) {
+        const top = scroll ? scrollContainerTo(root, art, { smooth }) : null;
+        setActiveToc(domId);
+        return { kind: "section", id: domId, top };
+      }
+    }
+
+    state.targeted = null;
+    return null;
+  }
+
   root.replaceChildren(el("div", { class: "doc-shell" }, rail, mainCol));
   bindScrollFade(tocNav);
   renderSections();
@@ -414,5 +494,6 @@ export async function initErrataPage(root, { onJumpSection } = {}) {
       scrollContainerTo(root, searchInput, { smooth: true, offset: 24 });
       requestAnimationFrame(() => searchInput.focus({ preventScroll: true }));
     },
+    focusTarget,
   };
 }
